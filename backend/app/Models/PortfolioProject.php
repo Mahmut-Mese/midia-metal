@@ -18,11 +18,12 @@ class PortfolioProject extends Model
         'portfolio_category_id',
         'services_list',
         'gallery',
+        'videos',
         'active',
         'order',
     ];
 
-    protected $casts = ['services_list' => 'array', 'gallery' => 'array', 'active' => 'boolean'];
+    protected $casts = ['services_list' => 'array', 'gallery' => 'array', 'videos' => 'array', 'active' => 'boolean'];
 
     public function portfolioCategory()
     {

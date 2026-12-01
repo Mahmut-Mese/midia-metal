@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\PortfolioCategory;
 use App\Models\PortfolioProject;
 use App\Services\FrontendContentDeployTrigger;
+use App\Support\ContentVideos;
 use App\Support\PortfolioDescription;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -42,6 +43,7 @@ class PortfolioController extends Controller
             'portfolio_category_id' => 'nullable|integer|exists:portfolio_categories,id',
             'services_list' => 'nullable|array',
             'gallery' => 'nullable|array',
+            ...ContentVideos::rules(),
             'active' => 'boolean',
             'order' => 'integer',
         ]);
@@ -79,6 +81,7 @@ class PortfolioController extends Controller
             'portfolio_category_id' => 'nullable|integer|exists:portfolio_categories,id',
             'services_list' => 'nullable|array',
             'gallery' => 'nullable|array',
+            ...ContentVideos::rules(),
             'active' => 'boolean',
             'order' => 'integer',
         ]);

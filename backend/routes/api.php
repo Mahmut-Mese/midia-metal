@@ -171,6 +171,7 @@ Route::prefix('admin')->group(function () {
 
         // Upload
         Route::post('/upload', [Admin\UploadController::class, 'upload']);
+        Route::post('/upload-video', [Admin\UploadController::class, 'video']);
 
         // Settings
         Route::get('/settings', [Admin\SettingsController::class, 'index']);

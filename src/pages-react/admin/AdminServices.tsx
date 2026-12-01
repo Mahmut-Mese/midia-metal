@@ -3,6 +3,7 @@ import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { Plus, Edit2, Trash2, X } from "lucide-react";
 import ImageUpload from "@/components/admin/ImageUpload";
+import VideoEditor from "@/components/admin/VideoEditor";
 import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
 import { SortableTableHeader, sortRows, useTableSort } from "@/components/admin/SortableTableHeader";
 import { usePaginatedAdminList } from "@/hooks/use-paginated-admin-list";
@@ -11,6 +12,7 @@ import ListPagination from "@/components/admin/ListPagination";
 export default function AdminServices() {
 
     const [isEditing, setIsEditing] = useState(false);
+    const [isUploadingVideo, setIsUploadingVideo] = useState(false);
     const [currentService, setCurrentService] = useState<any>(null);
     const [featuresDraft, setFeaturesDraft] = useState("");
 
@@ -37,6 +39,7 @@ export default function AdminServices() {
             service || {
                 title: "",
                 image: "",
+                videos: [],
                 icon: "",
                 excerpt: "",
                 content: "",
@@ -44,11 +47,13 @@ export default function AdminServices() {
                 active: true,
             }
         );
+        setIsUploadingVideo(false);
         setIsEditing(true);
     };
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (isUploadingVideo) return;
         const payload = { ...currentService, features: featuresDraft.split(",").map(feature => feature.trim()).filter(Boolean) };
         try {
             if (currentService.id) {
@@ -165,6 +170,7 @@ export default function AdminServices() {
                                     <label className="block text-sm font-medium text-gray-700">Title</label>
                                     <input
                                         type="text"
+                                        aria-label="Title"
                                         required
                                         value={currentService.title}
                                         onChange={(e) => setCurrentService({ ...currentService, title: e.target.value })}
@@ -175,7 +181,7 @@ export default function AdminServices() {
                                     <ImageUpload
                                         label="Service Image"
                                         value={currentService.image}
-                                        onChange={(url) => setCurrentService({ ...currentService, image: url })}
+                                        onChange={(url) => setCurrentService((record: any) => ({ ...record, image: url }))}
                                     />
                                 </div>
                                 <div className="col-span-2">
@@ -196,6 +202,13 @@ export default function AdminServices() {
                                         value={currentService.content || ""}
                                         onChange={(value) => setCurrentService((service: any) => ({ ...service, content: value }))}
                                         helperText="Edit text directly. Add image + text creates a section; click inside it to swap sides. Select a photo to replace it or edit its description. Sections stack automatically on mobile."
+                                    />
+                                </div>
+                                <div className="col-span-2">
+                                    <VideoEditor
+                                        value={currentService.videos || []}
+                                        onChange={(videos) => setCurrentService((record: any) => ({ ...record, videos }))}
+                                        onUploadingChange={setIsUploadingVideo}
                                     />
                                 </div>
                                 <div className="col-span-2">
@@ -229,7 +242,8 @@ export default function AdminServices() {
                                 </button>
                                 <button
                                     type="submit"
-                                    className="rounded-md bg-orange px-4 py-2 text-sm font-medium text-white shadow-sm hover:focus:outline-none"
+                                    disabled={isUploadingVideo}
+                                    className="disabled:cursor-wait disabled:opacity-50 rounded-md bg-orange px-4 py-2 text-sm font-medium text-white shadow-sm hover:focus:outline-none"
                                 >
                                     Save Service
                                 </button>

@@ -3,6 +3,7 @@ import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { Plus, Edit2, Trash2, X } from "lucide-react";
 import ImageUpload from "@/components/admin/ImageUpload";
+import VideoEditor from "@/components/admin/VideoEditor";
 import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
 import { SortableTableHeader, sortRows, useTableSort } from "@/components/admin/SortableTableHeader";
 
@@ -11,6 +12,7 @@ export default function AdminBlog() {
     const [loading, setLoading] = useState(true);
 
     const [isEditing, setIsEditing] = useState(false);
+    const [isUploadingVideo, setIsUploadingVideo] = useState(false);
     const [currentPost, setCurrentPost] = useState<any>(null);
 
     const [searchTerm, setSearchTerm] = useState("");
@@ -53,6 +55,7 @@ export default function AdminBlog() {
             post || {
                 title: "",
                 image: "",
+                videos: [],
                 excerpt: "",
                 content: "",
                 author: "Admin",
@@ -61,11 +64,13 @@ export default function AdminBlog() {
                 published_at: new Date().toISOString().slice(0, 16),
             }
         );
+        setIsUploadingVideo(false);
         setIsEditing(true);
     };
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (isUploadingVideo) return;
         try {
             if (currentPost.id) {
                 await apiFetch(`/admin/blog/${currentPost.id}`, {
@@ -172,7 +177,7 @@ export default function AdminBlog() {
                                         {new Date(post.published_at).toLocaleDateString()}
                                     </td>
                                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                                        <button onClick={() => openEdit(post)} className="text-indigo-600 hover:text-indigo-900 mr-4">
+                                        <button aria-label={`Edit ${post.title}`} onClick={() => openEdit(post)} className="text-indigo-600 hover:text-indigo-900 mr-4">
                                             <Edit2 className="h-4 w-4" />
                                         </button>
                                         <button onClick={() => handleDelete(post.id)} className="text-red-600 hover:text-red-900">
@@ -203,6 +208,7 @@ export default function AdminBlog() {
                                         <label className="block text-sm font-medium text-gray-700">Title</label>
                                         <input
                                             type="text"
+                                            aria-label="Title"
                                             required
                                             value={currentPost.title}
                                             onChange={(e) => setCurrentPost({ ...currentPost, title: e.target.value })}
@@ -231,7 +237,7 @@ export default function AdminBlog() {
                                         <ImageUpload
                                             label="Post Image"
                                             value={currentPost.image}
-                                            onChange={(url) => setCurrentPost({ ...currentPost, image: url })}
+                                            onChange={(url) => setCurrentPost((record: any) => ({ ...record, image: url }))}
                                         />
                                     </div>
                                     <div className="col-span-2">
@@ -250,6 +256,13 @@ export default function AdminBlog() {
                                             label="Content"
                                             value={currentPost.content || ""}
                                             onChange={(value) => setCurrentPost((post: any) => ({ ...post, content: value }))}
+                                        />
+                                    </div>
+                                    <div className="col-span-2">
+                                        <VideoEditor
+                                            value={currentPost.videos || []}
+                                            onChange={(videos) => setCurrentPost((record: any) => ({ ...record, videos }))}
+                                            onUploadingChange={setIsUploadingVideo}
                                         />
                                     </div>
                                     <div className="col-span-2 flex items-center">
@@ -273,7 +286,8 @@ export default function AdminBlog() {
                                 </button>
                                 <button
                                     type="submit"
-                                    className="rounded-md bg-orange px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-orange-hover focus:outline-none"
+                                    disabled={isUploadingVideo}
+                                    className="disabled:cursor-wait disabled:opacity-50 rounded-md bg-orange px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-orange-hover focus:outline-none"
                                 >
                                     Save Post
                                 </button>

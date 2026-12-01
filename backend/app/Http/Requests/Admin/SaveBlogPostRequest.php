@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Admin;
 
+use App\Support\ContentVideos;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
@@ -24,6 +25,7 @@ class SaveBlogPostRequest extends FormRequest
             'image' => 'nullable|string',
             'excerpt' => 'nullable|string',
             'content' => 'nullable|string',
+            ...ContentVideos::rules(),
             'author' => 'nullable|string',
             'category' => 'nullable|string',
             'active' => 'boolean',

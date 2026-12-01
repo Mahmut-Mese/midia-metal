@@ -10,6 +10,7 @@ export const prerender = false;
  */
 import { Image } from 'astro:assets';
 import BaseLayout from '@/layouts/BaseLayout.astro';
+import ContentVideos from '@/components/ContentVideos';
 import { getApiBase } from '@/lib/api-base';
 import { buildBreadcrumbJsonLd, buildBlogPostingJsonLd } from '@/lib/seo';
 import { fetchSettings } from '@/lib/settings';
@@ -191,6 +192,8 @@ const blogPostingJsonLd = buildBlogPostingJsonLd({
               set:html={post.content}
             />
           )}
+
+          <ContentVideos videos={post.videos} className="mt-10" />
 
           {post?.tags?.length && (
             <div class="mt-10 border-t border-[#d4dce8] pt-7 flex flex-wrap items-center gap-3">

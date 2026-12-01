@@ -134,3 +134,10 @@ const ogImage = safeImage.startsWith('http') ? safeImage : `${siteUrl}${normaliz
     <ToasterIsland client:idle transition:persist />
   </body>
 </html>
+
+<script>
+  import { initializeContentVideoPlayback } from '@/lib/content-video-playback';
+
+  initializeContentVideoPlayback();
+  document.addEventListener('astro:page-load', initializeContentVideoPlayback);
+</script>

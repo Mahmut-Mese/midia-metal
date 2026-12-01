@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $taskPhp = (Get-Command php -ErrorAction Stop).Source
 $taskExtensionDir = Join-Path (Split-Path $taskPhp) 'ext'
 $taskModules = @(& $taskPhp -m)
-$taskPhpArgs = @()
+$taskPhpArgs = @('-d', 'upload_max_filesize=100M', '-d', 'post_max_size=110M')
 foreach ($taskExtension in @('pdo_sqlite', 'sqlite3', 'mbstring', 'fileinfo', 'openssl', 'curl', 'gd')) {
     if ($taskModules -notcontains $taskExtension) {
         $taskDll = Join-Path $taskExtensionDir "php_$taskExtension.dll"

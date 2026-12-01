@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Service;
 use App\Services\FrontendContentDeployTrigger;
+use App\Support\ContentVideos;
 use App\Support\HtmlSanitizer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -30,6 +31,7 @@ class ServiceController extends Controller
             'excerpt' => 'nullable|string',
             'content' => 'nullable|string',
             'features' => 'nullable|array',
+            ...ContentVideos::rules(),
             'active' => 'boolean',
             'order' => 'integer',
         ]);
@@ -63,6 +65,7 @@ class ServiceController extends Controller
             'excerpt' => 'nullable|string',
             'content' => 'nullable|string',
             'features' => 'nullable|array',
+            ...ContentVideos::rules(),
             'active' => 'boolean',
             'order' => 'integer',
         ]);

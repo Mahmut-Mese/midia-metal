@@ -8,6 +8,24 @@ use Illuminate\Support\Str;
 
 class UploadController extends Controller
 {
+    public function video(Request $request)
+    {
+        $request->validate([
+            'video' => 'required|file|mimetypes:video/mp4,video/webm,video/ogg|max:102400',
+        ]);
+
+        $file = $request->file('video');
+        $extension = ['video/mp4' => 'mp4', 'video/webm' => 'webm', 'video/ogg' => 'ogv'][$file->getMimeType()];
+        $filename = Str::uuid().'.'.$extension;
+        $path = $file->storeAs('uploads/videos', $filename, 'public');
+
+        return response()->json([
+            'url' => asset('storage/'.$path),
+            'path' => $path,
+            'filename' => $filename,
+        ], 201);
+    }
+
     /**
      * Handle general image upload.
      */

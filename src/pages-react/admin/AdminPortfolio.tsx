@@ -3,6 +3,7 @@ import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { Plus, Edit2, Trash2, X } from "lucide-react";
 import ImageUpload from "@/components/admin/ImageUpload";
+import VideoEditor from "@/components/admin/VideoEditor";
 import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
 import { SortableTableHeader, sortRows, useTableSort } from "@/components/admin/SortableTableHeader";
 import { usePaginatedAdminList } from "@/hooks/use-paginated-admin-list";
@@ -12,6 +13,7 @@ export default function AdminPortfolio() {
     const [categories, setCategories] = useState<any[]>([]);
 
     const [isEditing, setIsEditing] = useState(false);
+    const [isUploadingVideo, setIsUploadingVideo] = useState(false);
     const [currentProject, setCurrentProject] = useState<any>(null);
     const [imageError, setImageError] = useState(false);
 
@@ -53,6 +55,7 @@ export default function AdminPortfolio() {
             project || {
                 title: "",
                 image: "",
+                videos: [],
                 description: "",
                 location: "",
                 client: "",
@@ -72,11 +75,13 @@ export default function AdminPortfolio() {
                 services_list: project.services_list || [],
             });
         }
+        setIsUploadingVideo(false);
         setIsEditing(true);
     };
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (isUploadingVideo) return;
         if (!currentProject.image?.trim()) {
             setImageError(true);
             toast.error("Choose a main project image before saving.");
@@ -294,7 +299,7 @@ export default function AdminPortfolio() {
                                         id="portfolio-main-image"
                                         label="Main Project Image (required)"
                                         value={currentProject.image}
-                                        onChange={(url) => { setCurrentProject({ ...currentProject, image: url }); setImageError(false); }}
+                                        onChange={(url) => { setCurrentProject((record: any) => ({ ...record, image: url })); setImageError(false); }}
                                     />
                                     {imageError && <p role="alert" className="mt-2 text-sm text-red-600">Choose a main project image before saving.</p>}
                                 </div>
@@ -336,6 +341,13 @@ export default function AdminPortfolio() {
                                         onChange={(description) => setCurrentProject((project: any) => ({ ...project, description }))}
                                     />
                                 </div>
+                                <div className="col-span-2">
+                                    <VideoEditor
+                                        value={currentProject.videos || []}
+                                        onChange={(videos) => setCurrentProject((record: any) => ({ ...record, videos }))}
+                                        onUploadingChange={setIsUploadingVideo}
+                                    />
+                                </div>
                                 <div className="col-span-2 flex items-center">
                                     <input
                                         id="portfolio-active"
@@ -357,7 +369,8 @@ export default function AdminPortfolio() {
                                 </button>
                                 <button
                                     type="submit"
-                                    className="rounded-md bg-orange px-4 py-2 text-sm font-medium text-white shadow-sm hover:focus:outline-none"
+                                    disabled={isUploadingVideo}
+                                    className="disabled:cursor-wait disabled:opacity-50 rounded-md bg-orange px-4 py-2 text-sm font-medium text-white shadow-sm hover:focus:outline-none"
                                 >
                                     Save Project
                                 </button>

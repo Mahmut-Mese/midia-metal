@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class Service extends Model
 {
-    protected $fillable = ['title', 'slug', 'icon', 'image', 'excerpt', 'content', 'features', 'active', 'order'];
+    protected $fillable = ['title', 'slug', 'icon', 'image', 'excerpt', 'content', 'features', 'videos', 'active', 'order'];
 
-    protected $casts = ['features' => 'array', 'active' => 'boolean'];
+    protected $casts = ['features' => 'array', 'videos' => 'array', 'active' => 'boolean'];
 }

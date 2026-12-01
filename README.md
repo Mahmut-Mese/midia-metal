@@ -109,7 +109,7 @@ PUBLIC_STRIPE_KEY=pk_test_your_stripe_publishable_key
 
 ```bash
 # Terminal 1: Backend
-cd backend && php artisan serve
+sh backend/start-local.sh
 # → http://127.0.0.1:8000
 
 # Terminal 2: Frontend
@@ -119,7 +119,7 @@ npm run dev -- --host localhost --port 3000
 
 The Astro dev server proxies `/api`, `/sanctum`, and `/storage` to the Laravel backend.
 
-On Windows, start the backend with `powershell -NoProfile -ExecutionPolicy Bypass -File backend/start-local.ps1` from the project root. The execution policy applies only to this process. This enables the required PHP extensions and uses Laravel's development router so uploaded images are served correctly. It listens only on `127.0.0.1:8000`.
+On Windows, start the backend with `powershell -NoProfile -ExecutionPolicy Bypass -File backend/start-local.ps1` from the project root. The execution policy applies only to this process. This enables the required PHP extensions. Both launchers use Laravel's development router to serve uploaded media and configure PHP for video uploads up to 100MB. They listen only on `127.0.0.1:8000`.
 
 ### 6. Open in browser
 
@@ -252,6 +252,12 @@ location /storage/ { proxy_pass http://backend:8000; }
 React SPA at `/admin/*` with React Router navigation. Uses cookie-based auth (Sanctum).
 
 Routes: dashboard, products, orders, customers, blog, services, portfolio, categories, coupons, quotes, reviews, FAQ, messages, settings.
+
+### Content videos
+
+In **Services**, **Blog Posts**, or **Portfolio**, open an entry and use **Videos** below the content editor. Add a YouTube/Vimeo link or a direct MP4, WebM or OGV URL, or choose **Upload video** (up to 100MB per file). Each entry can have up to 20 videos with optional titles. Save the entry to publish changes; the videos appear below its content on the public detail page. Use **Remove** and save to remove a video from the page. Existing entries keep their images and content.
+
+Run `php artisan migrate` from `backend/` when deploying to add the nullable `videos` columns, and ensure `php artisan storage:link` has been run. For uploads up to the full limit, set PHP `upload_max_filesize=100M` and `post_max_size=110M`, and allow request bodies of at least 110MB in the web server/proxy (for example, Nginx `client_max_body_size 110m;`). Restart the relevant PHP/web server processes after changing their configuration; the local launchers above already include the PHP limits. Uploads use the existing public storage disk.
 
 ### Quantity pricing
 

@@ -7,6 +7,7 @@ export const prerender = false;
  * No getStaticPaths — the slug comes from the URL at request time.
  */
 import BaseLayout from '@/layouts/BaseLayout.astro';
+import ContentVideos from '@/components/ContentVideos';
 import { Image } from 'astro:assets';
 import { getApiBase } from '@/lib/api-base';
 import { buildBreadcrumbJsonLd } from '@/lib/seo';
@@ -144,6 +145,7 @@ const hasStructuredDescription = typeof project.description_html === 'string' &&
               </div>
             )}
           </div>}
+          <ContentVideos videos={project.videos} className="mt-8 md:mt-12" />
         </section>
 
         {related.length > 0 && (
