@@ -69,5 +69,10 @@
       "database/migrations/2026_10_22_210100_remove_static_dd7_pdf_links.php": "45dd026e4ebe96ff72e79af4caa3105a01227925a0a4cdc069577e4aee57b6d5"
     }
   },
-  "backwards_compatible": {}
+  "backwards_compatible": {
+    "database/migrations/2026_11_30_120000_add_quantity_price_tiers_to_products_table.php": {
+      "sha256": "ef6d0e147921e18a10a827790838ee0f0c1f1ce65562af772bb56eb46cf1e13d",
+      "rationale": "Adds only a nullable JSON quantity_price_tiers column to products. Existing rows keep NULL and use their regular prices; no prices or product data are rewritten. The previous app ignores the optional column, so its reads and writes remain compatible during activation or rollback."
+    }
+  }
 }

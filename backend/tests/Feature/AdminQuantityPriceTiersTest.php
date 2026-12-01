@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AdminUser;
 use App\Models\Product;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -27,6 +28,19 @@ class AdminQuantityPriceTiersTest extends TestCase
         ];
     }
 
+    private function assertTiers(array $expected, TestResponse $response, string $path = 'quantity_price_tiers'): void
+    {
+        // MySQL reorders JSON object keys; tier order and scalar types still matter.
+        $sortKeys = static function (array $tier): array {
+            ksort($tier);
+
+            return $tier;
+        };
+        $actual = $response->json($path);
+        $this->assertIsArray($actual);
+        $this->assertSame(array_map($sortKeys, $expected), array_map($sortKeys, $actual));
+    }
+
     public function test_admin_can_save_sorted_tiers_and_the_public_api_exposes_them(): void
     {
         $response = $this->postJson('/api/admin/products', $this->payload() + [
@@ -46,11 +60,11 @@ class AdminQuantityPriceTiersTest extends TestCase
         ];
         $product = Product::findOrFail($response->json('id'));
         $this->assertEquals($expected, $product->quantity_price_tiers);
-        $this->getJson('/api/admin/products/'.$product->id)->assertOk()->assertJsonPath('quantity_price_tiers', $expected);
-        $this->getJson('/api/v1/products/'.$product->slug)->assertOk()->assertJsonPath('quantity_price_tiers', $expected);
-        $this->getJson('/api/v1/products')->assertOk()->assertJsonPath('data.0.quantity_price_tiers', $expected);
-        $this->getJson('/api/v1/products/featured')->assertOk()->assertJsonPath('0.quantity_price_tiers', $expected);
-        $this->postJson('/api/admin/products/'.$product->id.'/duplicate')->assertCreated()->assertJsonPath('quantity_price_tiers', $expected);
+        $this->assertTiers($expected, $this->getJson('/api/admin/products/'.$product->id)->assertOk());
+        $this->assertTiers($expected, $this->getJson('/api/v1/products/'.$product->slug)->assertOk());
+        $this->assertTiers($expected, $this->getJson('/api/v1/products')->assertOk(), 'data.0.quantity_price_tiers');
+        $this->assertTiers($expected, $this->getJson('/api/v1/products/featured')->assertOk(), '0.quantity_price_tiers');
+        $this->assertTiers($expected, $this->postJson('/api/admin/products/'.$product->id.'/duplicate')->assertCreated());
     }
 
     public function test_admin_can_update_and_remove_tiers_without_affecting_older_payloads(): void
@@ -58,9 +72,8 @@ class AdminQuantityPriceTiersTest extends TestCase
         $product = Product::factory()->create();
         $tiers = [['min_quantity' => 50, 'max_quantity' => null, 'price' => 8.25]];
         $path = '/api/admin/products/'.$product->id;
-        $this->putJson($path, $this->payload() + ['quantity_price_tiers' => $tiers])
-            ->assertOk()->assertJsonPath('quantity_price_tiers', $tiers);
-        $this->putJson($path, $this->payload())->assertOk()->assertJsonPath('quantity_price_tiers', $tiers);
+        $this->assertTiers($tiers, $this->putJson($path, $this->payload() + ['quantity_price_tiers' => $tiers])->assertOk());
+        $this->assertTiers($tiers, $this->putJson($path, $this->payload())->assertOk());
         $this->putJson($path, $this->payload() + ['quantity_price_tiers' => []])
             ->assertOk()->assertJsonPath('quantity_price_tiers', []);
         $this->putJson($path, $this->payload() + ['quantity_price_tiers' => $tiers])->assertOk();
