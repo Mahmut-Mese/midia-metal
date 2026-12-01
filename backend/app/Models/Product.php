@@ -20,6 +20,7 @@ class Product extends Model
         'frontend_variant_layout',
         'selection_table_config',
         'price',
+        'quantity_price_tiers',
         'price_on_request',
         'old_price',
         'image',
@@ -51,6 +52,7 @@ class Product extends Model
     protected $casts = [
         'pdf_download_enabled' => 'boolean',
         'price_on_request' => 'boolean',
+        'quantity_price_tiers' => 'array',
         'show_variant_in_title' => 'boolean',
         'variant_options' => 'array',
         'selection_table_config' => 'array',

@@ -4,6 +4,7 @@
 // ---------------------------------------------------------------------------
 
 import type { VariantSelection } from "@/lib/variants";
+import type { QuantityPriceTier } from "@/types/product";
 
 /** A single item in the shopping cart. */
 export interface CartItem {
@@ -13,6 +14,9 @@ export interface CartItem {
   name: string;
   /** Formatted price string, e.g. "£150.00". */
   price: string | number;
+  /** Regular selected-variant price, retained when moving between quantity tiers. */
+  base_unit_price?: number | null;
+  quantity_price_tiers?: QuantityPriceTier[] | null;
   qty: number;
   image: string;
   /** Map of option name → { option, value } for the selected variants. */
@@ -91,6 +95,7 @@ export interface CheckoutLineItem {
  */
 export interface AddToCartProduct {
   price_on_request?: boolean;
+  quantity_price_tiers?: QuantityPriceTier[] | null;
   id: number | string;
   name: string;
   price: string | number;
@@ -101,4 +106,5 @@ export interface AddToCartProduct {
   stock_quantity?: number | null;
   variants?: unknown[] | null;
   variant_mode?: string | null;
+  variant_options?: unknown;
 }

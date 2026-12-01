@@ -6,7 +6,7 @@ import { apiFetch } from "@/lib/api";
 import { addToCart } from "@/stores/cart";
 import { $customer } from "@/stores/auth";
 import { clampQuantityToStock, getAvailableStock, MAX_ORDER_QUANTITY } from "@/lib/stock";
-import { formatMoneyValue } from "@/lib/pricing";
+import { formatMoneyValue, resolveSelectedVariantUnitPrice } from "@/lib/pricing";
 import {
   buildSelectedVariantsFromCombination,
   getVariantAttributes,
@@ -248,10 +248,10 @@ export default function SelectionTableSection({
     setSelectedVariants(buildSelectedVariantsFromCombination(variant, variantOptions));
   };
 
-  const updateRowQuantity = (rowKey: string, value: string) => {
+  const updateRowQuantity = (rowKey: string, value: string, availableStock: number | null) => {
     setRowQuantities((prev) => ({
       ...prev,
-      [rowKey]: parseQuantityInput(value),
+      [rowKey]: Math.max(1, clampQuantityToStock(parseQuantityInput(value), availableStock)),
     }));
   };
 
@@ -603,7 +603,7 @@ export default function SelectionTableSection({
                         ))}
                         {showPriceColumn && (
                           <th rowSpan={2} className={headerGroupCellClass}>
-                            Price
+                            Price per piece
                           </th>
                         )}
                         <th rowSpan={2} className={cartHeaderClass}>
@@ -632,7 +632,7 @@ export default function SelectionTableSection({
                       ))}
                       {showPriceColumn && (
                         <th className={headerCellClass}>
-                          Price
+                          Price per piece
                         </th>
                       )}
                       <th className={cartHeaderClass}>
@@ -652,6 +652,7 @@ export default function SelectionTableSection({
                     });
                     const rowOutOfStock = rowAvailableStock !== null && rowAvailableStock <= 0;
                     const rowQuantity = rowQuantities[rowKey] || 1;
+                    const rowPrice = resolveSelectedVariantUnitPrice(product.price, rowSelection, product, rowQuantity);
                     const rowBgClass = index % 2 === 0 ? "bg-[#f8fafc]" : "bg-white";
 
                     return (
@@ -690,7 +691,7 @@ export default function SelectionTableSection({
                         ))}
                         {showPriceColumn && (
                           <td className={`${priceCellClass} ${rowBgClass}`}>
-                            {formatMoneyValue(variant?.price ?? product?.price ?? "") || "-"}
+                            {formatMoneyValue(rowPrice ?? variant?.price ?? product?.price ?? "") || "-"}
                           </td>
                         )}
                         <td className={`${actionCellClass} ${rowBgClass}`}>
@@ -709,15 +710,17 @@ export default function SelectionTableSection({
                             <div className="flex items-stretch justify-center">
                               <input
                                 type="number"
+                                aria-label={`Quantity for ${Object.values(attributes).join(" / ")}`}
                                 min={1}
                                 max={rowAvailableStock !== null ? Math.min(rowAvailableStock, MAX_ORDER_QUANTITY) : MAX_ORDER_QUANTITY}
                                 value={rowQuantity}
                                 onClick={(event) => event.stopPropagation()}
-                                onChange={(event) => updateRowQuantity(rowKey, event.target.value)}
+                                onChange={(event) => updateRowQuantity(rowKey, event.target.value, rowAvailableStock)}
                                 className={quantityInputClass}
                               />
                               <button
                                 type="button"
+                                aria-label={`Add ${Object.values(attributes).join(" / ")} to basket`}
                                 onClick={(event) => {
                                   event.stopPropagation();
                                   handleAddRowToCart(variant);

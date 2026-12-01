@@ -70,7 +70,7 @@ class CheckoutCalculator
 
             $variantDetails = $this->resolveVariants($product, $item['selected_variants'] ?? [], $quantity, $index);
             $this->checkCombinedStock($product, $variantDetails, $quantity, $index, $requestedStock);
-            $unitPrice = $this->resolveUnitPrice($product, $variantDetails);
+            $unitPrice = $this->resolveUnitPrice($product, $variantDetails, $quantity);
 
             return [
                 'product_id' => $product->id,
@@ -312,8 +312,20 @@ class CheckoutCalculator
         return count($resolved) > 0 ? $resolved : null;
     }
 
-    private function resolveUnitPrice(Product $product, ?array $variantDetails): float
+    private function resolveUnitPrice(Product $product, ?array $variantDetails, int $quantity): float
     {
+        // Each matching tier sets the unit price for the entire basket line.
+        // A gap retains the normal selected-variant or product price.
+        foreach ($product->quantity_price_tiers ?? [] as $tier) {
+            if (is_array($tier)
+                && isset($tier['min_quantity'], $tier['price'])
+                && $quantity >= $tier['min_quantity']
+                && (! isset($tier['max_quantity']) || $quantity <= $tier['max_quantity'])
+                && is_numeric($tier['price']) && (float) $tier['price'] >= 0) {
+                return round((float) $tier['price'], 2);
+            }
+        }
+
         $basePrice = round($this->parseMoney($product->price), 2);
 
         $selectedVariant = ProductVariantResolver::resolveSelectedVariant($product, $variantDetails);

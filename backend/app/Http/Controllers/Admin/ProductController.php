@@ -36,6 +36,8 @@ class ProductController extends Controller
     {
         $validated = $request->validated();
 
+        $validated = $this->normalizeQuantityPriceTiers($validated);
+
         $validated['description'] = HtmlSanitizer::richText($validated['description'] ?? null);
         $validated['price'] = $this->normalizeMoneyValue($validated['price'] ?? null, 'price') ?? '';
         $validated['old_price'] = $this->normalizeMoneyValue($validated['old_price'] ?? null, 'old_price');
@@ -83,6 +85,8 @@ class ProductController extends Controller
     public function update(SaveProductRequest $request, Product $product)
     {
         $validated = $request->validated();
+
+        $validated = $this->normalizeQuantityPriceTiers($validated);
 
         $validated['description'] = HtmlSanitizer::richText($validated['description'] ?? null);
         $validated['price'] = $this->normalizeMoneyValue($validated['price'] ?? null, 'price') ?? '';
@@ -146,6 +150,23 @@ class ProductController extends Controller
     public function categories()
     {
         return response()->json(ProductCategory::orderBy('order')->get());
+    }
+
+    private function normalizeQuantityPriceTiers(array $validated): array
+    {
+        if (array_key_exists('quantity_price_tiers', $validated)) {
+            $validated['quantity_price_tiers'] = collect($validated['quantity_price_tiers'] ?? [])
+                ->sortBy('min_quantity')
+                ->map(fn (array $tier) => [
+                    'min_quantity' => (int) $tier['min_quantity'],
+                    'max_quantity' => isset($tier['max_quantity']) ? (int) $tier['max_quantity'] : null,
+                    'price' => round((float) $tier['price'], 2),
+                ])
+                ->values()
+                ->all();
+        }
+
+        return $validated;
     }
 
     private function normalizeVariants(

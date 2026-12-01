@@ -1,5 +1,6 @@
 import { buildVariantSizeSummary, formatVariantDimensionValue, findMatchingCombinationVariant, getProductVariantMode, getVariantAttributes, getVariantOptionNames, resolveSelectedVariantRecord } from "@/lib/variants";
 import type { DimensionUnit } from "@/lib/dimensions";
+import type { QuantityPriceTier } from "@/types/product";
 
 export const PRICE_ON_REQUEST_LABEL = "Contact us for price";
 
@@ -34,10 +35,41 @@ export const shouldShowOldPrice = (oldPrice: unknown, currentPrice: unknown): bo
   return old !== null && current !== null && old > current;
 };
 
+export const resolveQuantityUnitPrice = (
+  basePrice: unknown,
+  quantity: number,
+  tiers?: QuantityPriceTier[] | null,
+): number | null => {
+  const tier = Number.isInteger(quantity) && quantity > 0 && Array.isArray(tiers)
+    ? tiers.find((candidate) => quantity >= candidate.min_quantity
+      && (candidate.max_quantity === null || quantity <= candidate.max_quantity))
+    : undefined;
+  return parseMoneyValue(tier?.price) ?? parseMoneyValue(basePrice);
+};
+
+export type ProductPricing = {
+  price_on_request?: boolean;
+  quantity_price_tiers?: QuantityPriceTier[] | null;
+  variant_mode?: unknown;
+  variant_options?: unknown;
+  variants?: Array<Record<string, any>> | null;
+};
+
 export const resolveSelectedVariantUnitPrice = (
   basePrice: unknown,
   selectedVariants?: Record<string, any> | null,
-  productOrVariants?: { price_on_request?: boolean; variant_mode?: unknown; variant_options?: unknown; variants?: Array<Record<string, any>> | null } | Array<Record<string, any>> | null,
+  productOrVariants?: ProductPricing | Array<Record<string, any>> | null,
+  quantity = 1,
+): number | null => {
+  if (!Array.isArray(productOrVariants) && productOrVariants?.price_on_request) return null;
+  const regularPrice = resolveVariantUnitPrice(basePrice, selectedVariants, productOrVariants);
+  return resolveQuantityUnitPrice(regularPrice, quantity, Array.isArray(productOrVariants) ? null : productOrVariants?.quantity_price_tiers);
+};
+
+const resolveVariantUnitPrice = (
+  basePrice: unknown,
+  selectedVariants?: Record<string, any> | null,
+  productOrVariants?: ProductPricing | Array<Record<string, any>> | null,
 ): number | null => {
   if (!Array.isArray(productOrVariants) && productOrVariants?.price_on_request) return null;
   const base = parseMoneyValue(basePrice);
@@ -103,11 +135,12 @@ export const getStandardizedDisplayPrice = (product: any): string => {
       
     if (validPrices.length > 0) {
       const minPrice = Math.min(...validPrices);
-      return `£${minPrice.toFixed(2)}`;
+      return formatMoneyValue(resolveQuantityUnitPrice(minPrice, 1, product.quantity_price_tiers));
     }
   }
   
-  return base !== null ? `£${base.toFixed(2)}` : String(product.price || "");
+  const price = resolveQuantityUnitPrice(base, 1, product.quantity_price_tiers);
+  return price !== null ? formatMoneyValue(price) : String(product.price || "");
 };
 
 export const getStandardizedDisplayTitle = (product: any, activeVariantMap?: Record<string, any> | null, dimensionUnit?: DimensionUnit): string => {

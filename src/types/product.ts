@@ -11,6 +11,13 @@ export type ShippingClass = "standard" | "freight";
 /** Variant mode stored on the product. */
 export type VariantMode = "legacy" | "combination";
 
+/** Inclusive quantity range; a null maximum means there is no upper limit. */
+export interface QuantityPriceTier {
+  min_quantity: number;
+  max_quantity: number | null;
+  price: number;
+}
+
 /** Section key for the variant table column visibility config. */
 export type VariantTableSection = "size" | "general" | "combination";
 
@@ -108,6 +115,7 @@ export interface Product extends ShippingDimensions {
   selection_table_config: Record<string, unknown> | null;
   price: string;
   price_on_request?: boolean;
+  quantity_price_tiers?: QuantityPriceTier[] | null;
   old_price: string | null;
   image: string;
   gallery: string[];
@@ -146,6 +154,7 @@ export interface ProductSummary {
   slug: string;
   price: string;
   price_on_request?: boolean;
+  quantity_price_tiers?: QuantityPriceTier[] | null;
   old_price?: string | null;
   image: string;
 }

@@ -29,8 +29,8 @@ import { $customer, logoutCustomer } from "@/stores/auth";
 import { toast } from "sonner";
 import Breadcrumb from "@/components/Breadcrumb";
 import SelectionTableSection from "@/components/product/SelectionTableSection";
-import { formatMoneyValue, resolveSelectedVariantUnitPrice, getStandardizedDisplayPrice, getStandardizedDisplayTitle, shouldShowOldPrice, PRICE_ON_REQUEST_LABEL, getProductQuoteUrl } from "@/lib/pricing";
-import { getAvailableStock, MAX_ORDER_QUANTITY } from "@/lib/stock";
+import { formatMoneyValue, resolveQuantityUnitPrice, resolveSelectedVariantUnitPrice, getStandardizedDisplayPrice, getStandardizedDisplayTitle, shouldShowOldPrice, PRICE_ON_REQUEST_LABEL, getProductQuoteUrl } from "@/lib/pricing";
+import { clampQuantityToStock, getAvailableStock, MAX_ORDER_QUANTITY } from "@/lib/stock";
 import { DIMENSION_FIELD_LABELS, fromCentimetres, getDimensionUnit } from "@/lib/dimensions";
 import {
   buildVariantSizeSummary,
@@ -343,7 +343,7 @@ function ProductDetailIsland({ id, initialProduct, initialRelated }: { id: strin
     : selectedSizeVariant ?? selectedGeneralVariants[0] ?? resolvedSelectedVariant ?? null;
   const hasCompleteSelection = isCompleteVariantSelection(product, selectedVariants);
   const availableStock = product ? getAvailableStock({ ...product, selected_variants: selectedVariants }) : null;
-  const selectedUnitPrice = product ? resolveSelectedVariantUnitPrice(product.price, selectedVariants, product) : null;
+  const selectedUnitPrice = product ? resolveSelectedVariantUnitPrice(product.price, selectedVariants, product, qty) : null;
   const displayedUnitPrice = selectedUnitPrice ?? product?.price;
   const displayedTotalPrice = typeof displayedUnitPrice === "number"
     ? displayedUnitPrice * qty
@@ -381,7 +381,7 @@ function ProductDetailIsland({ id, initialProduct, initialRelated }: { id: strin
 
     switch (columnKey) {
       case "price":
-        return product?.price_on_request ? PRICE_ON_REQUEST_LABEL : formatMoneyValue(variant?.price ?? selectedUnitPrice ?? product?.price ?? "");
+        return product?.price_on_request ? PRICE_ON_REQUEST_LABEL : formatMoneyValue(resolveQuantityUnitPrice(variant?.price ?? selectedUnitPrice ?? product?.price, qty, product?.quantity_price_tiers));
       case "stock": {
         const stockValue = variant?.stock ?? product?.stock_quantity;
         return stockValue === null || stockValue === undefined || stockValue === ""
@@ -709,7 +709,6 @@ function ProductDetailIsland({ id, initialProduct, initialRelated }: { id: strin
 
     const cartProduct = {
       ...product,
-      price: formatMoneyValue(selectedUnitPrice ?? product.price),
       selected_variants: selectedVariants,
       available_stock: availableStock,
     };
@@ -888,7 +887,6 @@ function ProductDetailIsland({ id, initialProduct, initialRelated }: { id: strin
             ) : (
               <p className="mb-3 text-[12px] font-medium uppercase tracking-wide text-[#6e7a92]">VAT included</p>
             )}
-
             <div className="flex items-center gap-3 flex-wrap mb-3">
               {product.price_on_request && (
                 <a href={getProductQuoteUrl(product, selectedVariants)} className="min-h-[50px] px-8 py-3 bg-orange text-white text-sm font-semibold inline-flex items-center hover:bg-orange-hover transition-colors">
@@ -899,7 +897,20 @@ function ProductDetailIsland({ id, initialProduct, initialRelated }: { id: strin
                 <>
                   <div>
                     <div className="w-[118px] h-[50px] border border-[#cad4e4] flex items-center px-5 bg-[#eaf0f3]">
-                      <span className="text-base text-primary">{qty}</span>
+                      <input
+                        type="number"
+                        aria-label="Quantity"
+                        min={1}
+                        step={1}
+                        max={availableStock !== null ? Math.min(availableStock, MAX_ORDER_QUANTITY) : MAX_ORDER_QUANTITY}
+                        value={qty}
+                        disabled={isOutOfStock}
+                        onChange={(event) => {
+                          const requested = Number.parseInt(event.target.value, 10);
+                          setQty(Math.max(1, clampQuantityToStock(Number.isFinite(requested) ? requested : 1, availableStock)));
+                        }}
+                        className="w-14 min-w-0 bg-transparent text-base text-primary outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                      />
                       <div className="ml-auto flex flex-col">
                         <button
                           type="button"

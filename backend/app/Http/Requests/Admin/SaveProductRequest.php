@@ -33,6 +33,25 @@ class SaveProductRequest extends FormRequest
         // ProductController normalizes column sections. Keep their existing JSON,
         // including empty arrays, while validating the optional unit metadata.
         $validator->excludeUnvalidatedArrayKeys = false;
+
+        $validator->after(function (Validator $validator) {
+            if ($validator->errors()->isNotEmpty()) {
+                return;
+            }
+
+            $previousMaximum = 0;
+            foreach (collect($this->input('quantity_price_tiers', []) ?? [])->sortBy('min_quantity') as $index => $tier) {
+                $minimum = (int) $tier['min_quantity'];
+                $maximum = isset($tier['max_quantity']) ? (int) $tier['max_quantity'] : null;
+                if ($maximum !== null && $maximum < $minimum) {
+                    $validator->errors()->add("quantity_price_tiers.$index.max_quantity", 'The maximum quantity must be at least the minimum quantity.');
+                }
+                if ($previousMaximum === null || $minimum <= $previousMaximum) {
+                    $validator->errors()->add("quantity_price_tiers.$index.min_quantity", 'Quantity price ranges must not overlap.');
+                }
+                $previousMaximum = $previousMaximum === null || $maximum === null ? null : max($previousMaximum, $maximum);
+            }
+        });
     }
 
     /** @return array<string, mixed> */
@@ -48,6 +67,11 @@ class SaveProductRequest extends FormRequest
             'selection_table_config' => 'nullable|array',
             'price_on_request' => 'boolean',
             'price' => [$this->boolean('price_on_request') ? 'nullable' : 'required', 'string', 'regex:/^\s*£?\s*\d+(?:,\d{3})*(?:\.\d{1,2})?\s*$/'],
+            'quantity_price_tiers' => 'nullable|array|list|max:100',
+            'quantity_price_tiers.*' => 'required|array:min_quantity,max_quantity,price',
+            'quantity_price_tiers.*.min_quantity' => 'required|integer|min:1|max:999',
+            'quantity_price_tiers.*.max_quantity' => 'nullable|integer|min:1|max:999',
+            'quantity_price_tiers.*.price' => 'required|numeric|min:0|decimal:0,2',
             'image' => 'nullable|string',
             'gallery' => 'nullable|array',
             'description' => 'nullable|string',

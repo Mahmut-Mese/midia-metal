@@ -253,6 +253,14 @@ React SPA at `/admin/*` with React Router navigation. Uses cookie-based auth (Sa
 
 Routes: dashboard, products, orders, customers, blog, services, portfolio, categories, coupons, quotes, reviews, FAQ, messages, settings.
 
+### Quantity pricing
+
+In **Products → Add/Edit product → Quantity pricing**, add a minimum quantity, maximum quantity, and VAT-inclusive price per piece. For example, enter `1–49 / £10`, `50–50 / £8`, `51–99 / £7`, and `100–blank / £6`. Equal bounds price an exact quantity; a blank maximum means no upper limit. Ranges cannot overlap. Remove all rows to return to regular pricing.
+
+The matching unit price applies to every piece in the basket line, with each variant counted separately. Quantities outside the configured ranges use the regular product or variant price. The product page, basket, and checkout update automatically; the server recalculates payment and order amounts from the saved tiers. Quote-only products keep their tiers inactive.
+
+Run `php artisan migrate` from `backend/` before using or deploying quantity pricing to add the nullable `quantity_price_tiers` column. Existing products retain their current prices until tiers are added.
+
 ## Troubleshooting
 
 ### Existing Word product descriptions

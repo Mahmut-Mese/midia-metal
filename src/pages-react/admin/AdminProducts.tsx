@@ -8,6 +8,7 @@ import ProductImage from "@/components/ProductImage";
 import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
 import VariantColumnManager from "@/components/admin/VariantColumnManager";
 import DimensionInput from "@/components/admin/DimensionInput";
+import QuantityPricingEditor, { quantityPriceTiersForStorage, toQuantityPriceTierDrafts, validateQuantityPriceTiers } from "@/components/admin/QuantityPricingEditor";
 import { DIMENSION_UNITS, DIMENSION_FIELD_LABELS, getDimensionUnit, dimensionColumnLabel } from "@/lib/dimensions";
 import { SortableTableHeader, sortRows, useTableSort } from "@/components/admin/SortableTableHeader";
 import {
@@ -104,6 +105,7 @@ export default function AdminProducts() {
     const [specificationRows, setSpecificationRows] = useState<SpecificationRow[]>([]);
     const [newSpecification, setNewSpecification] = useState({ name: "", value: "" });
     const [specificationError, setSpecificationError] = useState("");
+    const [quantityPricingError, setQuantityPricingError] = useState("");
     const nextSpecificationId = useRef(0);
     const [tagsInput, setTagsInput] = useState("");
     const [newSizeVariant, setNewSizeVariant] = useState(createEmptySizeVariant());
@@ -124,6 +126,7 @@ export default function AdminProducts() {
     const hasPriceAboveOldPrice = !currentProduct?.price_on_request && oldPriceValue !== null && [
         currentProduct?.price,
         ...(currentProduct?.variants || []).map((variant: any) => variant?.price),
+        ...(currentProduct?.quantity_price_tiers || []).map((tier: { price: string }) => tier.price),
     ].some((price) => {
         const parsedPrice = parseMoneyValue(price);
         return parsedPrice !== null && parsedPrice > oldPriceValue;
@@ -231,6 +234,7 @@ export default function AdminProducts() {
                     ? normalizeSelectionTableConfig(product.selection_table_config, combinationOptionNames, product.variants || [], selectionTableSourceKeys)
                     : null,
                 price: stripCurrencyForAdmin(product.price),
+                quantity_price_tiers: toQuantityPriceTierDrafts(product.quantity_price_tiers),
                 old_price: stripCurrencyForAdmin(product.old_price),
                 show_variant_in_title: Boolean(product.show_variant_in_title),
                 specifications: normalizeSpecifications(product.specifications),
@@ -254,6 +258,7 @@ export default function AdminProducts() {
                 selection_table_config: null,
                 price: "",
                 price_on_request: false,
+                quantity_price_tiers: [],
                 old_price: "",
                 image: "",
                 gallery: [],
@@ -292,6 +297,7 @@ export default function AdminProducts() {
         nextSpecificationId.current = rows.length;
         setNewSpecification({ name: "", value: "" });
         setSpecificationError("");
+        setQuantityPricingError("");
         setTagsInput(Array.isArray(nextProduct.tags) ? nextProduct.tags.join(", ") : "");
         setNewSizeVariant(createEmptySizeVariant());
         setNewCombinationVariant(createEmptyCombinationVariant(prod?.combination_variant_options_draft || prod?.variant_options || []));
@@ -312,6 +318,13 @@ export default function AdminProducts() {
                 return;
             }
             const finalProduct = { ...currentProduct };
+            const quantityError = validateQuantityPriceTiers(finalProduct.quantity_price_tiers || []);
+            setQuantityPricingError(quantityError);
+            if (quantityError) {
+                toast.error(quantityError);
+                return;
+            }
+            finalProduct.quantity_price_tiers = quantityPriceTiersForStorage(finalProduct.quantity_price_tiers || []);
             if (derivedPrice !== null && !finalProduct.price_on_request) finalProduct.price = derivedPrice.toFixed(2);
             finalProduct.specifications = Object.fromEntries(rows.map((row) => [row.name.trim(), row.value.trim()]));
 
@@ -1412,7 +1425,7 @@ export default function AdminProducts() {
                         <tr>
                             <SortableTableHeader label="Product" sortKey="name" sort={sort} onSort={toggleSort} />
                             <SortableTableHeader label="Category" sortKey="category.name" sort={sort} onSort={toggleSort} />
-                            <SortableTableHeader label="Price" sortKey="price" sort={sort} onSort={toggleSort} />
+                            <SortableTableHeader label="Regular price" sortKey="price" sort={sort} onSort={toggleSort} />
                             <SortableTableHeader label="Status" sortKey="active" sort={sort} onSort={toggleSort} />
                             <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
                         </tr>
@@ -1564,6 +1577,17 @@ export default function AdminProducts() {
                                                 One or more prices are higher than the old price. The old price will not be shown to customers for those prices.
                                             </p>
                                         )}
+                                    </div>
+                                    <div className="col-span-2">
+                                        <QuantityPricingEditor
+                                            rows={currentProduct.quantity_price_tiers || []}
+                                            onChange={(quantity_price_tiers) => {
+                                                setCurrentProduct({ ...currentProduct, quantity_price_tiers });
+                                                setQuantityPricingError("");
+                                            }}
+                                            error={quantityPricingError}
+                                            priceOnRequest={Boolean(currentProduct.price_on_request)}
+                                        />
                                     </div>
                                     <div className="col-span-2">
                                         <ImageUpload

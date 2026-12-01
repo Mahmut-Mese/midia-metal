@@ -14,11 +14,22 @@ import { atom, computed } from 'nanostores';
 import { apiFetch, ApiError } from '@/lib/api';
 import { resolveSelectedVariantRecord } from '@/lib/variants';
 import { clampQuantityToStock, getAvailableStock } from '@/lib/stock';
-import { formatMoneyValue, resolveSelectedVariantUnitPrice } from '@/lib/pricing';
+import { formatMoneyValue, resolveQuantityUnitPrice, resolveSelectedVariantUnitPrice, type ProductPricing } from '@/lib/pricing';
 
 // --- Types (re-exported from canonical types) ---
 export type { CartItem, AppliedCoupon, AddToCartProduct } from '@/types/cart';
 import type { CartItem, AppliedCoupon, AddToCartProduct } from '@/types/cart';
+
+/** Keep the regular price so lowering quantity or entering a tier gap restores it. */
+function cartPricing(product: ProductPricing & { price: unknown }, selectedVariants: CartItem['selected_variants'], quantity: number) {
+  const basePrice = resolveSelectedVariantUnitPrice(product.price, selectedVariants, { ...product, quantity_price_tiers: null });
+  const tiers = product.quantity_price_tiers ?? [];
+  return {
+    base_unit_price: basePrice,
+    quantity_price_tiers: tiers,
+    price: formatMoneyValue(resolveQuantityUnitPrice(basePrice, quantity, tiers) ?? product.price),
+  };
+}
 
 // --- Core state ---
 function loadCart(): CartItem[] {
@@ -70,7 +81,7 @@ export async function refreshCartAvailability() {
     if (!product || product.price_on_request || selectionMissing) return { ...item, available_stock: 0, availability_error: `${item.name} is no longer available to order. Remove it from your basket and choose an available product.` };
     return {
       ...item,
-      price: formatMoneyValue(resolveSelectedVariantUnitPrice(product.price, item.selected_variants, product) ?? product.price),
+      ...cartPricing(product as ProductPricing & { price: unknown }, item.selected_variants, item.qty),
       track_stock: product.track_stock,
       stock_quantity: product.stock_quantity,
       available_stock: getAvailableStock({ ...product, selected_variants: item.selected_variants }),
@@ -229,9 +240,6 @@ export function addToCart(product: AddToCartProduct, quantity: number = 1) {
   if (existing) {
     const requestedQty = existing.qty + quantity;
     const nextQty = clampQuantityToStock(requestedQty, availableStock);
-    const resolvedPrice = formatMoneyValue(
-      resolveSelectedVariantUnitPrice(product.price, product.selected_variants, product) ?? product.price
-    );
 
     if (availableStock !== null && nextQty < requestedQty) {
       showToast(`Only ${availableStock} unit(s) of ${product.name} are in stock.`);
@@ -242,7 +250,7 @@ export function addToCart(product: AddToCartProduct, quantity: number = 1) {
         item.id === uniqueId
           ? {
               ...item,
-              price: resolvedPrice,
+              ...cartPricing(product, product.selected_variants, nextQty),
               qty: nextQty,
               track_stock: product.track_stock,
               stock_quantity: product.stock_quantity ?? null,
@@ -266,9 +274,7 @@ export function addToCart(product: AddToCartProduct, quantity: number = 1) {
       id: uniqueId,
       product_id: product.id,
       name: product.name,
-      price: formatMoneyValue(
-        resolveSelectedVariantUnitPrice(product.price, product.selected_variants, product) ?? product.price
-      ),
+      ...cartPricing(product, product.selected_variants, nextQty),
       image: product.image,
       qty: nextQty,
       selected_variants: product.selected_variants,
@@ -297,7 +303,12 @@ export function updateQuantity(id: number | string, qty: number) {
         toastMessage = `Only ${item.available_stock} unit(s) of ${item.name} are in stock.`;
       }
 
-      return { ...item, qty: nextQty === 0 ? 1 : nextQty };
+      const finalQty = nextQty === 0 ? 1 : nextQty;
+      return {
+        ...item,
+        qty: finalQty,
+        price: formatMoneyValue(resolveQuantityUnitPrice(item.base_unit_price ?? item.price, finalQty, item.quantity_price_tiers) ?? item.price),
+      };
     })
   );
 
@@ -363,6 +374,7 @@ export async function hydrateCartStock() {
 
         return {
           ...item,
+          ...cartPricing(product as ProductPricing & { price: unknown }, item.selected_variants, item.qty),
           track_stock: Boolean(product.track_stock),
           stock_quantity: typeof product.stock_quantity === 'number' ? product.stock_quantity : null,
           available_stock: getAvailableStock({

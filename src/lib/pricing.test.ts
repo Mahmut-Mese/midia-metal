@@ -5,7 +5,40 @@ import {
   resolveSelectedVariantUnitPrice,
   getStandardizedDisplayPrice,
   getStandardizedDisplayTitle,
+  resolveQuantityUnitPrice,
 } from "@/lib/pricing";
+
+const quantityTiers = [
+  { min_quantity: 1, max_quantity: 49, price: 10 },
+  { min_quantity: 50, max_quantity: 50, price: 8 },
+  { min_quantity: 51, max_quantity: 99, price: 7 },
+  { min_quantity: 100, max_quantity: null, price: 6 },
+];
+
+describe('quantity pricing', () => {
+  it.each([[1, 10], [49, 10], [50, 8], [51, 7], [99, 7], [100, 6], [999, 6]])('prices %i pieces at £%i each', (quantity, expected) => {
+    expect(resolveQuantityUnitPrice(12, quantity, quantityTiers)).toBe(expected);
+  });
+
+  it('uses the regular variant price outside tiers and applies tiers to the chosen variant', () => {
+    const product = { price: 12, variant_mode: 'combination', variant_options: ['Size'], variants: [{ attributes: { Size: 'Large' }, price: 15 }], quantity_price_tiers: [quantityTiers[3]] };
+    const selected = { Size: { option: 'Size', value: 'Large' } };
+    expect(resolveSelectedVariantUnitPrice(product.price, selected, product, 99)).toBe(15);
+    expect(resolveSelectedVariantUnitPrice(product.price, selected, product, 100)).toBe(6);
+    expect(resolveSelectedVariantUnitPrice(product.price, selected, { ...product, price_on_request: true }, 100)).toBeNull();
+  });
+
+  it('allows a zero price and falls back when tiers are absent', () => {
+    expect(resolveQuantityUnitPrice(12, 50, [{ min_quantity: 50, max_quantity: null, price: 0 }])).toBe(0);
+    expect(resolveQuantityUnitPrice(12, 50, null)).toBe(12);
+  });
+
+  it('shows the one-piece price in catalogue cards without advertising a bulk-only price', () => {
+    expect(getStandardizedDisplayPrice({ price: 12, quantity_price_tiers: quantityTiers })).toBe('£10.00');
+    expect(getStandardizedDisplayPrice({ price: 12, quantity_price_tiers: [quantityTiers[3]] })).toBe('£12.00');
+    expect(getStandardizedDisplayPrice({ price: 12, variants: [{ price: 15 }], quantity_price_tiers: quantityTiers })).toBe('£10.00');
+  });
+});
 
 describe("parseMoneyValue", () => {
   it("parses a plain number", () => {
