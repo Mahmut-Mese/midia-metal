@@ -13,14 +13,16 @@ const rows = [
   ['site_name', 'Midia M Metal', 'header'], ['site_logo', '', 'header'],
   ['company_email', 'old@example.com', 'general'], ['contact_email', 'info@midia-metal.com', 'footer'],
   ['contact_phone', '07545888522', 'footer'], ['contact_address', 'London factory address', 'footer'],
+  ['contact_mobile', '', 'general'],
   ['contact_map_url', 'https://www.google.com/maps/embed?pb=custom', 'contact'],
   ['social_instagram', 'https://www.instagram.com/', 'footer'], ['footer_working_hours', 'Mon–Fri 9–6', 'footer'],
+  ['social_facebook', '#', 'footer'],
   ['header_nav_home', 'Home', 'header'], ['footer_nav_home', 'Home', 'footer'],
   ['footer_text', '© {{site_name}}', 'footer'], ['footer_info_cookies', 'Cookie Policy', 'footer'],
   ['contact_page_title', 'Contact', 'contact'], ['services_hero_phone', 'old number', 'services'],
   ['vat_rate', '20', 'shipping-tax'], ['tax_rate', '15', 'shipping-tax'],
   ['vat_enabled', '1', 'shipping-tax'], ['tax_enabled', '1', 'shipping-tax'],
-].map(([key, value, group], id) => ({ id, key, value, group, type: key === 'site_logo' ? 'image' : 'text' }));
+].map(([key, value, group], id) => ({ id, key, value, group, type: key === 'site_logo' ? 'image' : key.startsWith('social_') ? 'url' : 'text' }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -33,6 +35,34 @@ afterEach(cleanup);
 const open = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
 describe('General settings management', () => {
+  it('edits landline and mobile independently and saves both in General', async () => {
+    render(<AdminSettings />);
+    await screen.findByRole('button', { name: 'Company & contact details' });
+    open('Company & contact details');
+    const landline = screen.getByLabelText('Landline phone number');
+    const mobile = screen.getByLabelText('Mobile phone number');
+    expect(landline).toHaveValue('07545888522');
+    expect(mobile).toHaveValue('');
+    expect(landline).toHaveAttribute('type', 'tel');
+    expect(mobile).toHaveAttribute('type', 'tel');
+    // Unconfigured links in a collapsed section must not block saving contact details.
+    expect(screen.getByLabelText('Facebook profile URL')).toHaveValue('');
+    expect(screen.getByLabelText('Facebook profile URL')).toBeValid();
+    fireEvent.change(landline, { target: { value: '020 7946 0012' } });
+    fireEvent.change(mobile, { target: { value: '07700 900123' } });
+    open('Save General Settings');
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    const put = vi.mocked(apiFetch).mock.calls.find(([, options]) => options?.method === 'PUT');
+    expect(JSON.parse(put![1]!.body as string)).toEqual({ settings: { contact_phone: '020 7946 0012', contact_mobile: '07700 900123' } });
+
+    fireEvent.change(mobile, { target: { value: '' } });
+    open('Save General Settings');
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    const lastPut = vi.mocked(apiFetch).mock.calls.filter(([, options]) => options?.method === 'PUT').at(-1);
+    expect(JSON.parse(lastPut![1]!.body as string)).toEqual({ settings: { contact_mobile: '' } });
+    expect(landline).toHaveValue('020 7946 0012');
+  });
+
   it('replaces the old tabs with collapsed groups, preserving edits when switching groups', async () => {
     render(<AdminSettings />);
     await screen.findByRole('button', { name: 'Company & contact details' });

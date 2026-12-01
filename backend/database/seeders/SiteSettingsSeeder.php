@@ -152,6 +152,7 @@ class SiteSettingsSeeder extends Seeder
             ['key' => 'footer_label_info', 'value' => 'Information', 'type' => 'text', 'group' => 'general'],
             ['key' => 'contact_address', 'value' => 'Unit 8A Cromwell Centre, Hainaut Business Park, ILFORD, IG6 3UG', 'type' => 'textarea', 'group' => 'general'],
             ['key' => 'contact_phone', 'value' => '07545888522', 'type' => 'text', 'group' => 'general'],
+            ['key' => 'contact_mobile', 'value' => '', 'type' => 'text', 'group' => 'general'],
             ['key' => 'contact_email', 'value' => 'info@midia-metal.com', 'type' => 'text', 'group' => 'general'],
             ['key' => 'social_facebook', 'value' => '#', 'type' => 'url', 'group' => 'general'],
             ['key' => 'social_twitter', 'value' => '#', 'type' => 'url', 'group' => 'general'],

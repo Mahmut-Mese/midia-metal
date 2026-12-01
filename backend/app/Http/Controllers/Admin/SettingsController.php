@@ -26,6 +26,7 @@ class SettingsController extends Controller
             'settings.contact_email' => 'sometimes|nullable|email:rfc|max:254',
             'settings.site_name' => 'sometimes|required|string|max:255',
             'settings.contact_phone' => 'sometimes|nullable|string|max:80',
+            'settings.contact_mobile' => 'sometimes|nullable|string|max:80',
             'settings.contact_address' => 'sometimes|nullable|string|max:2000',
         ]);
         $settings = $request->input('settings', []);

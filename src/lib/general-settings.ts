@@ -3,7 +3,7 @@ import type { SettingsSection, SiteSetting } from '@/types/settings';
 export const LEGACY_GENERAL_KEYS = new Set(['company_name', 'company_email', 'company_phone', 'company_address', 'services_hero_phone', 'nav_faq']);
 
 export const GENERAL_SECTIONS: SettingsSection[] = [
-  { id: 'company', title: 'Company & contact details', description: 'The shared name, email, phone and address used throughout the website.', keys: ['site_name', 'contact_email', 'contact_phone', 'contact_address', 'contact_map_url'] },
+  { id: 'company', title: 'Company & contact details', description: 'Manage your company name, email, phone numbers and address. The Contact page shows the landline first, then the mobile number.', keys: ['site_name', 'contact_email', 'contact_phone', 'contact_mobile', 'contact_address', 'contact_map_url'] },
   { id: 'branding', title: 'Site logo', description: 'Upload or replace the logo used across the website.', keys: ['site_logo'] },
   { id: 'social', title: 'Social media', description: 'Profile links used in the menu and footer.', keys: ['social_facebook', 'social_twitter', 'social_tiktok', 'social_instagram'] },
   { id: 'hours', title: 'Working hours', description: 'Opening hours displayed in the footer.', keys: ['footer_working_hours'] },
@@ -13,7 +13,7 @@ export const GENERAL_SECTIONS: SettingsSection[] = [
 ];
 
 export const GENERAL_LABELS: Record<string, string> = {
-  site_name: 'Company / site name', contact_email: 'Contact email', contact_phone: 'Contact phone',
+  site_name: 'Company / site name', contact_email: 'Contact email', contact_phone: 'Landline phone number', contact_mobile: 'Mobile phone number',
   contact_address: 'Factory address', contact_map_url: 'Location map URL', site_logo: 'Site logo',
   social_facebook: 'Facebook profile URL', social_twitter: 'X / Twitter profile URL', social_tiktok: 'TikTok profile URL', social_instagram: 'Instagram profile URL',
   footer_working_hours: 'Working hours', footer_text: 'Copyright text', footer_label_office: 'Factory heading',

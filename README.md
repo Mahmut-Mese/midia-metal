@@ -253,6 +253,10 @@ React SPA at `/admin/*` with React Router navigation. Uses cookie-based auth (Sa
 
 Routes: dashboard, products, orders, customers, blog, services, portfolio, categories, coupons, quotes, reviews, FAQ, messages, settings.
 
+### Contact phone numbers
+
+In **Site Management → General → Company & contact details**, edit **Landline phone number** and **Mobile phone number**, then save General Settings. The Contact page displays the landline first and the mobile below it, with separate call links. Empty numbers are hidden. The existing contact phone remains the shared primary number; the new mobile field starts empty. Run `php artisan migrate` from `backend/` when deploying to add the mobile setting without replacing existing contact details.
+
 ### Content videos
 
 In **Services**, **Blog Posts**, or **Portfolio**, open an entry and use **Videos** below the content editor. Add a YouTube/Vimeo link or a direct MP4, WebM or OGV URL, or choose **Upload video** (up to 100MB per file). Each entry can have up to 20 videos with optional titles. Save the entry to publish changes; the videos appear below its content on the public detail page. Use **Remove** and save to remove a video from the page. Existing entries keep their images and content.

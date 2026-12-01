@@ -453,8 +453,9 @@ export default function AdminSettings() {
             ) : (
                 <input
                     id={`setting-${setting.key}`}
-                    type={setting.key === 'contact_email' ? 'email' : setting.type === "url" ? "url" : "text"}
-                    value={setting.value || ""}
+                    type={['contact_phone', 'contact_mobile'].includes(setting.key) ? 'tel' : setting.key === 'contact_email' ? 'email' : setting.type === "url" ? "url" : "text"}
+                    maxLength={['contact_phone', 'contact_mobile'].includes(setting.key) ? 80 : undefined}
+                    value={setting.type === 'url' && setting.value?.trim() === '#' ? '' : setting.value || ""}
                     onChange={(e) => updateSetting(setting.key, e.target.value)}
                     className="block w-full rounded-md border-gray-300 shadow-sm focus:border-[#eb5c10] focus:ring-[#eb5c10] sm:text-sm p-3 border"
                 />
