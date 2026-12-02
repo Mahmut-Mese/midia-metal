@@ -73,6 +73,14 @@
     "database/migrations/2026_11_30_120000_add_quantity_price_tiers_to_products_table.php": {
       "sha256": "ef6d0e147921e18a10a827790838ee0f0c1f1ce65562af772bb56eb46cf1e13d",
       "rationale": "Adds only a nullable JSON quantity_price_tiers column to products. Existing rows keep NULL and use their regular prices; no prices or product data are rewritten. The previous app ignores the optional column, so its reads and writes remain compatible during activation or rollback."
+    },
+    "database/migrations/2026_12_01_220000_add_videos_to_content_tables.php": {
+      "sha256": "7361b9520cca6dc4dae9fb9af14cdc9a0f1bad76b5b26135f5f594e37a1f505b",
+      "rationale": "Adds nullable JSON videos columns to services, blog_posts and portfolio_projects without rewriting existing content. The previous app ignores these optional columns and remains compatible during activation or rollback."
+    },
+    "database/migrations/2026_12_01_230000_add_contact_mobile_setting.php": {
+      "sha256": "e167ea53ffaf6f50f6f84e03bf7dca6dbfe97acd66a0d8e86202276a87da4122",
+      "rationale": "Creates an optional empty contact_mobile setting only when the key does not exist. Existing values are preserved, the previous app ignores the extra setting, and rollback retains any saved mobile number."
     }
   }
 }

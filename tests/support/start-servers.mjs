@@ -17,6 +17,8 @@ for (const port of [8013, 4323]) {
 }
 const runDir = fs.mkdtempSync(path.join(output, 'run-'));
 const database = path.join(runDir, 'database.sqlite');
+const runtimeFile = path.join(output, 'runtime.json');
+const cachePrefix = `midia-e2e-${path.basename(runDir)}-`;
 fs.writeFileSync(database, '');
 const env = {
   ...process.env,
@@ -24,6 +26,7 @@ const env = {
   APP_CONFIG_CACHE: path.join(runDir, 'config.php'),
   DB_CONNECTION: 'sqlite', DB_DATABASE: database, DB_URL: '',
   MAIL_MAILER: 'array', QUEUE_CONNECTION: 'sync', CACHE_STORE: 'database',
+  DB_CACHE_CONNECTION: 'sqlite', DB_CACHE_TABLE: 'cache', CACHE_PREFIX: cachePrefix,
   SESSION_DRIVER: 'database', SESSION_COOKIE: 'midia_e2e_session', SESSION_SECURE_COOKIE: 'false',
   APP_URL: 'http://127.0.0.1:8013', FRONTEND_URL: 'http://127.0.0.1:4323',
   SANCTUM_STATEFUL_DOMAINS: '127.0.0.1:4323,127.0.0.1:8013',
@@ -44,6 +47,10 @@ if (process.platform === 'win32') {
 execFileSync(phpPath, [...phpArgs, 'artisan', 'migrate', '--seed', '--force', '--no-interaction'], {
   cwd: path.join(root, 'backend'), env, windowsHide: true, stdio: 'inherit',
 });
+// Only the sequential browser fixtures use this local, disposable database.
+fs.writeFileSync(runtimeFile, JSON.stringify({
+  database, cachePrefix, phpPath, phpArgs, launcherPid: process.pid,
+}));
 
 const children = [];
 let stopping = false;
@@ -51,6 +58,7 @@ function stop(code = 0) {
   if (stopping) return;
   stopping = true;
   for (const child of children) child.kill();
+  fs.rmSync(runtimeFile, { force: true });
   process.exit(code);
 }
 function start(binary, args, options, logName) {

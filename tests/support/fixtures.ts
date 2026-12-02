@@ -1,8 +1,23 @@
 import { test as base, expect, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 
 export { expect };
 export const API_BASE = 'http://127.0.0.1:8013/api/v1';
-export const test = base.extend({
+export const test = base.extend<{ isolateRateLimits: void }>({
+  isolateRateLimits: [async ({ baseURL }, runTest, testInfo) => {
+    if (testInfo.config.workers !== 1) throw new Error('The shared E2E database requires workers: 1.');
+    if (baseURL !== 'http://127.0.0.1:4323') throw new Error('Rate limit isolation requires the local E2E server.');
+    const runtime = JSON.parse(fs.readFileSync('output/e2e/runtime.json', 'utf8'));
+    // Reject stale metadata; the reset helper separately validates the SQLite path.
+    if (!Number.isInteger(runtime.launcherPid) || runtime.launcherPid <= 0) throw new Error('Invalid E2E launcher PID.');
+    process.kill(runtime.launcherPid, 0);
+    execFileSync(runtime.phpPath, [...runtime.phpArgs, path.resolve('tests/support/reset-rate-limits.php')], {
+      windowsHide: true, stdio: 'pipe',
+    });
+    await runTest();
+  }, { auto: true }],
   page: async ({ page }, runTest) => {
     // Typography downloads are not part of the application contract under test.
     await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
