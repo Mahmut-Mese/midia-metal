@@ -1,9 +1,30 @@
 import type { Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test, expect, API_BASE } from './support/fixtures';
 
 const adminApi = API_BASE.replace(/\/v1$/, '/admin');
 const landline = '020 7946 0012';
 const mobile = '07700 900123';
+
+function simulateOlderSettingsImport() {
+  const output = fs.realpathSync('output/e2e');
+  const runtime = JSON.parse(fs.readFileSync(path.join(output, 'runtime.json'), 'utf8'));
+  const database = fs.realpathSync(runtime.database);
+  const runDir = path.dirname(database);
+  if (path.dirname(runDir) !== output || !/^run-[A-Za-z0-9]+$/.test(path.basename(runDir))
+    || path.basename(database) !== 'database.sqlite') {
+    throw new Error('Contact regression setup requires the isolated E2E database.');
+  }
+  // Direct SQLite access keeps this setup independent of Laravel's local .env.
+  execFileSync(runtime.phpPath, [...runtime.phpArgs, '-r', `
+    if (file_get_contents($argv[1], false, null, 0, 16) !== "SQLite format 3\\0") exit(1);
+    $db = new PDO('sqlite:'.$argv[1], options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $statement = $db->prepare('DELETE FROM site_settings WHERE key = ?');
+    $statement->execute(['contact_mobile']);
+  `, '--', database], { windowsHide: true, stdio: 'pipe' });
+}
 
 async function openContactSettings(page: Page) {
   await page.goto('/admin/settings');
@@ -17,7 +38,8 @@ async function saveContactSettings(page: Page) {
   expect((await savedResponse).ok()).toBeTruthy();
 }
 
-test('admin manages separate landline and mobile numbers on the contact page', async ({ page }) => {
+test('admin restores a missing mobile setting and manages both contact numbers', async ({ page }) => {
+  simulateOlderSettingsImport();
   // Location embeds are independent of the phone editing flow.
   await page.route('https://www.google.com/maps/**', route => route.fulfill({
     contentType: 'text/html', body: '<!doctype html><title>Location map</title>',

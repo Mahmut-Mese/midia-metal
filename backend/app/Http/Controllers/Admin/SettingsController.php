@@ -44,15 +44,24 @@ class SettingsController extends Controller
                     continue;
                 }
                 $setting = SiteSetting::where('key', $key)->first();
+                $defaults = SharedSiteSettings::OPTIONAL_DEFAULTS[$key] ?? null;
+                if (! $setting && $defaults && in_array($defaults['group'], $editableGroups, true)) {
+                    $setting = SiteSetting::firstOrCreate(
+                        ['key' => $key],
+                        ['value' => $value ?? ''] + $defaults,
+                    );
+                }
                 if (! $setting || ! in_array($setting->group, $editableGroups, true)) {
                     continue;
                 }
 
-                $setting->update([
-                    'value' => $setting->type === 'richtext'
-                        ? HtmlSanitizer::richText($value ?? '')
-                        : ($value ?? ''),
-                ]);
+                if (! $setting->wasRecentlyCreated) {
+                    $setting->update([
+                        'value' => $setting->type === 'richtext'
+                            ? HtmlSanitizer::richText($value ?? '')
+                            : ($value ?? ''),
+                    ]);
+                }
                 $updated[] = $key;
             }
         });

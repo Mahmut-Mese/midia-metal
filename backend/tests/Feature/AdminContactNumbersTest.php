@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AdminUser;
+use App\Models\Customer;
 use App\Models\SiteSetting;
 use Database\Seeders\SiteSettingsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -69,6 +70,96 @@ class AdminContactNumbersTest extends TestCase
                 ->assertJsonFragment(['key' => 'contact_phone', 'value' => '020 7946 0001'])
                 ->assertJsonFragment(['key' => 'contact_mobile', 'value' => '07700 900124']);
         }
+    }
+
+    public function test_missing_mobile_after_import_is_readable_without_writes_and_created_by_admin_save(): void
+    {
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        SiteSetting::where('key', 'contact_mobile')->delete();
+        $this->setNumber('contact_phone', '020 7946 0000');
+        $count = SiteSetting::count();
+
+        foreach (['/api/admin/settings', '/api/v1/settings'] as $url) {
+            $this->getJson($url)->assertOk()->assertJsonFragment([
+                'key' => 'contact_mobile', 'value' => '', 'type' => 'text', 'group' => 'general',
+            ]);
+            $this->assertDatabaseMissing('site_settings', ['key' => 'contact_mobile']);
+            $this->assertDatabaseCount('site_settings', $count);
+        }
+
+        $this->putJson('/api/admin/settings', ['settings' => ['contact_mobile' => '07700 900123']])
+            ->assertOk()->assertJsonPath('updated', ['contact_mobile']);
+        $this->assertDatabaseHas('site_settings', [
+            'key' => 'contact_mobile', 'value' => '07700 900123', 'type' => 'text', 'group' => 'general',
+        ]);
+        $this->assertDatabaseHas('site_settings', ['key' => 'contact_phone', 'value' => '020 7946 0000']);
+        $this->assertDatabaseCount('site_settings', $count + 1);
+        $this->getJson('/api/v1/settings')->assertOk()
+            ->assertJsonFragment(['key' => 'contact_mobile', 'value' => '07700 900123']);
+    }
+
+    public static function invalidMissingNumbers(): array
+    {
+        return [[str_repeat('1', 81)], [['07700 900123']], [123], [true]];
+    }
+
+    #[DataProvider('invalidMissingNumbers')]
+    public function test_invalid_mobile_does_not_create_a_missing_setting_or_partially_save(mixed $value): void
+    {
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        SiteSetting::where('key', 'contact_mobile')->delete();
+        $this->setNumber('contact_phone', '020 7946 0000');
+
+        $this->putJson('/api/admin/settings', ['settings' => [
+            'contact_phone' => '020 7946 0001', 'contact_mobile' => $value,
+        ]])->assertUnprocessable()->assertJsonValidationErrors('settings.contact_mobile');
+        $this->assertDatabaseMissing('site_settings', ['key' => 'contact_mobile']);
+        $this->assertDatabaseHas('site_settings', ['key' => 'contact_phone', 'value' => '020 7946 0000']);
+    }
+
+    public function test_guest_and_customer_cannot_create_the_missing_mobile_setting(): void
+    {
+        SiteSetting::where('key', 'contact_mobile')->delete();
+        $payload = ['settings' => ['contact_mobile' => '07700 900123']];
+        $this->putJson('/api/admin/settings', $payload)->assertUnauthorized();
+        $this->actingAs(Customer::factory()->create(), 'sanctum');
+        $this->putJson('/api/admin/settings', $payload)->assertForbidden();
+        $this->assertDatabaseMissing('site_settings', ['key' => 'contact_mobile']);
+    }
+
+    public function test_mobile_fallback_does_not_allow_other_missing_keys_to_be_created(): void
+    {
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $keys = ['contact_mobile', 'unknown_setting', 'company_phone', 'qa_bootstrap_version'];
+        SiteSetting::whereIn('key', $keys)->delete();
+
+        $this->putJson('/api/admin/settings', ['settings' => array_fill_keys($keys, '07700 900123')])
+            ->assertOk()->assertJsonPath('updated', ['contact_mobile']);
+        foreach (array_slice($keys, 1) as $key) {
+            $this->assertDatabaseMissing('site_settings', ['key' => $key]);
+        }
+    }
+
+    public function test_prohibited_payload_cannot_create_the_missing_mobile_setting(): void
+    {
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        SiteSetting::whereIn('key', ['contact_mobile', 'bank_transfer_accounts'])->delete();
+        $this->putJson('/api/admin/settings', ['settings' => [
+            'contact_mobile' => '07700 900123', 'bank_transfer_accounts' => '[]',
+        ]])->assertUnprocessable()->assertJsonValidationErrors('settings.bank_transfer_accounts');
+        $this->assertDatabaseMissing('site_settings', ['key' => 'contact_mobile']);
+        $this->assertDatabaseMissing('site_settings', ['key' => 'bank_transfer_accounts']);
+    }
+
+    public function test_fallback_does_not_override_the_group_or_value_of_an_existing_protected_setting(): void
+    {
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        SiteSetting::where('key', 'contact_mobile')->update(['value' => '07700 900123', 'group' => 'system']);
+        $this->putJson('/api/admin/settings', ['settings' => ['contact_mobile' => '07700 900124']])
+            ->assertOk()->assertJsonPath('updated', []);
+        $this->assertDatabaseHas('site_settings', [
+            'key' => 'contact_mobile', 'value' => '07700 900123', 'group' => 'system',
+        ]);
     }
 
     public static function blankNumbers(): array
