@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiFetch } from '@/lib/api';
 import AdminOrders from './AdminOrders';
 
-vi.mock('@/lib/api', () => ({ apiFetch: vi.fn(), API_URL: '/api' }));
+vi.mock('@/lib/api', () => ({ apiFetch: vi.fn(), getResolvedApiUrl: () => '/api' }));
 const fetchMock = vi.mocked(apiFetch);
 const order = (id: number, name: string) => ({ id, order_number: `ORDER-${id}`, customer_name: name, customer_email: 'qa@example.com', created_at: '2026-10-22', total: '10.00', status: 'pending', payment_status: 'pending' });
 

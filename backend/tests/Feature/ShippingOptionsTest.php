@@ -3,31 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\Product;
-use App\Models\SiteSetting;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class ShippingOptionsTest extends TestCase
 {
     use RefreshDatabase;
-
-    private function seedFreightSurcharges(): void
-    {
-        $surcharges = [
-            'freight_surcharge_highlands' => '7.00',
-            'freight_surcharge_ni' => '4.50',
-            'freight_surcharge_scotland' => '2.00',
-            'freight_surcharge_london' => '0.00',
-            'freight_surcharge_default' => '1.00',
-        ];
-
-        foreach ($surcharges as $key => $value) {
-            SiteSetting::updateOrCreate(
-                ['key' => $key],
-                ['value' => $value, 'group' => 'shipping-freight'],
-            );
-        }
-    }
 
     // ─── Standard shipping ────────────────────────────────────────────
 
@@ -83,8 +64,6 @@ class ShippingOptionsTest extends TestCase
 
     public function test_freight_product_returns_pallet_delivery_option(): void
     {
-        $this->seedFreightSurcharges();
-
         $product = Product::factory()->freight(150.00)->create(['price' => '£999.00']);
 
         $response = $this->postJson('/api/v1/shipping/options', [
@@ -109,13 +88,12 @@ class ShippingOptionsTest extends TestCase
         $this->assertNotNull($freightOption, 'Freight product should return a pallet delivery option');
     }
 
-    public function test_mixed_cart_forces_freight_when_any_freight_item(): void
+    public function test_mixed_cart_keeps_standard_and_freight_carriers_separate(): void
     {
-        $this->seedFreightSurcharges();
-
         $standardProduct = Product::factory()->create([
             'price' => '£25.00',
             'shipping_class' => 'standard',
+            'shipping_weight_kg' => 2, 'shipping_length_cm' => 30, 'shipping_width_cm' => 20, 'shipping_height_cm' => 10,
         ]);
         $freightProduct = Product::factory()->freight(200.00)->create(['price' => '£1500.00']);
 
@@ -134,12 +112,14 @@ class ShippingOptionsTest extends TestCase
         $options = $response->json('options');
         $this->assertNotEmpty($options);
 
-        // Mixed cart should force pallet delivery — all options should be freight
+        // Both carrier groups must remain present in the aggregate price.
         $hasFreight = collect($options)->contains(function ($opt) {
             return str_contains(strtolower($opt['service'] ?? ''), 'freight')
                 || str_contains(strtolower($opt['service'] ?? ''), 'pallet');
         });
         $this->assertTrue($hasFreight, 'Mixed cart with freight item should include pallet delivery option');
+        $this->assertArrayHasKey('dpd', $options[0]['carrier_options']);
+        $this->assertArrayHasKey('palletways', $options[0]['carrier_options']);
     }
 
     // ─── Validation ───────────────────────────────────────────────────

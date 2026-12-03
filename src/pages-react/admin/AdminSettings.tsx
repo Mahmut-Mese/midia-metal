@@ -123,6 +123,9 @@ const LEGACY_DUPLICATE_KEYS: Record<string, string> = {
 };
 
 const HIDDEN_SETTING_KEYS = new Set([
+    // Direct carrier API prices supersede the retired flat-rate and postcode tariffs.
+    ...SHIPPING_TAX_KEYS,
+    ...SHIPPING_FREIGHT_KEYS,
     // Retired VAT controls; VAT-inclusive calculation is fixed in the backend.
     "vat_enabled",
     "tax_enabled",

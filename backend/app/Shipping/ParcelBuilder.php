@@ -9,6 +9,8 @@ use RuntimeException;
 
 class ParcelBuilder
 {
+    public function __construct(private CarrierRoutingPolicy $routingPolicy) {}
+
     /**
      * @param  array<int, array<string, mixed>>  $items
      * @return array{parcels: array<int, array<string, mixed>>, parcel_summary: array<string, mixed>, freight_plan: array<string, mixed>|null}
@@ -86,31 +88,22 @@ class ParcelBuilder
             $product = $line['product'];
             $profile = $this->profileForProduct($product, $line['selected_variants'] ?? null);
 
-            if ($profile['shipping_class'] === 'freight') {
-                $freightPrice = is_numeric($product->freight_delivery_price ?? null)
-                    ? (float) $product->freight_delivery_price
-                    : null;
-
-                if ($freightPrice === null) {
-                    throw new RuntimeException(
-                        "\"{$product->name}\" requires pallet delivery. Please contact us for a freight quote."
-                    );
-                }
-
-                for ($i = 0; $i < $line['quantity']; $i++) {
-                    $freightItems[] = [
-                        'product_id' => $product->id,
-                        'product_name' => $product->name,
-                        'freight_delivery_price' => $freightPrice,
-                        'quantity' => 1,
-                    ];
-                }
-
-                continue;
-            }
+            $profile['carrier'] = $this->routingPolicy->route(
+                $this->applyPackagingAllowance($this->createDraftParcel($profile)),
+                $profile['is_divider_bar'],
+                $profile['shipping_class'],
+            );
+            $profile['shipping_class'] = $profile['carrier'] === 'palletways' ? 'freight' : 'standard';
 
             for ($i = 0; $i < $line['quantity']; $i++) {
                 $units[] = $profile;
+                if ($profile['carrier'] === 'palletways') {
+                    $freightItems[] = [
+                        'product_id' => $product->id,
+                        'product_name' => $product->name,
+                        'quantity' => 1,
+                    ];
+                }
             }
         }
 
@@ -118,12 +111,10 @@ class ParcelBuilder
             throw new RuntimeException('No shippable items were provided.');
         }
 
-        // Build freight plan if any freight items are present
+        // Packing metadata only: prices must come from the carrier account API.
         $freightPlan = null;
         if (count($freightItems) > 0) {
-            $flatRate = collect($freightItems)->sum(fn (array $item) => $item['freight_delivery_price']);
             $freightPlan = [
-                'flat_rate' => round($flatRate, 2),
                 'items' => collect($freightItems)
                     ->groupBy('product_id')
                     ->map(function ($group) {
@@ -133,25 +124,10 @@ class ParcelBuilder
                             'product_id' => $first['product_id'],
                             'product_name' => $first['product_name'],
                             'quantity' => $group->count(),
-                            'freight_delivery_price' => $first['freight_delivery_price'],
                         ];
                     })
                     ->values()
                     ->all(),
-            ];
-        }
-
-        // If the order is freight-only there are no standard parcels to build
-        if (count($units) === 0) {
-            return [
-                'parcels' => [],
-                'parcel_summary' => [
-                    'parcel_count' => 0,
-                    'total_weight_kg' => 0,
-                    'shipping_classes' => ['freight'],
-                    'contains_separate_parcels' => false,
-                ],
-                'freight_plan' => $freightPlan,
             ];
         }
 
@@ -164,7 +140,7 @@ class ParcelBuilder
 
         $draftParcels = [];
         foreach ($units as $unit) {
-            if ($unit['ships_separately']) {
+            if ($unit['ships_separately'] || $unit['carrier'] === 'palletways') {
                 $draftParcels[] = $this->createDraftParcel($unit);
 
                 continue;
@@ -193,6 +169,7 @@ class ParcelBuilder
 
         $summary = [
             'parcel_count' => count($parcels),
+            'carriers' => array_values(array_unique(array_column($parcels, 'carrier'))),
             'total_weight_kg' => round(collect($parcels)->sum(fn (array $parcel) => (float) ($parcel['weight'] ?? 0)), 3),
             'shipping_classes' => array_values(array_unique(array_merge(
                 array_map(fn (array $parcel) => (string) ($parcel['shipping_class'] ?? 'standard'), $parcels),
@@ -218,8 +195,9 @@ class ParcelBuilder
         $length = round(max(1, (float) (($selectedVariant['shipping_length_cm'] ?? $product->shipping_length_cm) ?: config('services.shipping.default_parcel.length', 30))), 2);
         $width = round(max(1, (float) (($selectedVariant['shipping_width_cm'] ?? $product->shipping_width_cm) ?: config('services.shipping.default_parcel.width', 20))), 2);
         $height = round(max(1, (float) (($selectedVariant['shipping_height_cm'] ?? $product->shipping_height_cm) ?: config('services.shipping.default_parcel.height', 10))), 2);
-        $shippingClass = (string) (($selectedVariant['shipping_class'] ?? $product->shipping_class) ?: 'standard');
-        $shipsSeparately = (bool) ($selectedVariant['ships_separately'] ?? $product->ships_separately);
+        $shippingClass = $product->shipping_class === 'freight' || ($selectedVariant['shipping_class'] ?? null) === 'freight'
+            ? 'freight' : 'standard';
+        $shipsSeparately = (bool) $product->ships_separately || (bool) ($selectedVariant['ships_separately'] ?? false);
         $variantOverride = $this->variantShippingOverride($product, $selectedVariants);
 
         if ($variantOverride['weight_kg'] !== null) {
@@ -234,8 +212,8 @@ class ParcelBuilder
         if ($variantOverride['height_cm'] !== null) {
             $height = $variantOverride['height_cm'];
         }
-        if ($variantOverride['shipping_class'] !== null) {
-            $shippingClass = $variantOverride['shipping_class'];
+        if ($variantOverride['shipping_class'] === 'freight') {
+            $shippingClass = 'freight';
         }
         if ($variantOverride['ships_separately']) {
             $shipsSeparately = true;
@@ -244,6 +222,7 @@ class ParcelBuilder
         return [
             'product_id' => $product->id,
             'product_name' => $product->name,
+            'is_divider_bar' => (bool) $product->is_divider_bar,
             'shipping_class' => $shippingClass,
             'ships_separately' => $shipsSeparately,
             'weight_kg' => $weight,
@@ -266,8 +245,9 @@ class ParcelBuilder
             'base_width_cm' => (float) $unit['width_cm'],
             'base_height_cm' => (float) $unit['height_cm'],
             'shipping_class' => (string) $unit['shipping_class'],
+            'carrier' => $unit['carrier'] ?? null,
             'ships_separately' => (bool) $unit['ships_separately'],
-            'locked' => (bool) $unit['ships_separately'],
+            'locked' => (bool) $unit['ships_separately'] || ($unit['carrier'] ?? null) === 'palletways',
         ];
     }
 
@@ -293,22 +273,14 @@ class ParcelBuilder
      */
     private function canAddUnit(array $parcel, array $unit): bool
     {
+        if ($parcel['carrier'] !== $unit['carrier']) {
+            return false;
+        }
+
         $candidate = $this->appendUnit($parcel, $unit);
         $candidate = $this->applyPackagingAllowance($candidate);
 
-        $maxWeight = (float) config('services.shipping.packaging.max_parcel_weight_kg', 25);
-        $maxLength = (float) config('services.shipping.packaging.max_parcel_length_cm', 100);
-        $maxLengthPlusGirth = (float) config('services.shipping.packaging.max_length_plus_girth_cm', 300);
-
-        $length = (float) $candidate['length'];
-        $width = (float) $candidate['width'];
-        $height = (float) $candidate['height'];
-        $longestEdge = max($length, $width, $height);
-        $girth = 2 * (($length + $width + $height) - $longestEdge);
-
-        return (float) $candidate['weight'] <= $maxWeight
-            && $longestEdge <= $maxLength
-            && ($longestEdge + $girth) <= $maxLengthPlusGirth;
+        return $this->routingPolicy->accepts($unit['carrier'], $candidate);
     }
 
     /**
@@ -317,8 +289,8 @@ class ParcelBuilder
      */
     private function applyPackagingAllowance(array $parcel): array
     {
-        $padding = (float) config('services.shipping.packaging.padding_cm', 1);
-        $tareWeight = (float) config('services.shipping.packaging.tare_weight_kg', 0.15);
+        $padding = max(0, (float) config('services.shipping.packaging.padding_cm', 1));
+        $tareWeight = max(0, (float) config('services.shipping.packaging.tare_weight_kg', 0.15));
 
         $parcel['length'] = round((float) $parcel['base_length_cm'] + ($padding * 2), 2);
         $parcel['width'] = round((float) $parcel['base_width_cm'] + ($padding * 2), 2);
@@ -352,12 +324,13 @@ class ParcelBuilder
 
         return [
             'reference' => 'parcel_'.$index,
+            'carrier' => $parcel['carrier'],
             'length' => (float) $parcel['length'],
             'width' => (float) $parcel['width'],
             'height' => (float) $parcel['height'],
-            'distance_unit' => (string) config('services.shipping.default_parcel.distance_unit', 'cm'),
+            'distance_unit' => 'cm',
             'weight' => (float) $parcel['weight'],
-            'mass_unit' => (string) config('services.shipping.default_parcel.mass_unit', 'kg'),
+            'mass_unit' => 'kg',
             'shipping_class' => (string) $parcel['shipping_class'],
             'ships_separately' => (bool) $parcel['ships_separately'],
             'items' => $itemBreakdown,
@@ -385,10 +358,6 @@ class ParcelBuilder
             $resolvedSelections = collect($matchedVariant ? [$matchedVariant] : [])->values();
         } else {
             $resolvedSelections = collect($selectedVariants)->map(function ($selection, $option) use ($product) {
-                if (is_array($selection) && array_key_exists('shipping_weight_kg', $selection)) {
-                    return $selection;
-                }
-
                 $value = is_array($selection) ? ($selection['value'] ?? null) : null;
                 if ($value === null) {
                     return null;

@@ -1,0 +1,251 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Order;
+use App\Shipping\DpdGateway;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use RuntimeException;
+use Tests\TestCase;
+
+class DpdGatewayTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const HOST = 'https://developers.api.customers.dpd.co.uk';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Http::preventStrayRequests();
+        Storage::fake('local');
+        config([
+            'services.shipping.carriers.dpd.base_url' => self::HOST,
+            'services.shipping.carriers.dpd.key' => 'test-key',
+            'services.shipping.carriers.dpd.secret' => 'test-secret',
+            'services.shipping.carriers.dpd.service_code' => '',
+            'services.shipping.carriers.dpd.limits' => [
+                'max_weight_kg' => 30, 'max_length_cm' => 100, 'max_dimensions_cm' => [100, 70, 60],
+            ],
+            'services.shipping.from_name' => 'Midia Metal',
+            'services.shipping.from_company' => 'Midia Metal',
+            'services.shipping.from_address_line1' => 'Unit 8A Cromwell Centre',
+            'services.shipping.from_address_line2' => '',
+            'services.shipping.from_city' => 'Ilford',
+            'services.shipping.from_county' => '',
+            'services.shipping.from_postcode' => 'IG6 3UG',
+            'services.shipping.from_country' => 'GB',
+            'services.shipping.from_phone' => '020 1234 5678',
+        ]);
+    }
+
+    private function order(array $attributes = []): Order
+    {
+        return Order::factory()->create(array_replace([
+            'customer_name' => 'Test Customer', 'customer_email' => 'customer@example.com',
+            'customer_phone' => '07700 900123', 'shipping_address_line1' => '10 High Street',
+            'shipping_city' => 'London', 'shipping_postcode' => 'SW1A 1AA', 'shipping_country' => 'GB',
+        ], $attributes));
+    }
+
+    private function context(int $count = 1): array
+    {
+        return [
+            'parcels' => array_map(fn (int $index) => [
+                'reference' => 'parcel_'.$index, 'carrier' => 'dpd', 'weight' => 2.15,
+                'length' => 32, 'width' => 22, 'height' => 12, 'distance_unit' => 'cm', 'mass_unit' => 'kg',
+            ], range(1, $count)),
+            'selected_delivery_option' => ['service' => 'DPD Next Day', 'service_code' => '1^12'],
+        ];
+    }
+
+    private function bookingResponse(int $count = 1): array
+    {
+        return ['data' => [
+            'shipmentId' => 'dpd-shipment-1',
+            'consignments' => [['consignmentNumber' => '1564352774', 'parcelNumber' => array_slice(['15501234567890', '15501234567891'], 0, $count)]],
+        ]];
+    }
+
+    public function test_quotes_never_invent_rates_from_service_availability_or_a_tariff(): void
+    {
+        Http::fake();
+        config(['services.shipping.carriers.dpd.tariff' => ['base_rate_ex_vat' => 6.08]]);
+        try {
+            app(DpdGateway::class)->quote(['postcode' => 'SW1A 1AA'], [], $this->context());
+            $this->fail('A price must not be calculated without a documented rate API.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('documented account pricing API', $exception->getMessage());
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_books_all_dpd_parcels_once_with_official_authentication_and_stores_private_labels(): void
+    {
+        Http::fake([
+            self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/shipments/domestic' => Http::response($this->bookingResponse(2)),
+            self::HOST.'/v1/customer/shipping/shipments/dpd-shipment-1/labels*' => Http::response(['printString' => ['<html>DPD label</html>']]),
+        ]);
+        $order = $this->order(['shipping_metadata' => [
+            'selected_delivery_option' => ['service_code' => 'old-service'],
+            'shipments' => [['provider' => 'fedex', 'shipment_id' => 'fedex-existing']],
+        ]]);
+        $gateway = app(DpdGateway::class);
+        $result = $gateway->createLabel($order, $this->context(2));
+
+        Http::assertSent(fn (Request $request) => $request->url() === self::HOST.'/v1/customer/auth/access'
+            && $request->method() === 'GET' && $request->hasHeader('Authorization', 'Basic '.base64_encode('test-key:test-secret')));
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/shipments/domestic')
+            && $request->hasHeader('Authorization', 'Bearer test-access') && $request->hasHeader('client-id', 'test-key')
+            && $request['outboundConsignment']['networkCode'] === '1^12'
+            && $request['outboundConsignment']['numberOfParcels'] === 2
+            && $request['outboundConsignment']['totalWeight'] === 4.3
+            && $request['outboundConsignment']['deliveryDetails']['address']['postcode'] === 'SW1A 1AA');
+        $this->assertSame('dpd', $result['shipping_provider']);
+        $this->assertSame('pre_transit', $result['shipping_status']);
+        $this->assertNull($result['shipping_label_url']);
+        $this->assertCount(2, $result['shipping_metadata']['shipments']);
+        foreach ($result['shipping_metadata']['shipments'] as $shipment) {
+            $this->assertSame('local', $shipment['label_disk']);
+            $this->assertSame('<html>DPD label</html>', Storage::disk('local')->get($shipment['label_path']));
+        }
+        $this->assertCount(3, $order->refresh()->shipping_metadata['shipments']);
+        $this->assertSame('fedex-existing', $order->shipping_metadata['shipments'][0]['shipment_id']);
+        $gateway->createLabel($order, $this->context(2));
+        Http::assertSentCount(4);
+    }
+
+    public function test_label_failure_keeps_booking_and_recovers_without_another_booking(): void
+    {
+        $labelRequests = 0;
+        Http::fake(function (Request $request) use (&$labelRequests) {
+            if (str_ends_with($request->url(), '/auth/access')) {
+                return Http::response(['data' => ['accessToken' => 'test-access']]);
+            }
+            if (str_ends_with($request->url(), '/shipments/domestic')) {
+                return Http::response($this->bookingResponse(2));
+            }
+            if (str_contains($request->url(), '/labels?')) {
+                $labelRequests++;
+
+                return $labelRequests === 2 ? Http::response([], 503) : Http::response(['printString' => ['<html>label</html>']]);
+            }
+            throw new RuntimeException('Unexpected HTTP request in test.');
+        });
+        $order = $this->order();
+        $gateway = app(DpdGateway::class);
+        try {
+            $gateway->createLabel($order, $this->context(2));
+            $this->fail('The second label retrieval should fail.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('retrieve the label', $exception->getMessage());
+        }
+        $this->assertCount(2, $order->refresh()->shipping_metadata['shipments']);
+        $this->assertSame('dpd-shipment-1', $order->shipping_metadata['dpd_booking']['shipment_id']);
+        $this->assertNotEmpty($order->shipping_metadata['shipments'][0]['label_path']);
+        $result = $gateway->createLabel($order, $this->context(2));
+        $this->assertNotEmpty($result['shipping_metadata']['shipments'][1]['label_path']);
+        $this->assertCount(1, Http::recorded(fn (Request $request) => str_ends_with($request->url(), '/shipments/domestic')));
+        $this->assertSame(3, $labelRequests);
+    }
+
+    public function test_ambiguous_booking_failure_requires_account_check_before_a_repeat_attempt(): void
+    {
+        Http::fake([
+            self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/shipments/domestic' => Http::response([], 500),
+        ]);
+        $order = $this->order();
+        $gateway = app(DpdGateway::class);
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            try {
+                $gateway->createLabel($order, $this->context());
+                $this->fail('Ambiguous bookings must not be retried.');
+            } catch (RuntimeException $exception) {
+                $this->assertStringContainsString('Check the DPD account', $exception->getMessage());
+            }
+        }
+        $this->assertSame('uncertain', $order->refresh()->shipping_metadata['dpd_booking_attempt']['status']);
+        Http::assertSentCount(2);
+    }
+
+    public function test_incomplete_success_does_not_trigger_duplicate_booking(): void
+    {
+        Http::fake([
+            self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/shipments/domestic' => Http::response(['data' => ['shipmentId' => 'already-booked']]),
+        ]);
+        $order = $this->order();
+        $gateway = app(DpdGateway::class);
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            try {
+                $gateway->createLabel($order, $this->context());
+                $this->fail('Incomplete booking details must be checked.');
+            } catch (RuntimeException $exception) {
+                $this->assertStringContainsString('Check the DPD account', $exception->getMessage());
+            }
+        }
+        $this->assertSame('already-booked', $order->refresh()->shipping_metadata['dpd_booking']['shipment_id']);
+        Http::assertSentCount(2);
+    }
+
+    public function test_missing_credentials_and_wrong_carrier_are_rejected_before_booking(): void
+    {
+        Http::fake();
+        config(['services.shipping.carriers.dpd.key' => '']);
+        $order = $this->order();
+        try {
+            app(DpdGateway::class)->createLabel($order, $this->context());
+            $this->fail('Credentials must be required.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('credentials', $exception->getMessage());
+        }
+        $context = $this->context();
+        $context['parcels'][0]['carrier'] = 'fedex';
+        try {
+            app(DpdGateway::class)->createLabel($order, $context);
+            $this->fail('FedEx parcels must not be sent to DPD.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('not eligible', $exception->getMessage());
+        }
+        Http::assertNothingSent();
+        $this->assertNull($order->refresh()->shipping_metadata);
+    }
+
+    public function test_tracking_uses_actual_dpd_parcel_status_without_marking_unfinished_packages_delivered(): void
+    {
+        Http::fake([
+            self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/parcel/tracking' => Http::response(['data' => ['parcelDetails' => [
+                ['parcelNumber' => '15501234567890', 'deliveryStatus' => 'Delivered', 'trackingEvents' => [['type' => 'Delivery']]],
+                ['parcelNumber' => '15501234567891', 'deliveryStatus' => 'Out for delivery'],
+            ]]]),
+        ]);
+        $shipments = array_map(fn (string $number) => [
+            'provider' => 'dpd', 'carrier' => 'DPD', 'service' => 'DPD Next Day', 'service_code' => '1^12',
+            'shipment_id' => 'dpd-shipment-1', 'tracking_number' => $number, 'status' => 'pre_transit',
+        ], ['15501234567890', '15501234567891']);
+        $result = app(DpdGateway::class)->track($this->order(['shipping_metadata' => ['shipments' => $shipments]]));
+
+        $this->assertSame('in_transit', $result['shipping_status']);
+        $this->assertSame(['delivered', 'out_for_delivery'], array_column($result['shipping_metadata']['shipments'], 'status'));
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/parcel/tracking')
+            && $request['parcelNumbers'] === ['15501234567890', '15501234567891']);
+    }
+
+    public function test_void_does_not_claim_success_without_a_documented_carrier_cancellation_api(): void
+    {
+        Http::fake();
+        try {
+            app(DpdGateway::class)->voidShipment($this->order());
+            $this->fail('Cancellation cannot be invented.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('does not support shipment cancellation', $exception->getMessage());
+        }
+        Http::assertNothingSent();
+    }
+}

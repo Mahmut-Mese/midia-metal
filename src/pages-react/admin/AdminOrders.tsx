@@ -1,20 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, getResolvedApiUrl } from "@/lib/api";
 import { toast } from "sonner";
 import { Download, Eye, MapPin, RefreshCcw, RotateCcw, Truck, X, XCircle } from "lucide-react";
-import { API_URL } from "@/lib/api";
 import { SortableTableHeader, sortRows, useTableSort } from "@/components/admin/SortableTableHeader";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-
-const MOCK_TRACKING_CODES = [
-  "EZ1000000001",
-  "EZ2000000002",
-  "EZ3000000003",
-  "EZ4000000004",
-  "EZ5000000005",
-  "EZ6000000006",
-  "EZ7000000007",
-];
+import CarrierShipments from "@/components/admin/CarrierShipments";
 
 const getRequestTypeLabel = (requestType?: string) =>
   requestType === "cancel" ? "Cancel order" : "Cancel & refund";
@@ -292,6 +282,9 @@ export default function AdminOrders() {
 
   const currentFulfilmentMethod = getFulfilmentMethod(viewingOrder);
   const isClickCollectOrder = currentFulfilmentMethod === "click_collect";
+  const hasShippingLabels = Boolean(viewingOrder?.shipping_label_url
+    || viewingOrder?.shipping_metadata?.shipments?.some((shipment: { label_path?: string; label_url?: string }) => shipment.label_path || shipment.label_url));
+  const hasShipments = Boolean(viewingOrder?.shipping_shipment_id || viewingOrder?.shipping_metadata?.shipments?.length);
 
   return (
     <div className="space-y-6">
@@ -681,11 +674,11 @@ export default function AdminOrders() {
                     <div>
                       <h3 className="text-lg font-semibold text-[#10275c] flex items-center gap-2">
                         <Truck className="w-5 h-5 text-[#eb5c10]" />
-                        Shipping Integration
+                        Shipping
                       </h3>
                       <p className="mt-1 text-sm text-gray-600">
-                        Provider: <strong>{viewingOrder.shipping_provider || "easypost"}</strong>
-                        {viewingOrder.shipping_metadata?.mode === "mock" ? " (mock)" : ""}
+                        Provider: <strong>{!viewingOrder.shipping_provider || viewingOrder.shipping_provider === "direct_carriers" ? "DPD / Palletways / FedEx" : viewingOrder.shipping_provider}</strong>
+                        {viewingOrder.shipping_metadata?.mode === "mock" ? " (test mode — no carrier booking)" : ""}
                       </p>
                     </div>
 
@@ -697,7 +690,7 @@ export default function AdminOrders() {
                         className="inline-flex items-center gap-2 rounded-md bg-orange px-4 py-2 text-sm font-semibold text-white hover:bg-orange-hover disabled:opacity-60"
                       >
                         <Truck className="w-4 h-4" />
-                        {viewingOrder.shipping_label_url ? "Regenerate Label" : "Create Label"}
+                        {hasShipments ? "Create Missing Labels" : "Create Labels"}
                       </button>
 
                       <button
@@ -710,18 +703,18 @@ export default function AdminOrders() {
                         Refresh tracking
                       </button>
 
-                      {viewingOrder.shipping_label_url && (
+                      {hasShippingLabels && (
                         <a
-                          href={`${API_URL}/admin/orders/${viewingOrder.id}/shipping/label/download`}
+                          href={`${getResolvedApiUrl()}/admin/orders/${viewingOrder.id}/shipping/label/download`}
                           download
                           className="inline-flex items-center gap-2 rounded-md border border-[#cad4e4] bg-white px-4 py-2 text-sm font-semibold text-[#10275c] hover:bg-[#f4f7f9]"
                         >
                           <Download className="w-4 h-4" />
-                          Download Label
+                          Download Primary Label
                         </a>
                       )}
 
-                      {viewingOrder.shipping_label_url && viewingOrder.shipping_status !== "voided" && (
+                      {hasShipments && viewingOrder.shipping_status !== "voided" && (
                         <button
                           type="button"
                           onClick={handleVoidShipment}
@@ -729,7 +722,7 @@ export default function AdminOrders() {
                           className="inline-flex items-center gap-2 rounded-md border border-red-300 bg-white px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
                         >
                           <XCircle className={`w-4 h-4 ${shippingBusy === "void" ? "animate-spin" : ""}`} />
-                          Cancel Label
+                          Cancel Shipments
                         </button>
                       )}
                     </div>
@@ -754,21 +747,21 @@ export default function AdminOrders() {
                     </div>
                   </div>
 
+                  <CarrierShipments orderId={viewingOrder.id} shipments={viewingOrder.shipping_metadata?.shipments} />
+
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Tracking Number</label>
+                    <label htmlFor="order-tracking-number" className="block text-sm font-medium text-gray-700 mb-1">Primary Tracking Number</label>
                     <div className="flex flex-col sm:flex-row gap-3">
                       <input
+                        id="order-tracking-number"
                         type="text"
                         value={viewingOrder.tracking_number ?? ""}
-                        placeholder="e.g. EZ2000000002 or real carrier tracking"
+                        placeholder="Carrier tracking number"
                         onChange={(e) => setViewingOrder({ ...viewingOrder, tracking_number: e.target.value })}
                         onBlur={handleSaveTracking}
                         className="block w-full rounded-md border-gray-300 py-2 px-3 text-sm border focus:outline-none focus:ring-1 focus:ring-indigo-500"
                       />
                     </div>
-                    <p className="mt-2 text-xs text-[#6e7a92]">
-                      EasyPost test tracking codes: {MOCK_TRACKING_CODES.join(", ")}.
-                    </p>
                     {viewingOrder.shipping_metadata?.tracking_detail && (
                       <p className="mt-2 text-sm text-[#10275c]">
                         Latest carrier detail: {viewingOrder.shipping_metadata.tracking_detail}

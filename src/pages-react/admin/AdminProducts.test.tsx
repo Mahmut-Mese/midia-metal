@@ -44,3 +44,23 @@ it.each(['default', 'selection_table'])('preserves the saved combination structu
     expect.objectContaining({ attributes: { Finish: 'Polished' }, stock: 3 }),
   ]));
 });
+
+it.each([false, true])('lets admin change a product divider flag initially set to %s and save shipping measurements', async isDividerBar => {
+  const fixture = { ...product, is_divider_bar: isDividerBar, shipping_weight_kg: 2, shipping_length_cm: 150, shipping_width_cm: 4, shipping_height_cm: 3 };
+  fetchMock.mockImplementation(async (url, options) => {
+    if (url === '/admin/product-category-list') return [];
+    if (options?.method === 'PUT') return fixture;
+    return { data: [fixture] };
+  });
+  render(<AdminProducts />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit QA matrix' }));
+  const divider = screen.getByRole('checkbox', { name: 'Divider bar — ship with FedEx' });
+  expect(divider).toHaveProperty('checked', isDividerBar);
+  fireEvent.click(divider);
+  fireEvent.change(screen.getByRole('spinbutton', { name: 'Product weight (kg)' }), { target: { value: '3.25' } });
+  fireEvent.change(screen.getByRole('spinbutton', { name: 'Product length (cm)' }), { target: { value: '175' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save Product' }));
+  await waitFor(() => expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(true));
+  const [, options] = fetchMock.mock.calls.find(([, request]) => request?.method === 'PUT')!;
+  expect(JSON.parse(options!.body as string)).toMatchObject({ is_divider_bar: !isDividerBar, shipping_weight_kg: 3.25, shipping_length_cm: 175 });
+});

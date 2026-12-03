@@ -38,6 +38,6 @@ class ShippingQuoteStore
 
     private function key(string $token): string
     {
-        return 'shipping_quote:'.$token;
+        return 'shipping_quote:direct_v1:'.$token;
     }
 }

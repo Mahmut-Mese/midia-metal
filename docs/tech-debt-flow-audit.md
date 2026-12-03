@@ -53,7 +53,7 @@
 - Backend coverage exists for `ShippingOptionsTest`.
 
 ### Missing Automated Coverage
-- No automated evidence found for `EasyPost` webhooks.
+- Direct carrier status is documented in [carrier API integration](carrier-api-integration.md); the previous shipping webhook integration has been removed.
 - No automated evidence found for `OrderShippingController` tests regarding labels, tracking, or voiding.
 
 ## 5. Prioritised Next Steps
@@ -62,4 +62,4 @@
 2.  **Verify Admin Dashboard**: Align the Astro routing with the `AdminApp.tsx` router to resolve the "Coming Soon" fallback for the dashboard.
 3.  **End-to-End Checkout Test**: Replace session seeding in tests with a full E2E flow to validate `checkoutForm` and `Payment` handoffs.
 4.  **Persisted Thank-You Data**: Update the `thank-you` page to fetch order details from the backend via an order ID rather than relying solely on `sessionStorage`.
-5.  **Expand Shipping Coverage**: Implement tests for EasyPost webhooks and shipping label management within the admin interface.
+5.  **Complete Carrier Acceptance**: Obtain DPD/Palletways pricing API contracts and run carrier account acceptance checks described in [carrier API integration](carrier-api-integration.md).

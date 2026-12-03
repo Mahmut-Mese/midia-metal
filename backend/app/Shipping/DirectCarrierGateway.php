@@ -1,0 +1,260 @@
+<?php
+
+namespace App\Shipping;
+
+use App\Models\Order;
+use RuntimeException;
+
+/** Combines prices and fulfilment without sending one carrier another's goods. */
+class DirectCarrierGateway implements ShippingGateway
+{
+    public function provider(): string
+    {
+        return 'direct_carriers';
+    }
+
+    public function matchesEnvironment(array $option): bool
+    {
+        return hash_equals($this->environment(array_keys($option['carrier_options'] ?? [])), $option['environment'] ?? '');
+    }
+
+    public function quote(array $toAddress, array $items = [], array $context = []): array
+    {
+        $groups = $this->groups($context['parcels'] ?? []);
+        $choices = [];
+        foreach ($groups as $carrier => $parcels) {
+            $options = $this->gateway($carrier)->quote($toAddress, $items, [
+                'parcels' => $parcels,
+                'parcel_summary' => $this->summary($parcels),
+            ]);
+            $options = array_values(array_filter($options, static fn ($option) => isset($option['rate'], $option['service_code'])
+                && is_numeric($option['rate']) && is_finite((float) $option['rate'])
+                && (float) $option['rate'] >= 0 && ($option['currency'] ?? '') === 'GBP'));
+            if ($options === []) {
+                throw new RuntimeException('No API delivery price is available for '.ucfirst($carrier).'. Please contact us for delivery assistance.');
+            }
+            usort($options, static fn ($a, $b) => $a['rate'] <=> $b['rate']);
+            $choices[$carrier] = $options;
+        }
+
+        // A mixed basket uses the cheapest available service from each required carrier.
+        $combinations = count($choices) === 1
+            ? array_map(fn ($option) => [array_key_first($choices) => $option], reset($choices))
+            : [array_map(static fn ($options) => $options[0], $choices)];
+
+        return array_map(function ($selection) use ($context) {
+            $dates = array_filter(array_column($selection, 'estimated_delivery_date'));
+
+            return [
+                'provider' => $this->provider(),
+                'carrier' => implode(' + ', array_column($selection, 'carrier')),
+                'service' => implode(' + ', array_column($selection, 'service')),
+                'service_code' => implode('+', array_keys($selection)),
+                'rate' => round(array_sum(array_column($selection, 'rate')), 2),
+                'currency' => 'GBP',
+                'mode' => $this->isMock() ? 'mock' : 'live',
+                'environment' => $this->environment(array_keys($selection)),
+                'estimated_delivery_date' => $dates ? max($dates) : null,
+                'parcels' => $context['parcels'],
+                'parcel_summary' => $context['parcel_summary'] ?? $this->summary($context['parcels']),
+                'carrier_options' => $selection,
+            ];
+        }, $combinations);
+    }
+
+    public function createLabel(Order $order, array $context = []): array
+    {
+        $order->refresh();
+        $metadata = $order->shipping_metadata ?? [];
+        $selected = $metadata['selected_delivery_option'] ?? [];
+        $groups = $this->groups($context['parcels'] ?? []);
+        if (($selected['provider'] ?? null) !== $this->provider()) {
+            throw new RuntimeException('This order needs a new carrier quote before labels can be created.');
+        }
+        if (($selected['environment'] ?? '') !== $this->environment(array_keys($groups))) {
+            throw new RuntimeException('This quote belongs to a different shipping environment. Obtain a new quote.');
+        }
+        foreach ($groups as $carrier => $parcels) {
+            if (! isset($selected['carrier_options'][$carrier])) {
+                throw new RuntimeException('The selected delivery option is missing a required carrier quote.');
+            }
+            $confirmedDpdBooking = $carrier === 'dpd'
+                && ! empty($metadata['dpd_booking']['shipment_id'])
+                && count(array_filter($metadata['shipments'] ?? [], fn ($shipment) => ($shipment['provider'] ?? '') === 'dpd')) === count($parcels);
+            if (($metadata['booking_attempts'][$carrier] ?? '') === 'pending' && ! $confirmedDpdBooking) {
+                throw new RuntimeException('A previous '.$carrier.' booking needs reconciliation with the carrier before retrying.');
+            }
+        }
+
+        $shipments = $metadata['shipments'] ?? [];
+        foreach ($groups as $carrier => $parcels) {
+            if (($metadata['booking_attempts'][$carrier] ?? '') === 'complete') {
+                continue;
+            }
+            // Persist before the request: an ambiguous timeout must never buy duplicate labels.
+            $metadata['booking_attempts'][$carrier] = 'pending';
+            $order->update(['shipping_metadata' => $metadata]);
+            $payload = $this->gateway($carrier)->createLabel($order, [
+                'parcels' => $parcels,
+                'parcel_summary' => $this->summary($parcels),
+                'selected_delivery_option' => $selected['carrier_options'][$carrier],
+            ]);
+            $records = data_get($payload, 'shipping_metadata.shipments', []);
+            if ($records === []) {
+                throw new RuntimeException('Carrier booking returned no shipment records. Reconcile the booking before retrying.');
+            }
+            $shipments = array_merge(array_values(array_filter($shipments, fn ($record) => ($record['provider'] ?? '') !== $carrier)), $records);
+            $metadata = array_merge($metadata, $order->fresh()->shipping_metadata ?? []);
+            $metadata['carrier_metadata'][$carrier] = array_diff_key($payload['shipping_metadata'] ?? [], array_flip(['shipments', 'selected_delivery_option', 'parcels', 'parcel_summary', 'carrier_metadata', 'booking_attempts', 'environment']));
+            $metadata['shipments'] = $shipments;
+            $expectedReferences = array_column($parcels, 'reference');
+            $confirmedReferences = array_column($records, 'parcel_reference');
+            sort($expectedReferences);
+            sort($confirmedReferences);
+            $complete = $expectedReferences === $confirmedReferences;
+            $metadata['booking_attempts'][$carrier] = $complete ? 'complete' : 'pending';
+            $metadata['mode'] = $this->isMock() ? 'mock' : 'live';
+            $metadata['environment'] = $this->environment(array_keys($groups));
+            $order->update(['shipping_metadata' => $metadata]);
+            if (! $complete) {
+                throw new RuntimeException('The carrier confirmed only part of the expected parcel plan. Reconcile the saved booking before retrying.');
+            }
+        }
+
+        return $this->payload($shipments, $metadata);
+    }
+
+    public function track(Order $order): array
+    {
+        return $this->updateShipments($order, 'track');
+    }
+
+    public function voidShipment(Order $order): array
+    {
+        return $this->updateShipments($order, 'voidShipment');
+    }
+
+    public function validateAddress(array $address): array
+    {
+        return ['valid' => false, 'messages' => ['Carrier address verification is unavailable.'], 'verified_address' => null];
+    }
+
+    protected function gateway(string $carrier): ShippingGateway
+    {
+        if ($this->isMock()) {
+            return new MockCarrierGateway($carrier);
+        }
+
+        return match ($carrier) {
+            'dpd' => app(DpdGateway::class),
+            'palletways' => app(PalletwaysGateway::class),
+            'fedex' => app(FedExGateway::class),
+            default => throw new RuntimeException('Unsupported carrier.'),
+        };
+    }
+
+    private function isMock(): bool
+    {
+        return (bool) config('services.shipping.mock', false) && app()->environment('local', 'testing');
+    }
+
+    private function environment(array $carriers): string
+    {
+        $identity = ['mock' => $this->isMock()];
+        sort($carriers);
+        foreach ($carriers as $carrier) {
+            foreach (['base_url', 'key', 'client_id', 'account_number', 'api_key'] as $key) {
+                $identity[$carrier][$key] = config("services.shipping.carriers.$carrier.$key");
+            }
+        }
+
+        return hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR));
+    }
+
+    private function groups(array $parcels): array
+    {
+        $groups = [];
+        foreach ($parcels as $parcel) {
+            $carrier = $parcel['carrier'] ?? '';
+            if (! in_array($carrier, ['dpd', 'palletways', 'fedex'], true)) {
+                throw new RuntimeException('A parcel has no valid carrier assignment. Obtain a new quote.');
+            }
+            $groups[$carrier][] = $parcel;
+        }
+        if ($groups === []) {
+            throw new RuntimeException('No parcels are available for shipping.');
+        }
+
+        return $groups;
+    }
+
+    private function summary(array $parcels): array
+    {
+        return ['parcel_count' => count($parcels), 'total_weight_kg' => round(array_sum(array_column($parcels, 'weight')), 3)];
+    }
+
+    private function updateShipments(Order $order, string $action): array
+    {
+        $metadata = $order->shipping_metadata ?? [];
+        if (($metadata['environment'] ?? '') !== $this->environment(array_keys($metadata['selected_delivery_option']['carrier_options'] ?? []))) {
+            throw new RuntimeException('These shipments belong to a different shipping account or environment.');
+        }
+        $shipments = $metadata['shipments'] ?? [];
+        if (! $shipments) {
+            throw new RuntimeException('No carrier shipments are available.');
+        }
+        foreach ($shipments as $shipment) {
+            if (! in_array($shipment['provider'] ?? '', ['dpd', 'fedex', 'palletways'], true)) {
+                throw new RuntimeException('This shipment belongs to a retired or unsupported integration.');
+            }
+        }
+        foreach (array_unique(array_column($shipments, 'provider')) as $carrier) {
+            $carrierRecords = array_filter($shipments, fn ($record) => $record['provider'] === $carrier);
+            if ($action === 'voidShipment' && count(array_filter($carrierRecords, fn ($record) => ($record['status'] ?? '') !== 'voided')) === 0) {
+                continue;
+            }
+            $payload = $this->gateway($carrier)->{$action}($order);
+            $records = data_get($payload, 'shipping_metadata.shipments', []);
+            if ($records === []) {
+                throw new RuntimeException('The carrier returned no shipment updates.');
+            }
+            $shipments = array_merge(array_values(array_filter($shipments, fn ($record) => ($record['provider'] ?? '') !== $carrier)), $records);
+            $metadata['shipments'] = $shipments;
+            $order->update(['shipping_metadata' => $metadata]);
+        }
+
+        return $this->payload($shipments, $metadata);
+    }
+
+    private function payload(array $shipments, array $metadata): array
+    {
+        $primary = $shipments[0];
+        $statuses = array_column($shipments, 'status');
+        // Delivery is complete only when every carrier has delivered its packages.
+        $status = count(array_unique($statuses)) === 1 ? $statuses[0] : 'in_transit';
+        if (array_intersect($statuses, ['failure', 'unknown', 'return_to_sender'])) {
+            $status = 'failure';
+        } elseif (in_array('pre_transit', $statuses, true)) {
+            $status = 'pre_transit';
+        }
+
+        if (array_diff(array_keys($metadata['selected_delivery_option']['carrier_options'] ?? []), array_unique(array_column($shipments, 'provider')))) {
+            $status = 'pre_transit';
+        }
+        if (in_array('pending', $metadata['booking_attempts'] ?? [], true)) {
+            $status = 'pre_transit';
+        }
+
+        return [
+            'shipping_provider' => $this->provider(),
+            'shipping_carrier' => implode(' + ', array_unique(array_column($shipments, 'carrier'))),
+            'shipping_service' => implode(' + ', array_unique(array_column($shipments, 'service'))),
+            'shipping_status' => $status,
+            'shipping_shipment_id' => $primary['shipment_id'] ?? null,
+            'tracking_number' => $primary['tracking_number'] ?? null,
+            'shipping_label_url' => $primary['label_url'] ?? null,
+            'shipping_tracking_url' => $primary['tracking_url'] ?? null,
+            'shipping_metadata' => $metadata,
+        ];
+    }
+}

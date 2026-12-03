@@ -673,9 +673,11 @@ class ProductController extends Controller
      */
     private function syncProductFieldsFromVariants(array $validated, ?Product $product = null): array
     {
+        $shippingDefaults = ['shipping_weight_kg' => 2, 'shipping_length_cm' => 30, 'shipping_width_cm' => 20, 'shipping_height_cm' => 10, 'shipping_class' => 'standard', 'ships_separately' => false];
+        $explicitShippingFields = array_intersect_key($validated, $shippingDefaults);
         // Quote-only products may have no variants. Their nullable form fields
         // still need the non-null database defaults; edits retain saved values.
-        foreach (['shipping_weight_kg' => 2, 'shipping_length_cm' => 30, 'shipping_width_cm' => 20, 'shipping_height_cm' => 10, 'shipping_class' => 'standard'] as $field => $default) {
+        foreach ($shippingDefaults as $field => $default) {
             $validated[$field] = $validated[$field] ?? $product?->{$field} ?? $default;
         }
         $validated['ships_separately'] = (bool) ($validated['ships_separately'] ?? $product?->ships_separately ?? false);
@@ -712,12 +714,14 @@ class ProductController extends Controller
             : null;
 
         $primaryVariant = $variants->first();
-        $validated['shipping_weight_kg'] = $primaryVariant['shipping_weight_kg'] ?? ($validated['shipping_weight_kg'] ?? 2);
-        $validated['shipping_length_cm'] = $primaryVariant['shipping_length_cm'] ?? ($validated['shipping_length_cm'] ?? 30);
-        $validated['shipping_width_cm'] = $primaryVariant['shipping_width_cm'] ?? ($validated['shipping_width_cm'] ?? 20);
-        $validated['shipping_height_cm'] = $primaryVariant['shipping_height_cm'] ?? ($validated['shipping_height_cm'] ?? 10);
-        $validated['shipping_class'] = $primaryVariant['shipping_class'] ?? ($validated['shipping_class'] ?? 'standard');
-        $validated['ships_separately'] = (bool) ($primaryVariant['ships_separately'] ?? false);
+        foreach (array_keys($shippingDefaults) as $field) {
+            // Explicit product settings must survive a save, including false.
+            // Only omitted fields can inherit the primary variant's profile.
+            if (! array_key_exists($field, $explicitShippingFields)) {
+                $validated[$field] = $primaryVariant[$field] ?? $validated[$field];
+            }
+        }
+        $validated['ships_separately'] = (bool) $validated['ships_separately'];
 
         return $validated;
     }

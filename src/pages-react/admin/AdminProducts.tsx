@@ -276,6 +276,7 @@ export default function AdminProducts() {
                 shipping_width_cm: null,
                 shipping_height_cm: null,
                 shipping_class: "standard",
+                is_divider_bar: false,
                 ships_separately: false,
                 order: 0,
                 specifications: {},
@@ -400,6 +401,7 @@ export default function AdminProducts() {
             finalProduct.shipping_length_cm = normalizeShippingNumber(finalProduct.shipping_length_cm);
             finalProduct.shipping_width_cm = normalizeShippingNumber(finalProduct.shipping_width_cm);
             finalProduct.shipping_height_cm = normalizeShippingNumber(finalProduct.shipping_height_cm);
+            finalProduct.is_divider_bar = Boolean(finalProduct.is_divider_bar);
             if (finalProduct.shipping_class !== "freight") {
                 finalProduct.freight_delivery_price = null;
             } else {
@@ -1766,6 +1768,68 @@ export default function AdminProducts() {
                                             </span>
                                         </label>
                                     </div>
+                                    <fieldset className="col-span-2 space-y-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
+                                        <legend className="px-1 text-sm font-semibold text-[#10275c]">Shipping</legend>
+                                        <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
+                                            <input
+                                                type="checkbox"
+                                                checked={Boolean(currentProduct.is_divider_bar)}
+                                                onChange={(event) => setCurrentProduct({ ...currentProduct, is_divider_bar: event.target.checked })}
+                                                aria-describedby="divider-bar-shipping-help"
+                                                className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                                            />
+                                            Divider bar — ship with FedEx
+                                        </label>
+                                        <p id="divider-bar-shipping-help" className="text-xs text-gray-600">
+                                            Divider bars ship exclusively with FedEx. Other products use DPD within its weight and size limits, or Palletways for heavier and oversized items.
+                                        </p>
+                                        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                                            <label className="text-sm text-gray-700">
+                                                Product weight (kg)
+                                                <input
+                                                    type="number" min="0.001" max="999.999" step="0.001"
+                                                    value={currentProduct.shipping_weight_kg ?? ""}
+                                                    onChange={(event) => setCurrentProduct({ ...currentProduct, shipping_weight_kg: normalizeShippingNumber(event.target.value) })}
+                                                    className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2 text-sm"
+                                                />
+                                            </label>
+                                            {([['shipping_length_cm', 'length'], ['shipping_width_cm', 'width'], ['shipping_height_cm', 'height']] as const).map(([field, axis]) => (
+                                                <label key={field} className="text-sm text-gray-700">
+                                                    Product {axis} ({dimensionUnit})
+                                                    <DimensionInput
+                                                        valueCm={currentProduct[field]}
+                                                        unit={dimensionUnit}
+                                                        label={`Product ${axis}`}
+                                                        onChangeCm={(value) => setCurrentProduct({ ...currentProduct, [field]: value })}
+                                                        className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2 text-sm"
+                                                    />
+                                                </label>
+                                            ))}
+                                        </div>
+                                        <p className="text-xs text-gray-600">Variant measurements override these values. Packaging allowance is added when calculating delivery.</p>
+                                        <div className="flex flex-wrap items-center gap-4">
+                                            <label className="text-sm text-gray-700">
+                                                Shipping class
+                                                <select
+                                                    value={currentProduct.shipping_class || "standard"}
+                                                    onChange={(event) => setCurrentProduct({ ...currentProduct, shipping_class: event.target.value })}
+                                                    className="ml-2 rounded-md border border-gray-300 bg-white p-2 text-sm"
+                                                >
+                                                    <option value="standard">Automatic carrier selection</option>
+                                                    <option value="freight">Pallet delivery</option>
+                                                </select>
+                                            </label>
+                                            <label className="flex items-center gap-2 text-sm text-gray-700">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={Boolean(currentProduct.ships_separately)}
+                                                    onChange={(event) => setCurrentProduct({ ...currentProduct, ships_separately: event.target.checked })}
+                                                    className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                                                />
+                                                Pack separately
+                                            </label>
+                                        </div>
+                                    </fieldset>
                                     <div className="col-span-2 flex gap-6">
                                         <label className="flex items-center">
                                             <input

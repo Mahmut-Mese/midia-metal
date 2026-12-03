@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Shipping\ShippingManager;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use RuntimeException;
 
 class OrderShippingController extends Controller
 {
@@ -26,7 +28,13 @@ class OrderShippingController extends Controller
             $order->refresh();
         }
 
-        $updatedOrder = $this->shippingManager->createLabel($order);
+        try {
+            $updatedOrder = $this->shippingManager->createLabel($order);
+        } catch (LockTimeoutException) {
+            return response()->json(['message' => 'Another shipping action is in progress. Please try again shortly.'], 409);
+        } catch (RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
 
         return response()->json($updatedOrder);
     }
@@ -45,7 +53,13 @@ class OrderShippingController extends Controller
             $order->refresh();
         }
 
-        $updatedOrder = $this->shippingManager->refreshTracking($order);
+        try {
+            $updatedOrder = $this->shippingManager->refreshTracking($order);
+        } catch (LockTimeoutException) {
+            return response()->json(['message' => 'Another shipping action is in progress. Please try again shortly.'], 409);
+        } catch (RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
 
         return response()->json($updatedOrder);
     }
@@ -64,18 +78,49 @@ class OrderShippingController extends Controller
             ], 422);
         }
 
-        $updatedOrder = $this->shippingManager->voidShipment($order);
+        try {
+            $updatedOrder = $this->shippingManager->voidShipment($order);
+        } catch (LockTimeoutException) {
+            return response()->json(['message' => 'Another shipping action is in progress. Please try again shortly.'], 409);
+        } catch (RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
 
         return response()->json($updatedOrder);
     }
 
-    public function downloadLabel(Order $order)
+    public function downloadLabel(Request $request, Order $order)
     {
+        $records = data_get($order->shipping_metadata, 'shipments', []);
+        $shipment = null;
+        if ($request->has('shipment')) {
+            $validated = $request->validate(['shipment' => 'required|integer|min:0']);
+            $shipment = $records[$validated['shipment']] ?? null;
+            if (! is_array($shipment)) {
+                return response()->json(['message' => 'Shipping label not found'], 404);
+            }
+        } elseif ($records) {
+            $shipment = collect($records)->first(fn ($record) => ! empty($record['label_path']) || ! empty($record['label_url']));
+        }
+        if ($shipment) {
+            $path = $shipment['label_path'] ?? '';
+            $disk = $shipment['label_disk'] ?? 'local';
+            if (in_array($disk, ['local', 'public'], true) && (str_starts_with($path, 'shipping/labels/') || str_starts_with($path, 'shipping-labels/')) && Storage::disk($disk)->exists($path)) {
+                return Storage::disk($disk)->download($path, basename($path));
+            }
+            $url = $shipment['label_url'] ?? '';
+            if (preg_match('/^https:\/\//i', $url)) {
+                return redirect()->away($url);
+            }
+
+            return response()->json(['message' => 'Shipping label not found'], 404);
+        }
         $path = $this->resolveLabelPath($order);
-        if ($path && Storage::disk('public')->exists($path)) {
+        $disk = data_get($order->shipping_metadata, 'label_disk', 'public');
+        if ($path && in_array($disk, ['local', 'public'], true) && Storage::disk($disk)->exists($path)) {
             $filename = basename($path);
 
-            return Storage::disk('public')->download($path, $filename);
+            return Storage::disk($disk)->download($path, $filename);
         }
 
         $externalUrl = (string) ($order->shipping_label_url ?? '');

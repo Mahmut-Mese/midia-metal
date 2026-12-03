@@ -4,6 +4,9 @@ namespace App\Support;
 
 use App\Models\Coupon;
 use App\Models\Product;
+use App\Shipping\DirectCarrierGateway;
+use App\Shipping\ParcelBuilder;
+use App\Shipping\ShippingManager;
 use App\Shipping\ShippingQuoteStore;
 use Illuminate\Validation\ValidationException;
 
@@ -18,6 +21,7 @@ class CheckoutCalculator
         ?string $couponCode = null,
         string $fulfilmentMethod = 'delivery',
         ?string $shippingOptionToken = null,
+        array $shippingAddress = [],
     ): array {
         if (count($items) === 0) {
             throw ValidationException::withMessages([
@@ -99,6 +103,25 @@ class CheckoutCalculator
                 throw ValidationException::withMessages([
                     'shipping_option_token' => ['The selected delivery option has expired. Please choose a delivery option again.'],
                 ]);
+            }
+
+            if (($selectedShippingOption['provider'] ?? '') === 'direct_carriers') {
+                if (! app(DirectCarrierGateway::class)->matchesEnvironment($selectedShippingOption)) {
+                    throw ValidationException::withMessages([
+                        'shipping_option_token' => ['Shipping settings have changed. Please request a new delivery quote.'],
+                    ]);
+                }
+                $currentPlan = app(ParcelBuilder::class)->buildForCheckoutItems($items);
+                if (! hash_equals($selectedShippingOption['parcel_signature'] ?? '', ShippingManager::parcelSignature($currentPlan['parcels']))) {
+                    throw ValidationException::withMessages([
+                        'shipping_option_token' => ['Your basket or shipping details have changed. Please request a new delivery quote.'],
+                    ]);
+                }
+                if (! hash_equals($selectedShippingOption['address_signature'] ?? '', ShippingManager::addressSignature($shippingAddress))) {
+                    throw ValidationException::withMessages([
+                        'shipping_option_token' => ['Your delivery address has changed. Please request a new delivery quote.'],
+                    ]);
+                }
             }
 
             $shipping = round($this->parseMoney((string) ($selectedShippingOption['rate'] ?? 0)), 2);

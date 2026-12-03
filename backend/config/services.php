@@ -44,8 +44,8 @@ return [
     ],
 
     'shipping' => [
-        'provider' => env('SHIPPING_PROVIDER', 'easypost'),
-        'mock' => env('SHIPPING_MOCK', true),
+        'provider' => 'direct_carriers',
+        'mock' => env('SHIPPING_MOCK', false),
         'from_name' => env('SHIPPING_FROM_NAME', env('APP_NAME', 'Midia Metal')),
         'from_company' => env('SHIPPING_FROM_COMPANY', 'Midia Metal'),
         'from_email' => env('SHIPPING_FROM_EMAIL', 'softwaredevelopment2181@gmail.com'),
@@ -56,7 +56,6 @@ return [
         'from_postcode' => env('SHIPPING_FROM_POSTCODE', 'IG6 3UG'),
         'from_county' => env('SHIPPING_FROM_COUNTY', 'Essex'),
         'from_country' => env('SHIPPING_FROM_COUNTRY', 'GB'),
-        'default_rate' => (float) env('SHIPPING_DEFAULT_RATE', 6.50),
         'default_parcel' => [
             'length' => (float) env('SHIPPING_DEFAULT_LENGTH', 30),
             'width' => (float) env('SHIPPING_DEFAULT_WIDTH', 20),
@@ -68,18 +67,49 @@ return [
         'packaging' => [
             'padding_cm' => (float) env('SHIPPING_PACKAGE_PADDING_CM', 1),
             'tare_weight_kg' => (float) env('SHIPPING_PACKAGE_TARE_WEIGHT_KG', 0.15),
-            'max_parcel_weight_kg' => (float) env('SHIPPING_MAX_PARCEL_WEIGHT_KG', 25),
-            'max_parcel_length_cm' => (float) env('SHIPPING_MAX_PARCEL_LENGTH_CM', 100),
-            'max_length_plus_girth_cm' => (float) env('SHIPPING_MAX_LENGTH_PLUS_GIRTH_CM', 300),
         ],
-    ],
-
-    'easypost' => [
-        'api_key' => env('EASYPOST_API_KEY'),
-        'base_url' => env('EASYPOST_BASE_URL', 'https://api.easypost.com/v2'),
-        'default_carrier' => env('EASYPOST_DEFAULT_CARRIER', 'Royal Mail'),
-        'default_service' => env('EASYPOST_DEFAULT_SERVICE', 'Tracked 48'),
-        'webhook_secret' => env('EASYPOST_WEBHOOK_SECRET'),
+        'carriers' => [
+            'dpd' => [
+                'base_url' => env('DPD_BASE_URL', 'https://developers.api.customers.dpd.co.uk'),
+                'key' => env('DPD_API_KEY'),
+                'secret' => env('DPD_API_SECRET'),
+                'service_code' => env('DPD_SERVICE_CODE'),
+                'service_name' => env('DPD_SERVICE_NAME', 'DPD Next Day'),
+                'limits' => [
+                    'max_weight_kg' => (float) env('DPD_MAX_WEIGHT_KG', 30),
+                    'max_dimensions_cm' => [
+                        (float) env('DPD_MAX_LENGTH_CM', 100),
+                        (float) env('DPD_MAX_WIDTH_CM', 70),
+                        (float) env('DPD_MAX_HEIGHT_CM', 60),
+                    ],
+                    'max_dimension_sum_cm' => null,
+                ],
+            ],
+            'palletways' => [
+                'base_url' => env('PALLETWAYS_BASE_URL', 'https://api.palletways.com'),
+                'api_key' => env('PALLETWAYS_API_KEY'),
+                'depot_number' => env('PALLETWAYS_DEPOT_NUMBER'),
+                'account_number' => env('PALLETWAYS_ACCOUNT_NUMBER'),
+                'limits' => [
+                    'max_weight_kg' => 1200,
+                    'max_length_cm' => 160,
+                    'max_width_cm' => 120,
+                    'max_height_cm' => 220,
+                ],
+            ],
+            'fedex' => [
+                'base_url' => env('FEDEX_BASE_URL', 'https://apis-sandbox.fedex.com'),
+                'client_id' => env('FEDEX_CLIENT_ID'),
+                'client_secret' => env('FEDEX_CLIENT_SECRET'),
+                'account_number' => env('FEDEX_ACCOUNT_NUMBER'),
+                'pickup_type' => env('FEDEX_PICKUP_TYPE', 'USE_SCHEDULED_PICKUP'),
+                'limits' => [
+                    'max_weight_kg' => 68,
+                    'max_length_cm' => 274,
+                    'max_length_plus_girth_cm' => 330,
+                ],
+            ],
+        ],
     ],
 
     'frontend_deploy' => [

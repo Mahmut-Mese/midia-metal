@@ -1,0 +1,197 @@
+<?php
+
+namespace Tests\Unit;
+
+use App\Models\Order;
+use App\Shipping\PalletwaysGateway;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
+use Tests\TestCase;
+
+class PalletwaysGatewayTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Http::preventStrayRequests();
+        config([
+            'services.shipping.carriers.palletways' => ['base_url' => 'https://api.palletways.com', 'api_key' => 'private-test-key'],
+            'services.shipping.from_country' => 'GB', 'services.shipping.from_postcode' => 'IG6 3UG',
+        ]);
+    }
+
+    public function test_does_not_substitute_a_freight_price_or_free_shipping_for_a_live_quote(): void
+    {
+        Http::fake();
+        try {
+            (new PalletwaysGateway)->quote(['postcode' => 'SW1A 1AA'], [], [
+                'parcels' => [$this->pallet()], 'freight_plan' => ['flat_rate' => 25, 'rate_available' => true],
+            ]);
+            $this->fail('Account pricing is required.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('account pricing API', $e->getMessage());
+        }
+        Http::assertNothingSent();
+    }
+
+    #[DataProvider('oversizedPallets')]
+    public function test_oversized_pallets_require_a_depot_quote(string $field, float $value): void
+    {
+        Http::fake();
+        $pallet = array_merge($this->pallet(), [$field => $value]);
+        try {
+            (new PalletwaysGateway)->quote([], [], ['parcels' => [$pallet]]);
+            $this->fail('Oversized pallet should need a depot quote.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('exceeds the Palletways', $e->getMessage());
+        }
+        Http::assertNothingSent();
+    }
+
+    public static function oversizedPallets(): array
+    {
+        return [['length', 160.01], ['width', 120.01], ['height', 220.01], ['weight', 1200.01]];
+    }
+
+    public function test_no_live_booking_is_sent_without_verified_quote_and_complete_account_schema(): void
+    {
+        Http::fake();
+        try {
+            (new PalletwaysGateway)->createLabel(new Order, [
+                'parcels' => [$this->pallet()],
+                'selected_delivery_option' => ['provider' => 'palletways', 'service_code' => 'A', 'rate' => 25],
+            ]);
+            $this->fail('Do not create a consignment from incomplete account details.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('depot-approved consignment schema', $e->getMessage());
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_available_services_uses_documented_route_and_keeps_availability_separate_from_rates(): void
+    {
+        $carrierData = ['Status' => ['Code' => 'OK'], 'Service' => [['ServiceCode' => 'B', 'ServiceName' => 'Economy', 'ServiceDaysMin' => 2, 'ServiceDaysMax' => 3]]];
+        Http::fake(['api.palletways.com/*' => Http::response($carrierData)]);
+        $services = (new PalletwaysGateway)->availableServices(['country' => 'GB', 'postcode' => 'SW1A 1AA']);
+
+        $this->assertSame($carrierData, $services);
+        $this->assertArrayNotHasKey('rate', $services);
+        Http::assertSent(fn (Request $request) => parse_url($request->url(), PHP_URL_PATH) === '/availableServices/D/GB/IG6%203UG/GB/SW1A%201AA'
+            && $request['apikey'] === 'private-test-key' && $request['outputformat'] === 'json');
+    }
+
+    public function test_tracking_keeps_raw_carrier_notes_without_guessing_a_delivered_status(): void
+    {
+        $id = '300005277501320338091';
+        Http::fake(['api.palletways.com/*' => Http::response([
+            'Status' => ['Code' => 'OK'], 'Result' => ['TrackingID' => $id, 'SysNote' => [
+                ['Status_Code' => '999', 'NoteText' => 'Delivered to depot for onward delivery', 'Note_Date' => '2026-12-01', 'Note_Time' => '09:30:00'],
+                ['Status_Code' => '100', 'NoteText' => 'Collected', 'Note_Date' => '2026-11-30', 'Note_Time' => '14:00:00'],
+            ]],
+        ])]);
+        $order = new Order([
+            'shipping_provider' => 'palletways', 'shipping_status' => 'in_transit',
+            'shipping_metadata' => ['shipments' => [[
+                'provider' => 'palletways', 'tracking_number' => $id, 'shipment_id' => '99999918050857', 'status' => 'in_transit',
+            ]]],
+        ]);
+        $result = (new PalletwaysGateway)->track($order);
+
+        $this->assertSame('in_transit', $result['shipping_status']);
+        $shipment = $result['shipping_metadata']['shipments'][0];
+        $this->assertSame('in_transit', $shipment['status']);
+        $this->assertSame('999', $shipment['carrier_status_code']);
+        $this->assertSame('Delivered to depot for onward delivery', $shipment['tracking_detail']);
+        $this->assertCount(2, $shipment['tracking_events']);
+        Http::assertSent(fn (Request $request) => parse_url($request->url(), PHP_URL_PATH) === '/getconsignment/'.$id);
+    }
+
+    public function test_existing_label_is_fetched_privately_and_flagged_for_pdf_review(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+        Http::fake(['api.palletways.com/*' => Http::response('%PDF-1.7 existing label', 200, ['Content-Type' => 'application/pdf'])]);
+        $label = (new PalletwaysGateway)->downloadLabelById('99999918050857');
+
+        $this->assertSame('local', $label['label_disk']);
+        $this->assertTrue($label['label_review_required']);
+        Storage::disk('local')->assertExists($label['label_path']);
+        Storage::disk('public')->assertMissing($label['label_path']);
+        Http::assertSent(fn (Request $request) => parse_url($request->url(), PHP_URL_PATH) === '/getLabelsById/99999918050857');
+    }
+
+    public function test_json_errors_are_not_saved_as_pdf_labels(): void
+    {
+        Storage::fake('local');
+        Http::fake(['api.palletways.com/*' => Http::response(['error' => 'Not found'], 200)]);
+        try {
+            (new PalletwaysGateway)->downloadLabelById('99999918050857');
+            $this->fail('A JSON error must not become a label.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('did not return a PDF', $e->getMessage());
+        }
+        $this->assertSame([], Storage::disk('local')->allFiles());
+    }
+
+    public function test_transport_failures_do_not_expose_query_credentials(): void
+    {
+        Http::fake(fn () => throw new ConnectionException('Failed https://api.palletways.com/?apikey=private-test-key'));
+        try {
+            (new PalletwaysGateway)->getConsignment('12345');
+            $this->fail('Transport errors must be surfaced safely.');
+        } catch (RuntimeException $e) {
+            $this->assertStringNotContainsString('private-test-key', $e->getMessage());
+            $this->assertNull($e->getPrevious());
+        }
+    }
+
+    public function test_missing_credentials_and_bad_tracking_ids_do_not_make_requests(): void
+    {
+        Http::fake();
+        config(['services.shipping.carriers.palletways.api_key' => '']);
+        try {
+            (new PalletwaysGateway)->getConsignment('12345');
+            $this->fail('Credentials are required.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('not configured', $e->getMessage());
+        }
+        try {
+            (new PalletwaysGateway)->getConsignment('../another-endpoint');
+            $this->fail('Tracking IDs must not contain paths.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('valid Palletways', $e->getMessage());
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_error_responses_do_not_claim_successful_tracking(): void
+    {
+        Http::fake(['api.palletways.com/*' => Http::response(['Status' => ['Code' => 'ERROR', 'Description' => 'Authentication failed']])]);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Palletways rejected');
+        (new PalletwaysGateway)->getConsignment('12345');
+    }
+
+    public function test_cancellation_directs_admin_to_depot_without_changing_status(): void
+    {
+        Http::fake();
+        $order = new Order(['shipping_status' => 'pre_transit']);
+        try {
+            (new PalletwaysGateway)->voidShipment($order);
+            $this->fail('Do not invent a cancellation endpoint.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('Contact your Palletways depot', $e->getMessage());
+        }
+        $this->assertSame('pre_transit', $order->shipping_status);
+        Http::assertNothingSent();
+    }
+
+    private function pallet(): array
+    {
+        return ['reference' => 'pallet_1', 'carrier' => 'palletways', 'length' => 160, 'width' => 120, 'height' => 220, 'weight' => 1200, 'distance_unit' => 'cm', 'mass_unit' => 'kg'];
+    }
+}

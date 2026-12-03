@@ -39,9 +39,9 @@ class OrderPlacementTest extends TestCase
         $store = app(ShippingQuoteStore::class);
         $quote = $store->issue(array_merge([
             'rate' => 6.50,
-            'service' => 'Royal Mail Tracked 48',
-            'carrier' => 'royal_mail',
-            'provider' => 'easypost',
+            'service' => 'Test Delivery',
+            'carrier' => 'dpd',
+            'provider' => 'test_fixture',
         ], $option));
 
         return $quote['quote_token'];

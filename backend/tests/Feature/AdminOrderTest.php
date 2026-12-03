@@ -6,6 +6,7 @@ use App\Models\AdminUser;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
+use App\Shipping\ShippingManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
@@ -210,97 +211,68 @@ class AdminOrderTest extends TestCase
 
     // ─── Shipping actions ──────────────────────────────────────────────
 
+    private function deliveryOrder(): Order
+    {
+        $product = Product::factory()->create([
+            'price' => '£50.00', 'shipping_weight_kg' => 2,
+            'shipping_length_cm' => 30, 'shipping_width_cm' => 20, 'shipping_height_cm' => 10,
+        ]);
+        $quote = app(ShippingManager::class)->quoteOptions([
+            'street1' => '123 High St', 'city' => 'London', 'postcode' => 'SW1A 1AA', 'country' => 'GB',
+        ], [['product_id' => $product->id, 'quantity' => 1]])[0];
+        $order = Order::factory()->create([
+            'shipping_address_line1' => '123 High St', 'shipping_city' => 'London',
+            'shipping_postcode' => 'SW1A 1AA', 'shipping_country' => 'GB',
+            'shipping_metadata' => ['fulfilment_method' => 'delivery', 'selected_delivery_option' => $quote],
+        ]);
+        OrderItem::factory()->forProduct($product)->create(['order_id' => $order->id, 'quantity' => 1]);
+
+        return $order;
+    }
+
     public function test_admin_can_create_shipping_label_for_delivery_order(): void
     {
-        Storage::fake('public');
+        Storage::fake('local');
         $this->authenticatedAdmin();
+        $order = $this->deliveryOrder();
 
-        $product = Product::factory()->create(['price' => '£50.00']);
-        $order = Order::factory()->create([
-            'shipping_address' => '123 High St, London, SW1A 1AA',
-            'shipping_address_line1' => '123 High St',
-            'shipping_city' => 'London',
-            'shipping_postcode' => 'SW1A 1AA',
-            'shipping_country' => 'United Kingdom',
-            'shipping_metadata' => [
-                'fulfilment_method' => 'delivery',
-                'selected_delivery_option' => [
-                    'service' => 'Royal Mail Tracked 48',
-                ],
-            ],
-        ]);
-        OrderItem::factory()->forProduct($product)->create([
-            'order_id' => $order->id,
-            'quantity' => 1,
-        ]);
-
-        $response = $this->postJson("/api/admin/orders/{$order->id}/shipping/label", [
-            'tracking_number' => 'EZ1000000001',
-        ]);
-
-        $response->assertOk();
-        $response->assertJsonPath('tracking_number', 'EZ1000000001');
-        $response->assertJsonPath('shipping_status', 'pre_transit');
-        $this->assertSame('EZ1000000001', $order->fresh()->tracking_number);
+        $response = $this->postJson("/api/admin/orders/{$order->id}/shipping/label");
+        $response->assertOk()->assertJsonPath('shipping_status', 'pre_transit')
+            ->assertJsonPath('shipping_carrier', 'DPD');
+        $this->assertStringStartsWith('TEST-DPD-', $order->fresh()->tracking_number);
         $this->assertNotNull($order->fresh()->shipping_shipment_id);
-        $this->assertNotNull($order->fresh()->shipping_label_url);
+        $this->assertNull($order->fresh()->shipping_label_url);
+        Storage::disk('local')->assertExists(data_get($order->fresh()->shipping_metadata, 'shipments.0.label_path'));
         $this->assertSame('processing', $order->fresh()->status);
+        $this->get("/api/admin/orders/{$order->id}/shipping/label/download?shipment=0")->assertOk()->assertDownload();
+        $this->get("/api/admin/orders/{$order->id}/shipping/label/download?shipment=99")->assertNotFound();
     }
 
     public function test_admin_can_refresh_tracking_for_delivery_order(): void
     {
+        Storage::fake('local');
         $this->authenticatedAdmin();
+        $order = $this->deliveryOrder();
+        $this->postJson("/api/admin/orders/{$order->id}/shipping/label")->assertOk();
+        $metadata = $order->fresh()->shipping_metadata;
+        $metadata['shipments'][0]['status'] = 'out_for_delivery';
+        $order->update(['shipping_metadata' => $metadata]);
 
-        $order = Order::factory()->create([
-            'tracking_number' => 'EZ3000000003',
-            'shipping_provider' => 'easypost',
-            'shipping_carrier' => 'Royal Mail',
-            'shipping_service' => 'Royal Mail Tracked 48',
-            'shipping_metadata' => [
-                'fulfilment_method' => 'delivery',
-                'shipments' => [[
-                    'tracking_number' => 'EZ3000000003',
-                    'shipment_id' => 'mock_shipment_123',
-                    'status' => 'pre_transit',
-                    'detail' => 'Shipment created',
-                ]],
-            ],
-        ]);
-
-        $response = $this->postJson("/api/admin/orders/{$order->id}/shipping/track", [
-            'tracking_number' => 'EZ3000000003',
-        ]);
-
-        $response->assertOk();
-        $response->assertJsonPath('tracking_number', 'EZ3000000003');
-        $response->assertJsonPath('shipping_status', 'out_for_delivery');
-        $this->assertSame('EZ3000000003', $order->fresh()->tracking_number);
+        $this->postJson("/api/admin/orders/{$order->id}/shipping/track")
+            ->assertOk()->assertJsonPath('shipping_status', 'out_for_delivery');
         $this->assertSame('shipped', $order->fresh()->status);
     }
 
     public function test_admin_can_void_existing_shipment(): void
     {
+        Storage::fake('local');
         $this->authenticatedAdmin();
+        $order = $this->deliveryOrder();
+        $this->postJson("/api/admin/orders/{$order->id}/shipping/label")->assertOk();
 
-        $order = Order::factory()->create([
-            'shipping_shipment_id' => 'mock_shipment_void',
-            'shipping_metadata' => [
-                'fulfilment_method' => 'delivery',
-                'shipments' => [[
-                    'tracking_number' => 'EZ1000000001',
-                    'shipment_id' => 'mock_shipment_void',
-                    'status' => 'pre_transit',
-                    'detail' => 'Shipment created',
-                ]],
-            ],
-        ]);
-
-        $response = $this->postJson("/api/admin/orders/{$order->id}/shipping/void");
-
-        $response->assertOk();
-        $response->assertJsonPath('shipping_status', 'voided');
-        $this->assertSame('submitted', data_get($order->fresh()->shipping_metadata, 'void_results.0.status'));
-        $this->assertSame('voided', $order->fresh()->shipping_status);
+        $this->postJson("/api/admin/orders/{$order->id}/shipping/void")
+            ->assertOk()->assertJsonPath('shipping_status', 'voided');
+        $this->assertSame('voided', data_get($order->fresh()->shipping_metadata, 'shipments.0.status'));
     }
 
     public function test_click_and_collect_orders_reject_shipping_actions(): void

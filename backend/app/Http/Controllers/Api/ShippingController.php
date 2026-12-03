@@ -39,6 +39,10 @@ class ShippingController extends Controller
             ]);
         }
 
+        if (! in_array(strtolower(trim($validated['shipping_country'] ?? 'GB')), ['gb', 'uk', 'united kingdom'], true)) {
+            return response()->json(['message' => 'Online delivery quotes are currently available for UK addresses only.'], 422);
+        }
+
         try {
             $options = $this->shippingManager->quoteOptions([
                 'street1' => $validated['shipping_address_line1'] ?? '',
@@ -50,7 +54,7 @@ class ShippingController extends Controller
             ], $validated['items']);
         } catch (Throwable $e) {
             return response()->json([
-                'message' => $e->getMessage() ?: 'Unable to fetch courier rates right now.',
+                'message' => 'Delivery is currently unavailable for this basket. Please contact us for a delivery quote or choose click & collect.',
             ], 422);
         }
 

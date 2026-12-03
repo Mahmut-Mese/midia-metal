@@ -46,6 +46,21 @@ export interface ShippingMetadata {
   mode?: "mock" | "live";
   selected_delivery_option?: SelectedDeliveryOption;
   tracking_detail?: string;
+  shipments?: CarrierShipment[];
+}
+
+export interface CarrierShipment {
+  shipment_id?: string;
+  parcel_reference?: string;
+  provider?: string;
+  carrier?: string;
+  service?: string;
+  status?: string;
+  tracking_number?: string;
+  tracking_url?: string;
+  label_url?: string;
+  label_path?: string;
+  label_disk?: string;
 }
 
 // -- Address -----------------------------------------------------------------

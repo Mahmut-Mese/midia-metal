@@ -81,6 +81,10 @@
     "database/migrations/2026_12_01_230000_add_contact_mobile_setting.php": {
       "sha256": "e167ea53ffaf6f50f6f84e03bf7dca6dbfe97acd66a0d8e86202276a87da4122",
       "rationale": "Creates an optional empty contact_mobile setting only when the key does not exist. Existing values are preserved, the previous app ignores the extra setting, and rollback retains any saved mobile number."
+    },
+    "database/migrations/2026_12_02_000000_add_is_divider_bar_to_products_table.php": {
+      "sha256": "7e0aa775749e36e821d1c7fe30d1e02697a89657eb017929fd512b143123cf0d",
+      "rationale": "Adds an is_divider_bar boolean column to products with a false default and marks only the reviewed divide-bar-srBX catalogue entry true. Existing product fields and shipping measurements remain unchanged. The previous app ignores the additional routing flag, so its reads and writes remain compatible during activation or rollback; rollback does not reverse the migration."
     }
   }
 }

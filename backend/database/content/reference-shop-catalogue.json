@@ -97,6 +97,7 @@
   "products": [
     {
       "name": "Metal Divider Bar",
+      "is_divider_bar": true,
       "show_variant_in_title": false,
       "variant_mode": "legacy",
       "variant_options": null,

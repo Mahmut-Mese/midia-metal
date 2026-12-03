@@ -9,6 +9,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\SiteSetting;
+use App\Shipping\ShippingManager;
 use App\Support\CheckoutCalculator;
 use App\Support\ProductVariantResolver;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -54,6 +55,7 @@ class OrderService
             $validated['coupon_code'] ?? null,
             $validated['fulfilment_method'] ?? 'delivery',
             $validated['shipping_option_token'] ?? null,
+            ShippingManager::checkoutAddress($validated),
         );
 
         $subtotal = $totals['subtotal'];

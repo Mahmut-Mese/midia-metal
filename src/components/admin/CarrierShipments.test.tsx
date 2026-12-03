@@ -1,0 +1,48 @@
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import CarrierShipments from './CarrierShipments';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+it('renders each FedEx package sharing a master shipment without duplicate keys', () => {
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  render(<CarrierShipments orderId={123} shipments={[
+    { provider: 'fedex', shipment_id: 'master-123', tracking_number: 'package-1', label_path: 'shipping-labels/first.pdf' },
+    { provider: 'fedex', shipment_id: 'master-123', tracking_number: 'package-2', label_path: 'shipping-labels/second.pdf' },
+  ]} />);
+  expect(screen.getByText('Tracking: package-1')).toBeInTheDocument();
+  expect(screen.getByText('Tracking: package-2')).toBeInTheDocument();
+  const labels = screen.getAllByRole('link', { name: 'Download FedEx label' });
+  expect(labels).toHaveLength(2);
+  expect(labels[0]).toHaveAttribute('href', '/api/admin/orders/123/shipping/label/download?shipment=0');
+  expect(labels[1]).toHaveAttribute('href', '/api/admin/orders/123/shipping/label/download?shipment=1');
+  expect(errors).not.toHaveBeenCalled();
+});
+
+it('keeps each carrier label and tracking number available for a mixed order', () => {
+  render(<CarrierShipments orderId={123} shipments={[
+    { provider: 'dpd', shipment_id: 'dpd-1', carrier: 'DPD', service: 'Next Day', status: 'in_transit', tracking_number: 'DPD123', label_path: 'shipping-labels/dpd.pdf', label_disk: 'local', tracking_url: 'https://www.dpd.co.uk/tracking/DPD123' },
+    { provider: 'palletways', shipment_id: 'pallet-1', carrier: 'Palletways', status: 'pre_transit', tracking_number: 'PALLET123', label_url: '/storage/pallet.pdf' },
+    { provider: 'fedex', shipment_id: 'fedex-1', carrier: 'FedEx', service: 'FedEx Priority', status: 'delivered', tracking_number: 'FEDEX123', label_url: '/storage/fedex.pdf', tracking_url: 'https://www.fedex.com/fedextrack/?trknbr=FEDEX123' },
+  ]} />);
+  expect(screen.getByText('Tracking: DPD123')).toBeInTheDocument();
+  expect(screen.getByText('Tracking: PALLET123')).toBeInTheDocument();
+  expect(screen.getByText('Tracking: FEDEX123')).toBeInTheDocument();
+  expect(screen.getByText('Status: in transit')).toBeInTheDocument();
+  expect(screen.getByText('Status: delivered')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Download DPD label' })).toHaveAttribute('href', '/api/admin/orders/123/shipping/label/download?shipment=0');
+  expect(screen.getByRole('link', { name: 'Download Palletways label' })).toHaveAttribute('href', '/api/admin/orders/123/shipping/label/download?shipment=1');
+  expect(screen.getByRole('link', { name: 'Download FedEx label' })).toHaveAttribute('href', '/api/admin/orders/123/shipping/label/download?shipment=2');
+  expect(screen.getByRole('link', { name: 'Track FedEx shipment' })).toHaveAttribute('href', 'https://www.fedex.com/fedextrack/?trknbr=FEDEX123');
+});
+
+it('does not turn unsafe carrier response URLs into active links', () => {
+  render(<CarrierShipments orderId={123} shipments={[
+    { carrier: 'FedEx', tracking_number: '123', label_url: 'javascript:alert(1)', tracking_url: 'data:text/html,bad' },
+  ]} />);
+  expect(screen.getByText('Tracking: 123')).toBeInTheDocument();
+  expect(screen.queryAllByRole('link')).toHaveLength(0);
+});

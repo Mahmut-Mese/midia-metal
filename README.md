@@ -14,6 +14,8 @@ Commercial kitchen equipment, ventilation systems, and stainless steel products 
 | Payments | Stripe (Elements + PaymentIntents) |
 | Admin | React SPA (React Router) mounted via Astro catch-all route |
 
+Shipping uses DPD, Palletways and FedEx routing. See [carrier API configuration and current activation requirements](docs/carrier-api-integration.md) before enabling live delivery.
+
 ## Prerequisites
 
 - **Node.js** >= 18 (tested with v22)

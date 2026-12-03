@@ -4,9 +4,13 @@ namespace App\Shipping;
 
 use App\Models\Order;
 use App\Services\CustomerOrderStatusNotificationService;
+use Illuminate\Support\Facades\Cache;
 
 class ShippingManager
 {
+    // DPD permits 99 parcels and labels can require separate bounded requests.
+    private const ACTION_LOCK_SECONDS = 3600;
+
     public function __construct(
         private ParcelBuilder $parcelBuilder,
         private ShippingGateway $gateway,
@@ -20,10 +24,12 @@ class ShippingManager
 
     public function createLabel(Order $order): Order
     {
-        $parcelPlan = $this->resolveParcelPlanForOrder($order);
-        $payload = $this->gateway()->createLabel($order, $parcelPlan);
+        return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order) {
+            $order->refresh();
+            $parcelPlan = $this->resolveParcelPlanForOrder($order);
 
-        return $this->persist($order, $payload);
+            return $this->persist($order, $this->gateway()->createLabel($order, $parcelPlan));
+        });
     }
 
     /**
@@ -36,14 +42,21 @@ class ShippingManager
     {
         $parcelPlan = $this->parcelBuilder->buildForCheckoutItems($items);
 
-        return $this->gateway()->quote($toAddress, $items, array_merge($context, $parcelPlan));
+        $options = $this->gateway()->quote($toAddress, $items, array_merge($context, $parcelPlan));
+
+        return array_map(fn ($option) => array_merge($option, [
+            'parcel_signature' => self::parcelSignature($parcelPlan['parcels']),
+            'address_signature' => self::addressSignature($toAddress),
+        ]), $options);
     }
 
     public function refreshTracking(Order $order): Order
     {
-        $payload = $this->gateway()->track($order);
+        return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order) {
+            $order->refresh();
 
-        return $this->persist($order, $payload);
+            return $this->persist($order, $this->gateway()->track($order));
+        });
     }
 
     /**
@@ -51,9 +64,42 @@ class ShippingManager
      */
     public function voidShipment(Order $order): Order
     {
-        $payload = $this->gateway()->voidShipment($order);
+        return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order) {
+            $order->refresh();
 
-        return $this->persist($order, $payload);
+            return $this->persist($order, $this->gateway()->voidShipment($order));
+        });
+    }
+
+    public static function parcelSignature(array $parcels): string
+    {
+        return hash('sha256', json_encode($parcels, JSON_THROW_ON_ERROR));
+    }
+
+    public static function addressSignature(array $address): string
+    {
+        $normalized = [];
+        foreach (['street1', 'street2', 'city', 'postcode', 'county', 'country'] as $key) {
+            $normalized[$key] = strtolower(preg_replace('/\s+/', ' ', trim((string) ($address[$key] ?? ''))));
+        }
+        $normalized['postcode'] = str_replace(' ', '', $normalized['postcode']);
+        if (in_array($normalized['country'], ['', 'uk', 'gb', 'united kingdom'], true)) {
+            $normalized['country'] = 'gb';
+        }
+
+        return hash('sha256', json_encode($normalized, JSON_THROW_ON_ERROR));
+    }
+
+    public static function checkoutAddress(array $data): array
+    {
+        return [
+            'street1' => $data['shipping_address_line1'] ?? '',
+            'street2' => $data['shipping_address_line2'] ?? '',
+            'city' => $data['shipping_city'] ?? '',
+            'postcode' => $data['shipping_postcode'] ?? '',
+            'county' => $data['shipping_county'] ?? '',
+            'country' => $data['shipping_country'] ?? 'GB',
+        ];
     }
 
     /**

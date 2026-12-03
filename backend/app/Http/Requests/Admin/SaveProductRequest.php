@@ -90,6 +90,7 @@ class SaveProductRequest extends FormRequest
             'shipping_width_cm' => 'nullable|numeric|min:0.01|max:999.99',
             'shipping_height_cm' => 'nullable|numeric|min:0.01|max:999.99',
             'shipping_class' => 'nullable|string|in:standard,freight',
+            'is_divider_bar' => 'boolean',
             'ships_separately' => 'nullable|boolean',
             'freight_delivery_price' => 'nullable|numeric|min:0|max:9999.99',
             'specifications' => 'nullable|array',
