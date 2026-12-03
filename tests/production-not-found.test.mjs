@@ -51,7 +51,7 @@ const { title, noindex } = Astro.props;
 <html lang="en"><head><title>{title}</title>{noindex && <meta name="robots" content="noindex, nofollow" />}</head><body><slot /></body></html>
 `);
   await writeFile(join(fixture, 'src', 'pages', 'shop', '[slug].astro'), await readFile(join(root, 'src', 'pages', 'shop', '[slug].astro')));
-  for (const name of ['api-base.ts', 'public-api.ts', 'pricing.ts', 'variants.ts', 'seo.ts']) {
+  for (const name of ['api-base.ts', 'public-api.ts', 'pricing.ts', 'variants.ts', 'dimensions.ts', 'seo.ts']) {
     await writeFile(join(fixture, 'src', 'lib', name), await readFile(join(root, 'src', 'lib', name)));
   }
   await writeFile(join(fixture, 'src', 'islands', 'ProductDetailIsland.tsx'), `import React from 'react'; export default function ProductDetailIsland({initialProduct}) { return <h1>{initialProduct.name}</h1>; }`);
