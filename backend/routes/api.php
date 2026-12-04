@@ -148,6 +148,7 @@ Route::prefix('admin')->group(function () {
         Route::post('/orders/{order}/shipping/label', [Admin\OrderShippingController::class, 'createLabel']);
         Route::post('/orders/{order}/shipping/track', [Admin\OrderShippingController::class, 'refreshTracking']);
         Route::post('/orders/{order}/shipping/void', [Admin\OrderShippingController::class, 'voidShipment']);
+        Route::post('/orders/{order}/shipping/palletways/labels', [Admin\OrderShippingController::class, 'retrievePalletwaysLabels']);
         Route::get('/orders/{order}/shipping/label/download', [Admin\OrderShippingController::class, 'downloadLabel']);
 
         // Quotes

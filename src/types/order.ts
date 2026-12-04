@@ -61,6 +61,10 @@ export interface CarrierShipment {
   label_url?: string;
   label_path?: string;
   label_disk?: string;
+  label_review_required?: boolean;
+  carrier_status_code?: string | null;
+  provider_status?: string;
+  tracking_detail?: string | null;
 }
 
 // -- Address -----------------------------------------------------------------

@@ -78,10 +78,9 @@ class DirectCarrierGateway implements ShippingGateway
             if (! isset($selected['carrier_options'][$carrier])) {
                 throw new RuntimeException('The selected delivery option is missing a required carrier quote.');
             }
-            $confirmedDpdBooking = $carrier === 'dpd'
-                && ! empty($metadata['dpd_booking']['shipment_id'])
-                && count(array_filter($metadata['shipments'] ?? [], fn ($shipment) => ($shipment['provider'] ?? '') === 'dpd')) === count($parcels);
-            if (($metadata['booking_attempts'][$carrier] ?? '') === 'pending' && ! $confirmedDpdBooking) {
+            $confirmedBooking = ($carrier === 'dpd' && ! empty($metadata['dpd_booking']['shipment_id']) || $carrier === 'palletways')
+                && count(array_filter($metadata['shipments'] ?? [], fn ($shipment) => ($shipment['provider'] ?? '') === $carrier && ! empty($shipment['shipment_id']))) === count($parcels);
+            if (($metadata['booking_attempts'][$carrier] ?? '') === 'pending' && ! $confirmedBooking) {
                 throw new RuntimeException('A previous '.$carrier.' booking needs reconciliation with the carrier before retrying.');
             }
         }
@@ -94,11 +93,18 @@ class DirectCarrierGateway implements ShippingGateway
             // Persist before the request: an ambiguous timeout must never buy duplicate labels.
             $metadata['booking_attempts'][$carrier] = 'pending';
             $order->update(['shipping_metadata' => $metadata]);
-            $payload = $this->gateway($carrier)->createLabel($order, [
-                'parcels' => $parcels,
-                'parcel_summary' => $this->summary($parcels),
-                'selected_delivery_option' => $selected['carrier_options'][$carrier],
-            ]);
+            try {
+                $payload = $this->gateway($carrier)->createLabel($order, [
+                    'parcels' => $parcels,
+                    'parcel_summary' => $this->summary($parcels),
+                    'selected_delivery_option' => $selected['carrier_options'][$carrier],
+                ]);
+            } catch (BookingNotCreated $exception) {
+                $metadata = $order->fresh()->shipping_metadata ?? $metadata;
+                $metadata['booking_attempts'][$carrier] = 'rejected';
+                $order->update(['shipping_metadata' => $metadata]);
+                throw $exception;
+            }
             $records = data_get($payload, 'shipping_metadata.shipments', []);
             if ($records === []) {
                 throw new RuntimeException('Carrier booking returned no shipment records. Reconcile the booking before retrying.');
@@ -129,9 +135,18 @@ class DirectCarrierGateway implements ShippingGateway
         return $this->updateShipments($order, 'track');
     }
 
-    public function voidShipment(Order $order): array
+    public function voidShipment(Order $order, ?string $carrier = null): array
     {
-        return $this->updateShipments($order, 'voidShipment');
+        return $this->updateShipments($order, 'voidShipment', $carrier);
+    }
+
+    public function retrievePalletwaysLabels(Order $order): array
+    {
+        if ($this->isMock()) {
+            throw new RuntimeException('Carrier label retrieval is unavailable for simulated shipments.');
+        }
+
+        return $this->updateShipments($order, 'retrieveLabels', 'palletways');
     }
 
     public function validateAddress(array $address): array
@@ -193,7 +208,7 @@ class DirectCarrierGateway implements ShippingGateway
         return ['parcel_count' => count($parcels), 'total_weight_kg' => round(array_sum(array_column($parcels, 'weight')), 3)];
     }
 
-    private function updateShipments(Order $order, string $action): array
+    private function updateShipments(Order $order, string $action, ?string $onlyCarrier = null): array
     {
         $metadata = $order->shipping_metadata ?? [];
         if (($metadata['environment'] ?? '') !== $this->environment(array_keys($metadata['selected_delivery_option']['carrier_options'] ?? []))) {
@@ -208,18 +223,40 @@ class DirectCarrierGateway implements ShippingGateway
                 throw new RuntimeException('This shipment belongs to a retired or unsupported integration.');
             }
         }
-        foreach (array_unique(array_column($shipments, 'provider')) as $carrier) {
+        $carriers = array_values(array_unique(array_column($shipments, 'provider')));
+        if ($onlyCarrier !== null) {
+            if (! in_array($onlyCarrier, $carriers, true)) {
+                throw new RuntimeException('This order has no shipments with the selected carrier.');
+            }
+            $carriers = [$onlyCarrier];
+        }
+        // Preflight every group before a mixed cancellation can affect FedEx.
+        if ($action === 'voidShipment' && ! $this->isMock()) {
+            foreach ($carriers as $carrier) {
+                $active = array_filter($shipments, fn ($record) => $record['provider'] === $carrier && ($record['status'] ?? '') !== 'voided');
+                if ($active !== [] && in_array($carrier, ['dpd', 'palletways'], true)) {
+                    throw new RuntimeException($carrier === 'dpd'
+                        ? 'Cancel DPD shipments through your DPD account or account representative. Other carrier shipments have not been changed.'
+                        : 'Contact your Palletways depot to cancel its consignments. Other carrier shipments have not been changed.');
+                }
+            }
+        }
+        foreach ($carriers as $carrier) {
             $carrierRecords = array_filter($shipments, fn ($record) => $record['provider'] === $carrier);
             if ($action === 'voidShipment' && count(array_filter($carrierRecords, fn ($record) => ($record['status'] ?? '') !== 'voided')) === 0) {
                 continue;
             }
-            $payload = $this->gateway($carrier)->{$action}($order);
+            $gateway = $action === 'retrieveLabels' ? app(PalletwaysGateway::class) : $this->gateway($carrier);
+            $payload = $gateway->{$action}($order);
             $records = data_get($payload, 'shipping_metadata.shipments', []);
             if ($records === []) {
                 throw new RuntimeException('The carrier returned no shipment updates.');
             }
             $shipments = array_merge(array_values(array_filter($shipments, fn ($record) => ($record['provider'] ?? '') !== $carrier)), $records);
             $metadata['shipments'] = $shipments;
+            if ($action === 'track') {
+                $metadata['last_checked_at'] = now()->toIso8601String();
+            }
             $order->update(['shipping_metadata' => $metadata]);
         }
 

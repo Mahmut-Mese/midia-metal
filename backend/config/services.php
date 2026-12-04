@@ -44,6 +44,7 @@ return [
     ],
 
     'shipping' => [
+        'tracking_poll_enabled' => env('SHIPPING_TRACKING_POLL_ENABLED', false),
         'provider' => 'direct_carriers',
         'mock' => env('SHIPPING_MOCK', false),
         'from_name' => env('SHIPPING_FROM_NAME', env('APP_NAME', 'Midia Metal')),
@@ -90,6 +91,8 @@ return [
                 'api_key' => env('PALLETWAYS_API_KEY'),
                 'depot_number' => env('PALLETWAYS_DEPOT_NUMBER'),
                 'account_number' => env('PALLETWAYS_ACCOUNT_NUMBER'),
+                // Only mappings supplied and approved by this account's depot.
+                'status_map' => json_decode((string) env('PALLETWAYS_STATUS_MAP', '{}'), true) ?: [],
                 'limits' => [
                     'max_weight_kg' => 1200,
                     'max_length_cm' => 160,

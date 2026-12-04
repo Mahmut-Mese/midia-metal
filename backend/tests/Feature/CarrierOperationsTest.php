@@ -1,0 +1,229 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AdminUser;
+use App\Models\Order;
+use App\Shipping\BookingNotCreated;
+use App\Shipping\DirectCarrierGateway;
+use App\Shipping\MockCarrierGateway;
+use App\Shipping\ShippingGateway;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use RuntimeException;
+use Tests\TestCase;
+
+class CarrierOperationsTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Http::preventStrayRequests();
+        Storage::fake('local');
+        Storage::fake('public');
+    }
+
+    private function router(): DirectCarrierGateway
+    {
+        // Fakes let us exercise the live routing/cancellation policy with no
+        // carrier credentials, purchases or actual labels.
+        return new class extends DirectCarrierGateway
+        {
+            protected function gateway(string $carrier): ShippingGateway
+            {
+                return new MockCarrierGateway($carrier);
+            }
+        };
+    }
+
+    private function order(array $carriers = ['fedex', 'dpd', 'palletways'], bool $mock = false): Order
+    {
+        config(['services.shipping.mock' => $mock]);
+        $parcels = array_map(fn ($carrier, $index) => [
+            'carrier' => $carrier, 'reference' => 'parcel_'.$index, 'weight' => 10, 'length' => 40, 'width' => 30, 'height' => 20,
+        ], $carriers, array_keys($carriers));
+        $router = $this->router();
+        $quote = $router->quote([], [], ['parcels' => $parcels])[0];
+        $order = Order::factory()->create(['status' => 'processing', 'shipping_metadata' => ['selected_delivery_option' => $quote]]);
+        $order->update($router->createLabel($order, ['parcels' => $parcels]));
+
+        return $order->fresh();
+    }
+
+    public function test_mixed_cancellation_rejects_manual_carriers_before_any_fedex_cancellation(): void
+    {
+        $order = $this->order();
+        $before = $order->shipping_metadata;
+        try {
+            $this->router()->voidShipment($order);
+            $this->fail('DPD cancellation must be handled through the account.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('Cancel DPD shipments', $exception->getMessage());
+        }
+        $this->assertSame($before, $order->refresh()->shipping_metadata);
+        Http::assertNothingSent();
+    }
+
+    public function test_admin_can_cancel_fedex_only_without_changing_dpd_or_palletways(): void
+    {
+        $order = $this->order();
+        app()->instance(ShippingGateway::class, $this->router());
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $response = $this->postJson('/api/admin/orders/'.$order->id.'/shipping/void', ['carrier' => 'fedex'])->assertOk();
+        $records = collect($response->json('shipping_metadata.shipments'))->keyBy('provider');
+        $this->assertSame('voided', $records['fedex']['status']);
+        $this->assertSame('pre_transit', $records['dpd']['status']);
+        $this->assertSame('pre_transit', $records['palletways']['status']);
+        $this->postJson('/api/admin/orders/'.$order->id.'/shipping/void', ['carrier' => 'unknown'])->assertUnprocessable();
+        Http::assertNothingSent();
+    }
+
+    public function test_rejected_booking_is_retryable_but_only_an_explicit_not_created_exception_clears_the_pending_attempt(): void
+    {
+        config(['services.shipping.mock' => true]);
+        $router = new class extends DirectCarrierGateway
+        {
+            public int $attempts = 0;
+
+            protected function gateway(string $carrier): ShippingGateway
+            {
+                return new class($carrier, $this) extends MockCarrierGateway
+                {
+                    public function __construct(string $carrier, private DirectCarrierGateway $router)
+                    {
+                        parent::__construct($carrier);
+                    }
+
+                    public function createLabel(Order $order, array $context = []): array
+                    {
+                        if (++$this->router->attempts === 1) {
+                            throw new BookingNotCreated('Service unavailable; no booking sent.');
+                        }
+
+                        return parent::createLabel($order, $context);
+                    }
+                };
+            }
+        };
+        $parcels = [['carrier' => 'dpd', 'reference' => 'dpd-1', 'weight' => 2]];
+        $order = Order::factory()->create(['shipping_metadata' => ['selected_delivery_option' => $router->quote([], [], ['parcels' => $parcels])[0]]]);
+        try {
+            $router->createLabel($order, ['parcels' => $parcels]);
+            $this->fail('First attempt should be rejected.');
+        } catch (BookingNotCreated) {
+            $this->assertSame('rejected', data_get($order->refresh()->shipping_metadata, 'booking_attempts.dpd'));
+        }
+        $result = $router->createLabel($order, ['parcels' => $parcels]);
+        $this->assertSame('complete', data_get($result, 'shipping_metadata.booking_attempts.dpd'));
+        $this->assertSame(2, $router->attempts);
+    }
+
+    public function test_admin_recovers_private_palletways_labels_without_booking_and_reuses_saved_documents(): void
+    {
+        $order = $this->order(['palletways', 'palletways']);
+        $metadata = $order->shipping_metadata;
+        foreach ($metadata['shipments'] as &$shipment) {
+            $shipment['shipment_id'] = '99999918050857';
+            $shipment['tracking_number'] = '300005277501320338091';
+            unset($shipment['label_path'], $shipment['label_disk']);
+        }
+        unset($shipment);
+        $order->update(['shipping_metadata' => $metadata]);
+        $url = '/api/admin/orders/'.$order->id.'/shipping/palletways/labels';
+        $this->postJson($url)->assertUnauthorized();
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        config(['services.shipping.carriers.palletways.api_key' => 'private-test-key']);
+        // Rebind the quote to the configured fake account using the same quoting
+        // router; account changes must not be bypassed by the retrieval endpoint.
+        $metadata['selected_delivery_option'] = $this->router()->quote([], [], ['parcels' => $metadata['selected_delivery_option']['parcels']])[0];
+        $metadata['environment'] = $metadata['selected_delivery_option']['environment'];
+        $order->update(['shipping_metadata' => $metadata]);
+        Http::fake(['api.palletways.com/getLabelsById/*' => Http::response('%PDF-1.7 test consignment', 200)]);
+        $response = $this->postJson($url)->assertOk();
+        $records = $response->json('shipping_metadata.shipments');
+        $this->assertCount(2, $records);
+        $this->assertSame($records[0]['label_path'], $records[1]['label_path']);
+        $this->assertTrue($records[0]['label_review_required']);
+        Storage::disk('public')->assertMissing($records[0]['label_path']);
+        $this->get('/api/admin/orders/'.$order->id.'/shipping/label/download?shipment=1')->assertOk()->assertDownload();
+        $this->postJson($url)->assertOk();
+        Http::assertSentCount(1);
+        Http::assertSent(fn (Request $request) => $request->method() === 'GET' && str_contains($request->url(), '/getLabelsById/99999918050857'));
+    }
+
+    public function test_tracking_poll_is_bounded_and_skips_completed_or_unbooked_orders(): void
+    {
+        $first = $this->order(['dpd'], true);
+        $second = $this->order(['palletways'], true);
+        $completed = $this->order(['fedex'], true);
+        $completed->update(['shipping_status' => 'delivered', 'status' => 'delivered']);
+        $unbooked = Order::factory()->create(['shipping_provider' => 'direct_carriers', 'shipping_metadata' => []]);
+        $this->artisan('shipping:refresh-tracking --limit=1')->expectsOutput('1 refreshed; 0 failed. No bookings created.')->assertExitCode(0);
+        $this->assertNotNull(data_get($first->refresh()->shipping_metadata, 'tracking_polled_at'));
+        $this->assertNull(data_get($second->refresh()->shipping_metadata, 'tracking_polled_at'));
+        $this->artisan('shipping:refresh-tracking --limit=1')->assertExitCode(0);
+        $this->assertNotNull(data_get($second->refresh()->shipping_metadata, 'tracking_polled_at'));
+        $this->assertNull(data_get($completed->refresh()->shipping_metadata, 'tracking_polled_at'));
+        $this->assertNull(data_get($unbooked->refresh()->shipping_metadata, 'tracking_polled_at'));
+        Http::assertNothingSent();
+    }
+
+    public function test_failed_tracking_does_not_starve_the_next_order(): void
+    {
+        $failed = $this->order(['dpd'], true);
+        $healthy = $this->order(['fedex'], true);
+        $metadata = $failed->shipping_metadata;
+        $metadata['environment'] = 'old-account';
+        $failed->update(['shipping_metadata' => $metadata]);
+        $this->artisan('shipping:refresh-tracking --limit=1')->expectsOutput('0 refreshed; 1 failed. No bookings created.')->assertExitCode(1);
+        $this->assertNotNull(data_get($failed->refresh()->shipping_metadata, 'tracking_polled_at'));
+        $this->artisan('shipping:refresh-tracking --limit=1')->expectsOutput('1 refreshed; 0 failed. No bookings created.')->assertExitCode(0);
+        $this->assertNotNull(data_get($healthy->refresh()->shipping_metadata, 'tracking_polled_at'));
+        Http::assertNothingSent();
+    }
+
+    public function test_partial_palletways_label_failure_preserves_the_download_and_retry_never_rebooks(): void
+    {
+        config(['services.shipping.carriers.palletways.api_key' => 'private-test-key']);
+        $order = $this->order(['palletways', 'palletways']);
+        $metadata = $order->shipping_metadata;
+        foreach ($metadata['shipments'] as $index => &$shipment) {
+            $shipment['shipment_id'] = (string) (12345 + $index);
+            unset($shipment['label_path'], $shipment['label_disk']);
+        }
+        unset($shipment);
+        $order->update(['shipping_metadata' => $metadata]);
+        $attempts = [];
+        Http::fake(function (Request $request) use (&$attempts) {
+            $id = basename(parse_url($request->url(), PHP_URL_PATH));
+            $attempts[$id] = ($attempts[$id] ?? 0) + 1;
+
+            return $id === '12346' && $attempts[$id] === 1
+                ? Http::response([], 503) : Http::response('%PDF-1.7 test label');
+        });
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $url = '/api/admin/orders/'.$order->id.'/shipping/palletways/labels';
+        $this->postJson($url)->assertUnprocessable();
+        $savedPath = data_get($order->refresh()->shipping_metadata, 'shipments.0.label_path');
+        Storage::disk('local')->assertExists($savedPath);
+        $this->postJson($url)->assertOk();
+        $this->assertSame(['12345' => 1, '12346' => 2], $attempts);
+        $this->assertSame($savedPath, data_get($order->refresh()->shipping_metadata, 'shipments.0.label_path'));
+        Http::assertNotSent(fn (Request $request) => $request->method() !== 'GET' || str_contains($request->url(), 'createconsignment'));
+    }
+
+    public function test_palletways_account_check_does_not_expose_credentials_or_book_shipments(): void
+    {
+        config(['services.shipping.carriers.palletways.api_key' => 'private-test-key']);
+        Http::fake(['api.palletways.com/availableServices/*' => Http::response(['Status' => ['Code' => 'OK'], 'Service' => []])]);
+        $this->artisan('shipping:check-carrier palletways --postcode="SW1A 1AA"')
+            ->expectsOutput('Palletways account access verified.')
+            ->doesntExpectOutputToContain('private-test-key')->assertExitCode(0);
+        Http::assertSentCount(1);
+        Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
+    }
+}

@@ -66,6 +66,7 @@ class OrderShippingController extends Controller
 
     public function voidShipment(Request $request, Order $order)
     {
+        $validated = $request->validate(['carrier' => 'nullable|string|in:dpd,palletways,fedex']);
         if ($this->isClickCollectOrder($order)) {
             return response()->json([
                 'message' => 'Void is not available for click & collect orders.',
@@ -79,7 +80,23 @@ class OrderShippingController extends Controller
         }
 
         try {
-            $updatedOrder = $this->shippingManager->voidShipment($order);
+            $updatedOrder = $this->shippingManager->voidShipment($order, $validated['carrier'] ?? null);
+        } catch (LockTimeoutException) {
+            return response()->json(['message' => 'Another shipping action is in progress. Please try again shortly.'], 409);
+        } catch (RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+
+        return response()->json($updatedOrder);
+    }
+
+    public function retrievePalletwaysLabels(Order $order)
+    {
+        if ($this->isClickCollectOrder($order)) {
+            return response()->json(['message' => 'Shipping labels are not available for click & collect orders.'], 422);
+        }
+        try {
+            $updatedOrder = $this->shippingManager->retrievePalletwaysLabels($order);
         } catch (LockTimeoutException) {
             return response()->json(['message' => 'Another shipping action is in progress. Please try again shortly.'], 409);
         } catch (RuntimeException $exception) {

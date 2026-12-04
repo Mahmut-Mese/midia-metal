@@ -28,7 +28,11 @@ class DpdGateway implements ShippingGateway
     public function createLabel(Order $order, array $context = []): array
     {
         $parcels = array_values($context['parcels'] ?? []);
-        $this->validateParcels($parcels);
+        try {
+            $this->validateParcels($parcels);
+        } catch (RuntimeException $exception) {
+            throw new BookingNotCreated($exception->getMessage());
+        }
 
         $selected = $context['selected_delivery_option'] ?? data_get($order->shipping_metadata, 'selected_delivery_option', []);
         $serviceCode = trim((string) ($selected['service_code'] ?? config('services.shipping.carriers.dpd.service_code', '')));
@@ -40,11 +44,21 @@ class DpdGateway implements ShippingGateway
             if (in_array(data_get($order->shipping_metadata, 'dpd_booking_attempt.status'), ['pending', 'uncertain'], true)) {
                 throw new RuntimeException('The previous DPD booking has an uncertain outcome. Check the DPD account before attempting another booking.');
             }
-            if ($serviceCode === '') {
-                throw new RuntimeException('A DPD account network/service code is required before booking a shipment.');
+            try {
+                if ($serviceCode === '') {
+                    throw new RuntimeException('A DPD account network/service code is required before booking a shipment.');
+                }
+                $payload = $this->bookingPayload($order, $parcels, $serviceCode);
+                $services = $this->availableServices([
+                    'country' => $order->shipping_country, 'postcode' => $order->shipping_postcode,
+                    'city' => $order->shipping_city, 'county' => $order->shipping_county,
+                ], $parcels);
+                if (! in_array($serviceCode, array_column($services, 'networkKey'), true)) {
+                    throw new RuntimeException('The selected DPD service is unavailable for this address and parcel plan. Obtain a new quote.');
+                }
+            } catch (RuntimeException $exception) {
+                throw new BookingNotCreated($exception->getMessage());
             }
-            $payload = $this->bookingPayload($order, $parcels, $serviceCode);
-            $this->token();
             $this->saveMetadata($order, ['dpd_booking_attempt' => ['status' => 'pending', 'started_at' => now()->toIso8601String()]]);
 
             try {
@@ -56,12 +70,23 @@ class DpdGateway implements ShippingGateway
             if (! $response->successful()) {
                 $certainRejection = $response->clientError() && ! in_array($response->status(), [408, 429], true);
                 $this->saveMetadata($order, ['dpd_booking_attempt' => ['status' => $certainRejection ? 'rejected' : 'uncertain', 'http_status' => $response->status()]]);
-                throw new RuntimeException($certainRejection
-                    ? 'DPD rejected the shipment. Check the address and account service settings before retrying.'
-                    : 'DPD did not confirm whether the shipment was created. Check the DPD account before retrying.');
+                if ($certainRejection) {
+                    throw new BookingNotCreated('DPD rejected the shipment. Check the address and account service settings before retrying.');
+                }
+                throw new RuntimeException('DPD did not confirm whether the shipment was created. Check the DPD account before retrying.');
             }
-            $shipmentId = (string) $response->json('data.shipmentId', '');
-            $trackingNumbers = collect($response->json('data.consignments', []))->flatMap(fn (array $consignment) => $consignment['parcelNumber'] ?? [])->values()->all();
+            $id = $response->json('data.shipmentId');
+            $shipmentId = is_string($id) || is_int($id) ? trim((string) $id) : '';
+            $trackingNumbers = [];
+            $consignments = $response->json('data.consignments', []);
+            foreach (is_array($consignments) ? $consignments : [] as $consignment) {
+                $numbers = is_array($consignment) ? ($consignment['parcelNumber'] ?? []) : [];
+                foreach (is_array($numbers) ? $numbers : [] as $number) {
+                    if ((is_string($number) || is_int($number)) && trim((string) $number) !== '') {
+                        $trackingNumbers[] = (string) $number;
+                    }
+                }
+            }
             $booking = [
                 'shipment_id' => $shipmentId,
                 'parcel_references' => array_column($parcels, 'reference'),
@@ -70,7 +95,7 @@ class DpdGateway implements ShippingGateway
                 'service' => $service,
             ];
             $this->saveMetadata($order, ['dpd_booking' => $booking, 'dpd_booking_attempt' => ['status' => $shipmentId !== '' ? 'created' : 'uncertain']]);
-            if ($shipmentId === '' || count($trackingNumbers) !== count($parcels)) {
+            if ($shipmentId === '' || count($trackingNumbers) !== count($parcels) || count(array_unique($trackingNumbers)) !== count($parcels)) {
                 throw new RuntimeException('DPD returned incomplete booking details. Check the DPD account before creating any further shipment.');
             }
             foreach ($parcels as $index => $parcel) {
@@ -150,6 +175,47 @@ class DpdGateway implements ShippingGateway
     public function validateAddress(array $address): array
     {
         return ['valid' => false, 'messages' => ['DPD checks delivery details when validating a shipment; standalone address verification is unavailable.'], 'verified_address' => null];
+    }
+
+    /** The carrier returns eligible network codes, not delivery prices. */
+    public function availableServices(array $toAddress, array $parcels): array
+    {
+        $this->validateParcels($parcels);
+        $this->assertMainlandDestination((string) ($toAddress['country'] ?? 'GB'), (string) ($toAddress['postcode'] ?? ''));
+        $address = function (array $values): array {
+            $result = [
+                'countryCode' => strtoupper(trim((string) ($values['country'] ?? 'GB'))),
+                'town' => trim((string) ($values['city'] ?? '')),
+                'postcode' => strtoupper(trim((string) ($values['postcode'] ?? ''))),
+                'county' => trim((string) ($values['county'] ?? '')),
+            ];
+            if (in_array($result['countryCode'], ['UK', 'UNITED KINGDOM', 'GREAT BRITAIN'], true)) {
+                $result['countryCode'] = 'GB';
+            }
+            if (! preg_match('/^[A-Z]{2}$/', $result['countryCode']) || $result['postcode'] === '' || mb_strlen($result['postcode']) > 8
+                || mb_strlen($result['town']) > 35 || mb_strlen($result['county']) > 35) {
+                throw new RuntimeException('Valid origin and destination details are required to check DPD services.');
+            }
+
+            return $result;
+        };
+        $response = $this->request('post', '/v1/customer/shipping/reference/outboundservices', [
+            'deliveryDetails' => ['address' => $address($toAddress)],
+            'collectionDetails' => ['address' => $address([
+                'country' => config('services.shipping.from_country'), 'postcode' => config('services.shipping.from_postcode'),
+                'city' => config('services.shipping.from_city'), 'county' => config('services.shipping.from_county'),
+            ])],
+            'shipmentType' => 0, 'numberOfParcels' => count($parcels),
+            'totalWeight' => max(0.1, round(array_sum(array_column($parcels, 'weight')), 3)),
+        ]);
+        $this->assertSuccessful($response, 'check service availability');
+        $services = $response->json('data');
+        if (! is_array($services) || ! array_is_list($services)) {
+            throw new RuntimeException('DPD returned an invalid service availability response.');
+        }
+
+        return array_values(array_filter($services, static fn ($service) => is_array($service)
+            && is_string($service['networkKey'] ?? null) && trim($service['networkKey']) !== ''));
     }
 
     private function bookingPayload(Order $order, array $parcels, string $serviceCode): array
@@ -238,8 +304,12 @@ class DpdGateway implements ShippingGateway
         if ($key === '' || $secret === '') {
             throw new RuntimeException('DPD API key and secret are missing. Configure the DPD account credentials before booking.');
         }
-        $response = Http::acceptJson()->withBasicAuth($key, $secret)->timeout(30)
-            ->get($this->baseUrl().'/v1/customer/auth/access');
+        try {
+            $response = Http::withoutRedirecting()->acceptJson()->withBasicAuth($key, $secret)->connectTimeout(10)->timeout(30)
+                ->get($this->baseUrl().'/v1/customer/auth/access');
+        } catch (Throwable) {
+            throw new RuntimeException('DPD authentication could not be reached. Please try again later.');
+        }
         $this->assertSuccessful($response, 'authenticate the account');
         $token = $response->json('data.accessToken');
         if (! is_string($token) || $token === '') {
@@ -251,15 +321,26 @@ class DpdGateway implements ShippingGateway
 
     private function request(string $method, string $path, array $data = []): Response
     {
-        $request = Http::acceptJson()->withToken($this->token())
-            ->withHeaders(['client-id' => (string) config('services.shipping.carriers.dpd.key')])->timeout(30);
+        $request = Http::withoutRedirecting()->acceptJson()->withToken($this->token())
+            ->withHeaders(['client-id' => (string) config('services.shipping.carriers.dpd.key')])->connectTimeout(10)->timeout(30);
 
-        return $method === 'get' ? $request->get($this->baseUrl().$path, $data) : $request->post($this->baseUrl().$path, $data);
+        try {
+            return $method === 'get' ? $request->get($this->baseUrl().$path, $data) : $request->post($this->baseUrl().$path, $data);
+        } catch (Throwable) {
+            throw new RuntimeException('DPD could not be reached. Please try again later.');
+        }
     }
 
     private function baseUrl(): string
     {
-        return rtrim((string) config('services.shipping.carriers.dpd.base_url', 'https://developers.api.customers.dpd.co.uk'), '/');
+        $base = rtrim((string) config('services.shipping.carriers.dpd.base_url', 'https://developers.api.customers.dpd.co.uk'), '/');
+        $parts = parse_url($base);
+        if (! is_array($parts) || ($parts['scheme'] ?? '') !== 'https' || empty($parts['host'])
+            || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])) {
+            throw new RuntimeException('DPD requires a valid HTTPS API base URL.');
+        }
+
+        return $base;
     }
 
     private function assertSuccessful(Response $response, string $operation): void

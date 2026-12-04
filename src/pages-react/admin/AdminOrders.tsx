@@ -5,6 +5,7 @@ import { Download, Eye, MapPin, RefreshCcw, RotateCcw, Truck, X, XCircle } from 
 import { SortableTableHeader, sortRows, useTableSort } from "@/components/admin/SortableTableHeader";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import CarrierShipments from "@/components/admin/CarrierShipments";
+import type { CarrierShipment } from "@/types/order";
 
 const getRequestTypeLabel = (requestType?: string) =>
   requestType === "cancel" ? "Cancel order" : "Cancel & refund";
@@ -80,7 +81,7 @@ export default function AdminOrders() {
   const [loadError, setLoadError] = useState(false);
   const requestSequence = useRef(0);
   const { sort, toggleSort } = useTableSort("created_at", "desc");
-  const [shippingBusy, setShippingBusy] = useState<"label" | "track" | "void" | null>(null);
+  const [shippingBusy, setShippingBusy] = useState<"label" | "retrieve" | "track" | "void" | null>(null);
   const [refunding, setRefunding] = useState(false);
   const [bankRefundRequest, setBankRefundRequest] = useState<any>(null);
   const [bankRefundAcknowledged, setBankRefundAcknowledged] = useState(false);
@@ -187,18 +188,35 @@ export default function AdminOrders() {
 
   const handleVoidShipment = async () => {
     if (!viewingOrder) return;
-    if (!window.confirm("Are you sure you want to cancel this label? This will request a refund for the shipping label.")) return;
+    const simulated = viewingOrder.shipping_metadata?.mode === "mock";
+    if (!window.confirm(simulated ? "Cancel these simulated shipments?" : "Request cancellation of this order's FedEx shipments? Customer payments are handled separately.")) return;
 
     setShippingBusy("void");
     try {
       const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}/shipping/void`, {
         method: "POST",
+        body: JSON.stringify(simulated ? {} : { carrier: "fedex" }),
       });
       setViewingOrder(updated);
       await loadOrders();
-      toast.success("Label canceled successfully");
+      toast.success(simulated ? "Simulated shipments cancelled" : "FedEx cancellation confirmed");
     } catch (error: any) {
       toast.error(error?.message || "Failed to cancel label");
+    } finally {
+      setShippingBusy(null);
+    }
+  };
+
+  const handleRetrievePalletwaysLabels = async () => {
+    if (!viewingOrder) return;
+    setShippingBusy("retrieve");
+    try {
+      const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}/shipping/palletways/labels`, { method: "POST" });
+      setViewingOrder(updated);
+      await loadOrders();
+      toast.success("Palletways labels retrieved. Open and check each PDF before printing.");
+    } catch (error: any) {
+      toast.error(error?.message || "Failed to retrieve Palletways labels");
     } finally {
       setShippingBusy(null);
     }
@@ -285,6 +303,9 @@ export default function AdminOrders() {
   const hasShippingLabels = Boolean(viewingOrder?.shipping_label_url
     || viewingOrder?.shipping_metadata?.shipments?.some((shipment: { label_path?: string; label_url?: string }) => shipment.label_path || shipment.label_url));
   const hasShipments = Boolean(viewingOrder?.shipping_shipment_id || viewingOrder?.shipping_metadata?.shipments?.length);
+  const simulatedShipping = viewingOrder?.shipping_metadata?.mode === "mock";
+  const canCancelShipments = viewingOrder?.shipping_metadata?.shipments?.some((shipment: CarrierShipment) => shipment.status !== "voided" && (simulatedShipping || shipment.provider === "fedex"));
+  const canRetrievePalletwaysLabels = !simulatedShipping && viewingOrder?.shipping_metadata?.shipments?.some((shipment: CarrierShipment) => shipment.provider === "palletways" && shipment.shipment_id && shipment.status !== "voided");
 
   return (
     <div className="space-y-6">
@@ -392,7 +413,7 @@ export default function AdminOrders() {
                     </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                    <button onClick={() => openOrder(order.id)} className="text-indigo-600 hover:text-indigo-900 mr-4">
+                    <button aria-label={`View order ${order.order_number}`} onClick={() => openOrder(order.id)} className="text-indigo-600 hover:text-indigo-900 mr-4">
                       <Eye className="h-4 w-4" />
                     </button>
                   </td>
@@ -714,7 +735,14 @@ export default function AdminOrders() {
                         </a>
                       )}
 
-                      {hasShipments && viewingOrder.shipping_status !== "voided" && (
+                      {canRetrievePalletwaysLabels && (
+                        <button type="button" onClick={handleRetrievePalletwaysLabels} disabled={shippingBusy !== null}
+                          className="inline-flex items-center gap-2 rounded-md border border-[#cad4e4] bg-white px-4 py-2 text-sm font-semibold text-[#10275c] disabled:opacity-60">
+                          <Download className="w-4 h-4" />Retrieve Palletways labels
+                        </button>
+                      )}
+
+                      {canCancelShipments && (
                         <button
                           type="button"
                           onClick={handleVoidShipment}
@@ -722,7 +750,7 @@ export default function AdminOrders() {
                           className="inline-flex items-center gap-2 rounded-md border border-red-300 bg-white px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
                         >
                           <XCircle className={`w-4 h-4 ${shippingBusy === "void" ? "animate-spin" : ""}`} />
-                          Cancel Shipments
+                          {simulatedShipping ? "Cancel simulated shipments" : "Cancel FedEx shipments"}
                         </button>
                       )}
                     </div>
@@ -747,7 +775,7 @@ export default function AdminOrders() {
                     </div>
                   </div>
 
-                  <CarrierShipments orderId={viewingOrder.id} shipments={viewingOrder.shipping_metadata?.shipments} />
+                  <CarrierShipments orderId={viewingOrder.id} shipments={viewingOrder.shipping_metadata?.shipments} mode={viewingOrder.shipping_metadata?.mode} />
 
                   <div>
                     <label htmlFor="order-tracking-number" className="block text-sm font-medium text-gray-700 mb-1">Primary Tracking Number</label>

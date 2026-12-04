@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Order;
+use App\Shipping\BookingNotCreated;
 use App\Shipping\DpdGateway;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -87,6 +88,7 @@ class DpdGatewayTest extends TestCase
     {
         Http::fake([
             self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/reference/outboundservices' => Http::response(['data' => [['networkKey' => '1^12']]]),
             self::HOST.'/v1/customer/shipping/shipments/domestic' => Http::response($this->bookingResponse(2)),
             self::HOST.'/v1/customer/shipping/shipments/dpd-shipment-1/labels*' => Http::response(['printString' => ['<html>DPD label</html>']]),
         ]);
@@ -116,7 +118,11 @@ class DpdGatewayTest extends TestCase
         $this->assertCount(3, $order->refresh()->shipping_metadata['shipments']);
         $this->assertSame('fedex-existing', $order->shipping_metadata['shipments'][0]['shipment_id']);
         $gateway->createLabel($order, $this->context(2));
-        Http::assertSentCount(4);
+        Http::assertSentCount(5);
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/reference/outboundservices')
+            && $request['shipmentType'] === 0 && $request['numberOfParcels'] === 2 && $request['totalWeight'] === 4.3
+            && $request['collectionDetails']['address']['postcode'] === 'IG6 3UG'
+            && $request['deliveryDetails']['address']['postcode'] === 'SW1A 1AA');
     }
 
     public function test_label_failure_keeps_booking_and_recovers_without_another_booking(): void
@@ -125,6 +131,9 @@ class DpdGatewayTest extends TestCase
         Http::fake(function (Request $request) use (&$labelRequests) {
             if (str_ends_with($request->url(), '/auth/access')) {
                 return Http::response(['data' => ['accessToken' => 'test-access']]);
+            }
+            if (str_ends_with($request->url(), '/reference/outboundservices')) {
+                return Http::response(['data' => [['networkKey' => '1^12']]]);
             }
             if (str_ends_with($request->url(), '/shipments/domestic')) {
                 return Http::response($this->bookingResponse(2));
@@ -157,6 +166,7 @@ class DpdGatewayTest extends TestCase
     {
         Http::fake([
             self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/reference/outboundservices' => Http::response(['data' => [['networkKey' => '1^12']]]),
             self::HOST.'/v1/customer/shipping/shipments/domestic' => Http::response([], 500),
         ]);
         $order = $this->order();
@@ -170,13 +180,14 @@ class DpdGatewayTest extends TestCase
             }
         }
         $this->assertSame('uncertain', $order->refresh()->shipping_metadata['dpd_booking_attempt']['status']);
-        Http::assertSentCount(2);
+        Http::assertSentCount(3);
     }
 
     public function test_incomplete_success_does_not_trigger_duplicate_booking(): void
     {
         Http::fake([
             self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/reference/outboundservices' => Http::response(['data' => [['networkKey' => '1^12']]]),
             self::HOST.'/v1/customer/shipping/shipments/domestic' => Http::response(['data' => ['shipmentId' => 'already-booked']]),
         ]);
         $order = $this->order();
@@ -190,7 +201,24 @@ class DpdGatewayTest extends TestCase
             }
         }
         $this->assertSame('already-booked', $order->refresh()->shipping_metadata['dpd_booking']['shipment_id']);
-        Http::assertSentCount(2);
+        Http::assertSentCount(3);
+    }
+
+    public function test_unavailable_service_is_rejected_without_sending_a_booking(): void
+    {
+        Http::fake([
+            self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/reference/outboundservices' => Http::response(['data' => [['networkKey' => '1^13']]]),
+        ]);
+        $order = $this->order();
+        try {
+            app(DpdGateway::class)->createLabel($order, $this->context());
+            $this->fail('An unavailable network code must not be booked.');
+        } catch (BookingNotCreated $exception) {
+            $this->assertStringContainsString('service is unavailable', $exception->getMessage());
+        }
+        $this->assertNull(data_get($order->refresh()->shipping_metadata, 'dpd_booking_attempt'));
+        Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/shipments/domestic'));
     }
 
     public function test_missing_credentials_and_wrong_carrier_are_rejected_before_booking(): void

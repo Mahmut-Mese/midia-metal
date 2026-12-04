@@ -46,3 +46,16 @@ it('does not turn unsafe carrier response URLs into active links', () => {
   expect(screen.getByText('Tracking: 123')).toBeInTheDocument();
   expect(screen.queryAllByRole('link')).toHaveLength(0);
 });
+
+it('shows depot notes, label review and manual cancellation while distinguishing pallets sharing a consignment', () => {
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  render(<CarrierShipments orderId={123} shipments={[
+    { provider: 'palletways', parcel_reference: 'pallet-1', shipment_id: '12345', tracking_number: '3000000001', status: 'in_transit', carrier_status_code: 'CUSTOM', tracking_detail: 'Arrived at depot', label_path: 'shipping-labels/palletways/a.pdf', label_review_required: true },
+    { provider: 'palletways', parcel_reference: 'pallet-2', shipment_id: '12345', tracking_number: '3000000001', status: 'in_transit', label_path: 'shipping-labels/palletways/a.pdf' },
+  ]} />);
+  expect(screen.getByText('Carrier status code: CUSTOM')).toBeInTheDocument();
+  expect(screen.getByText('Carrier update: Arrived at depot')).toBeInTheDocument();
+  expect(screen.getByText(/Open and check this PDF before printing/)).toBeInTheDocument();
+  expect(screen.getAllByText(/To cancel, contact your Palletways depot/)).toHaveLength(2);
+  expect(errors).not.toHaveBeenCalled();
+});

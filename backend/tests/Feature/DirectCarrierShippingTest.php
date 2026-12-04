@@ -341,6 +341,9 @@ class DirectCarrierShippingTest extends TestCase
             if (str_ends_with($request->url(), '/auth/access')) {
                 return Http::response(['data' => ['accessToken' => 'access-token']]);
             }
+            if (str_ends_with($request->url(), '/reference/outboundservices')) {
+                return Http::response(['data' => [['networkKey' => '1^12']]]);
+            }
             if (str_ends_with($request->url(), '/shipments/domestic')) {
                 return Http::response(['data' => ['shipmentId' => 'confirmed-dpd', 'consignments' => [['parcelNumber' => ['15501234567890']]]]]);
             }

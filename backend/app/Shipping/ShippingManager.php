@@ -55,19 +55,44 @@ class ShippingManager
         return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order) {
             $order->refresh();
 
-            return $this->persist($order, $this->gateway()->track($order));
+            try {
+                return $this->persist($order, $this->gateway()->track($order));
+            } finally {
+                // Advance failed orders too, so one unavailable account cannot
+                // starve other orders in bounded scheduled batches.
+                $order->refresh();
+                $order->update(['shipping_metadata' => array_merge((array) $order->shipping_metadata, ['tracking_polled_at' => now()->toIso8601String()])]);
+            }
         });
     }
 
     /**
-     * Void / refund an unused shipment label.
+     * Request carrier cancellation. This does not refund the customer's payment.
      */
-    public function voidShipment(Order $order): Order
+    public function voidShipment(Order $order, ?string $carrier = null): Order
+    {
+        return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order, $carrier) {
+            $order->refresh();
+
+            $gateway = $this->gateway();
+            if ($carrier !== null && ! $gateway instanceof DirectCarrierGateway) {
+                throw new \RuntimeException('Carrier-specific cancellation is unavailable for this integration.');
+            }
+
+            return $this->persist($order, $gateway instanceof DirectCarrierGateway ? $gateway->voidShipment($order, $carrier) : $gateway->voidShipment($order));
+        });
+    }
+
+    public function retrievePalletwaysLabels(Order $order): Order
     {
         return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order) {
             $order->refresh();
+            $gateway = $this->gateway();
+            if (! $gateway instanceof DirectCarrierGateway) {
+                throw new \RuntimeException('Palletways label retrieval is unavailable for this integration.');
+            }
 
-            return $this->persist($order, $this->gateway()->voidShipment($order));
+            return $this->persist($order, $gateway->retrievePalletwaysLabels($order));
         });
     }
 

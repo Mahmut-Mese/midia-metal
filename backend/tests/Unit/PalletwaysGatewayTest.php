@@ -124,6 +124,51 @@ class PalletwaysGatewayTest extends TestCase
         Http::assertSent(fn (Request $request) => parse_url($request->url(), PHP_URL_PATH) === '/getLabelsById/99999918050857');
     }
 
+    public function test_depot_status_mapping_handles_lowercase_fields_without_guessing_from_notes(): void
+    {
+        config(['services.shipping.carriers.palletways.status_map' => ['TEST-DELIVERED' => 'delivered']]);
+        Http::fake(['api.palletways.com/*' => Http::response([
+            'Status' => ['Code' => 'OK'], 'Result' => ['tracking_id' => '123456789', 'SysNote' => [
+                ['status_code' => 'TEST-DELIVERED', 'note_text' => 'Signed for', 'note_date' => '2026-12-04', 'note_time' => '11:00:00'],
+                ['status_code' => 'UNKNOWN', 'note_text' => 'Collected', 'note_date' => '2026-12-03', 'note_time' => '12:00:00'],
+            ]],
+        ])]);
+        $order = new Order(['shipping_provider' => 'palletways', 'shipping_status' => 'in_transit', 'tracking_number' => '123456789']);
+        $result = (new PalletwaysGateway)->track($order);
+        $this->assertSame('delivered', $result['shipping_status']);
+        $this->assertSame('TEST-DELIVERED', $result['shipping_metadata']['shipments'][0]['carrier_status_code']);
+        $this->assertSame('Pallet delivery', $result['shipping_metadata']['shipments'][0]['service']);
+        $this->assertSame('Signed for', $result['shipping_metadata']['shipments'][0]['tracking_detail']);
+    }
+
+    public function test_unknown_status_never_regresses_a_delivered_consignment(): void
+    {
+        config(['services.shipping.carriers.palletways.status_map' => ['TEST-COLLECTED' => 'in_transit']]);
+        Http::fake(['api.palletways.com/*' => Http::response(['Status' => ['Code' => 'OK'], 'Result' => ['status_code' => 'TEST-COLLECTED', 'note_text' => 'Earlier event']])]);
+        $order = new Order(['shipping_provider' => 'palletways', 'shipping_status' => 'delivered', 'tracking_number' => '123456789']);
+        $this->assertSame('delivered', (new PalletwaysGateway)->track($order)['shipping_status']);
+    }
+
+    public function test_manifest_validation_always_posts_commit_false_and_does_not_return_private_carrier_data(): void
+    {
+        Http::fake(['api.palletways.com/createconsignment' => Http::response(['Status' => ['Code' => 'OK'], 'Result' => ['private' => 'carrier-response']])]);
+        $manifest = ['Manifest' => ['Confirm' => true, 'Depot' => []]];
+        $result = (new PalletwaysGateway)->validateManifest($manifest);
+        $this->assertSame(['validated' => true, 'committed' => false], $result);
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST'
+            && $request->url() === 'https://api.palletways.com/createconsignment'
+            && $request['apikey'] === 'private-test-key' && $request['commit'] === 'false'
+            && $request['inputformat'] === 'json' && json_decode($request['data'], true) === $manifest);
+    }
+
+    public function test_manifest_validation_requires_explicit_carrier_acknowledgement(): void
+    {
+        Http::fake(['api.palletways.com/*' => Http::response(['Result' => []])]);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('did not confirm manifest validation');
+        (new PalletwaysGateway)->validateManifest(['Manifest' => ['Depot' => []]]);
+    }
+
     public function test_json_errors_are_not_saved_as_pdf_labels(): void
     {
         Storage::fake('local');
