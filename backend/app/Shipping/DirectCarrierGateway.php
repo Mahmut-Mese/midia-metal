@@ -15,7 +15,12 @@ class DirectCarrierGateway implements ShippingGateway
 
     public function matchesEnvironment(array $option): bool
     {
-        return hash_equals($this->environment(array_keys($option['carrier_options'] ?? [])), $option['environment'] ?? '');
+        if (! hash_equals($this->environment(array_keys($option['carrier_options'] ?? [])), $option['environment'] ?? '')) {
+            return false;
+        }
+        $palletOption = $option['carrier_options']['palletways'] ?? null;
+
+        return $this->isMock() || $palletOption === null || hash_equals(app(PalletwaysPricebook::class)->fingerprint(), $palletOption['pricing_fingerprint'] ?? '');
     }
 
     public function quote(array $toAddress, array $items = [], array $context = []): array
@@ -31,7 +36,7 @@ class DirectCarrierGateway implements ShippingGateway
                 && is_numeric($option['rate']) && is_finite((float) $option['rate'])
                 && (float) $option['rate'] >= 0 && ($option['currency'] ?? '') === 'GBP'));
             if ($options === []) {
-                throw new RuntimeException('No API delivery price is available for '.ucfirst($carrier).'. Please contact us for delivery assistance.');
+                throw new RuntimeException('No delivery price is available for '.ucfirst($carrier).'. Please contact us for delivery assistance.');
             }
             usort($options, static fn ($a, $b) => $a['rate'] <=> $b['rate']);
             $choices[$carrier] = $options;
@@ -58,6 +63,7 @@ class DirectCarrierGateway implements ShippingGateway
                 'parcels' => $context['parcels'],
                 'parcel_summary' => $context['parcel_summary'] ?? $this->summary($context['parcels']),
                 'carrier_options' => $selection,
+                'delivery_notes' => implode(' ', array_unique(array_filter(array_column($selection, 'delivery_notes')))),
             ];
         }, $combinations);
     }

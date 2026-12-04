@@ -62,6 +62,8 @@ export interface CarrierShipment {
   label_path?: string;
   label_disk?: string;
   label_review_required?: boolean;
+  requires_confirmation?: boolean;
+  consignment_reference?: string;
   carrier_status_code?: string | null;
   provider_status?: string;
   tracking_detail?: string | null;

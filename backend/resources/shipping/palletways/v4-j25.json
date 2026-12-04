@@ -1,0 +1,4669 @@
+{
+  "version": "v4-d72-d11-j25-approved-2026-12-04",
+  "currency": "GBP",
+  "amounts": "pence_ex_vat",
+  "source_files": {
+    "V4 J25 NML (2).pdf": "1fff6a41661edaa23e0c216559727c674b8701dd0fff3c83c4d3aa4388d6507c",
+    "J25 zones (1).pdf": "ca415bd9749277fbb3d5d5b82b84aa5c1e7bf6eb95ec15e82d546bd75fff85b3",
+    "V surcharges (2).pdf": "bb103ee996a8a65d877fe474fddf1c9c85036c4d6367bd700cc331c52dd1ffd8"
+  },
+  "approval": "Owner confirmed supplied tariff remains current on 2026-12-04; requested 750 kg tail-lift limit.",
+  "pallet_classes": {
+    "MQP": {
+      "name": "Mini quarter pallet",
+      "length_cm": 120,
+      "width_cm": 120,
+      "height_cm": 60,
+      "weight_kg": 150
+    },
+    "QP": {
+      "name": "Quarter pallet",
+      "length_cm": 120,
+      "width_cm": 120,
+      "height_cm": 80,
+      "weight_kg": 250
+    },
+    "HP": {
+      "name": "Half pallet",
+      "length_cm": 120,
+      "width_cm": 120,
+      "height_cm": 110,
+      "weight_kg": 500
+    },
+    "EPL": {
+      "name": "Euro light pallet",
+      "length_cm": 120,
+      "width_cm": 80,
+      "height_cm": 220,
+      "weight_kg": 500
+    },
+    "LP": {
+      "name": "Light pallet",
+      "length_cm": 120,
+      "width_cm": 120,
+      "height_cm": 220,
+      "weight_kg": 750
+    },
+    "FP": {
+      "name": "Full pallet",
+      "length_cm": 120,
+      "width_cm": 120,
+      "height_cm": 220,
+      "weight_kg": 1200
+    }
+  },
+  "classification_note": "Half pallet uses the stricter current API height of 110 cm (tariff PDF says 120 cm). Heights and weights include packaging and pallet.",
+  "tail_lift_pence_per_pallet": 500,
+  "manual_quote_zones": [
+    17,
+    18,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26
+  ],
+  "manual_quote_districts": [
+    "CB2",
+    "CB3",
+    "TR21",
+    "TR22",
+    "TR23",
+    "TR24",
+    "TR25"
+  ],
+  "rates": {
+    "1": {
+      "FP": {
+        "premium": 5725,
+        "economy": 5225
+      },
+      "LP": {
+        "premium": 5525,
+        "economy": 5075
+      },
+      "EPL": {
+        "premium": 5225,
+        "economy": 5075
+      },
+      "HP": {
+        "premium": 5225,
+        "economy": 5075
+      },
+      "QP": {
+        "premium": 5025,
+        "economy": 4925
+      },
+      "MQP": {
+        "premium": 4825,
+        "economy": 4775
+      }
+    },
+    "2": {
+      "FP": {
+        "premium": 6175,
+        "economy": 5625
+      },
+      "LP": {
+        "premium": 5925,
+        "economy": 5475
+      },
+      "EPL": {
+        "premium": 5525,
+        "economy": 5275
+      },
+      "HP": {
+        "premium": 5525,
+        "economy": 5275
+      },
+      "QP": {
+        "premium": 5150,
+        "economy": 5125
+      },
+      "MQP": {
+        "premium": 4950,
+        "economy": 4925
+      }
+    },
+    "3": {
+      "FP": {
+        "premium": 6425,
+        "economy": 5875
+      },
+      "LP": {
+        "premium": 6175,
+        "economy": 5575
+      },
+      "EPL": {
+        "premium": 5925,
+        "economy": 5425
+      },
+      "HP": {
+        "premium": 5925,
+        "economy": 5425
+      },
+      "QP": {
+        "premium": 5525,
+        "economy": 5325
+      },
+      "MQP": {
+        "premium": 5325,
+        "economy": 5125
+      }
+    },
+    "4": {
+      "FP": {
+        "premium": 6900,
+        "economy": 5950
+      },
+      "LP": {
+        "premium": 6650,
+        "economy": 5800
+      },
+      "EPL": {
+        "premium": 6200,
+        "economy": 5750
+      },
+      "HP": {
+        "premium": 6200,
+        "economy": 5750
+      },
+      "QP": {
+        "premium": 5850,
+        "economy": 5550
+      },
+      "MQP": {
+        "premium": 5650,
+        "economy": 5450
+      }
+    },
+    "5": {
+      "FP": {
+        "premium": 7200,
+        "economy": 6500
+      },
+      "LP": {
+        "premium": 6950,
+        "economy": 6250
+      },
+      "EPL": {
+        "premium": 6600,
+        "economy": 6100
+      },
+      "HP": {
+        "premium": 6600,
+        "economy": 6100
+      },
+      "QP": {
+        "premium": 6500,
+        "economy": 6050
+      },
+      "MQP": {
+        "premium": 6300,
+        "economy": 5900
+      }
+    },
+    "6": {
+      "FP": {
+        "premium": 7950,
+        "economy": 7050
+      },
+      "LP": {
+        "premium": 7750,
+        "economy": 6950
+      },
+      "EPL": {
+        "premium": 7350,
+        "economy": 6650
+      },
+      "HP": {
+        "premium": 7350,
+        "economy": 6650
+      },
+      "QP": {
+        "premium": 6800,
+        "economy": 6450
+      },
+      "MQP": {
+        "premium": 6600,
+        "economy": 6200
+      }
+    },
+    "7": {
+      "FP": {
+        "premium": 8850,
+        "economy": 8350
+      },
+      "LP": {
+        "premium": 8650,
+        "economy": 8150
+      },
+      "EPL": {
+        "premium": 8300,
+        "economy": 7900
+      },
+      "HP": {
+        "premium": 8300,
+        "economy": 7900
+      },
+      "QP": {
+        "premium": 8150,
+        "economy": 7800
+      },
+      "MQP": {
+        "premium": 8000,
+        "economy": 7600
+      }
+    },
+    "8": {
+      "FP": {
+        "premium": 11000,
+        "economy": 9300
+      },
+      "LP": {
+        "premium": 10800,
+        "economy": 9100
+      },
+      "EPL": {
+        "premium": 9300,
+        "economy": 8600
+      },
+      "HP": {
+        "premium": 9300,
+        "economy": 8600
+      },
+      "QP": {
+        "premium": 8500,
+        "economy": 8200
+      },
+      "MQP": {
+        "premium": 8300,
+        "economy": 8000
+      }
+    },
+    "9": {
+      "FP": {
+        "premium": 11700,
+        "economy": 9400
+      },
+      "LP": {
+        "premium": 11400,
+        "economy": 9200
+      },
+      "EPL": {
+        "premium": 9900,
+        "economy": 9100
+      },
+      "HP": {
+        "premium": 9900,
+        "economy": 9100
+      },
+      "QP": {
+        "premium": 9500,
+        "economy": 8900
+      },
+      "MQP": {
+        "premium": 9300,
+        "economy": 8700
+      }
+    },
+    "10": {
+      "FP": {
+        "premium": 11900,
+        "economy": 10300
+      },
+      "LP": {
+        "premium": 11700,
+        "economy": 10200
+      },
+      "EPL": {
+        "premium": 10500,
+        "economy": 10000
+      },
+      "HP": {
+        "premium": 10500,
+        "economy": 10000
+      },
+      "QP": {
+        "premium": 10200,
+        "economy": 10000
+      },
+      "MQP": {
+        "premium": 10000,
+        "economy": 9750
+      }
+    },
+    "29": {
+      "FP": {
+        "premium": 8950,
+        "economy": 8050
+      },
+      "LP": {
+        "premium": 8650,
+        "economy": 7800
+      },
+      "EPL": {
+        "premium": 8250,
+        "economy": 7700
+      },
+      "HP": {
+        "premium": 8250,
+        "economy": 7700
+      },
+      "QP": {
+        "premium": 7900,
+        "economy": 7700
+      },
+      "MQP": {
+        "premium": 7650,
+        "economy": 7450
+      }
+    },
+    "11": {
+      "FP": {
+        "premium": 8150,
+        "economy": 7250
+      },
+      "LP": {
+        "premium": 7850,
+        "economy": 7000
+      },
+      "EPL": {
+        "premium": 7550,
+        "economy": 7000
+      },
+      "HP": {
+        "premium": 7550,
+        "economy": 7000
+      },
+      "QP": {
+        "premium": 7100,
+        "economy": 6900
+      },
+      "MQP": {
+        "premium": 6850,
+        "economy": 6650
+      }
+    },
+    "12": {
+      "FP": {
+        "premium": 6750,
+        "economy": 6250
+      },
+      "LP": {
+        "premium": 6550,
+        "economy": 6050
+      },
+      "EPL": {
+        "premium": 6250,
+        "economy": 5900
+      },
+      "HP": {
+        "premium": 6250,
+        "economy": 5900
+      },
+      "QP": {
+        "premium": 5850,
+        "economy": 5850
+      },
+      "MQP": {
+        "premium": 5650,
+        "economy": 5650
+      }
+    },
+    "13": {
+      "FP": {
+        "premium": 7400,
+        "economy": 6700
+      },
+      "LP": {
+        "premium": 7150,
+        "economy": 6500
+      },
+      "EPL": {
+        "premium": 6800,
+        "economy": 6450
+      },
+      "HP": {
+        "premium": 6800,
+        "economy": 6450
+      },
+      "QP": {
+        "premium": 6350,
+        "economy": 6350
+      },
+      "MQP": {
+        "premium": 6100,
+        "economy": 6100
+      }
+    },
+    "31": {
+      "FP": {
+        "premium": 6700,
+        "economy": 6000
+      },
+      "LP": {
+        "premium": 6500,
+        "economy": 5850
+      },
+      "EPL": {
+        "premium": 6200,
+        "economy": 5825
+      },
+      "HP": {
+        "premium": 6200,
+        "economy": 5825
+      },
+      "QP": {
+        "premium": 5850,
+        "economy": 5800
+      },
+      "MQP": {
+        "premium": 5675,
+        "economy": 5675
+      }
+    },
+    "32": {
+      "FP": {
+        "premium": 6200,
+        "economy": 5700
+      },
+      "LP": {
+        "premium": 6020,
+        "economy": 5520
+      },
+      "EPL": {
+        "premium": 5800,
+        "economy": 5450
+      },
+      "HP": {
+        "premium": 5800,
+        "economy": 5450
+      },
+      "QP": {
+        "premium": 5500,
+        "economy": 5400
+      },
+      "MQP": {
+        "premium": 5275,
+        "economy": 5225
+      }
+    },
+    "33": {
+      "FP": {
+        "premium": 5900,
+        "economy": 5400
+      },
+      "LP": {
+        "premium": 5750,
+        "economy": 5250
+      },
+      "EPL": {
+        "premium": 5400,
+        "economy": 5050
+      },
+      "HP": {
+        "premium": 5400,
+        "economy": 5050
+      },
+      "QP": {
+        "premium": 5200,
+        "economy": 5000
+      },
+      "MQP": {
+        "premium": 4950,
+        "economy": 4900
+      }
+    },
+    "35": {
+      "FP": {
+        "premium": 7100,
+        "economy": 6400
+      },
+      "LP": {
+        "premium": 6900,
+        "economy": 6250
+      },
+      "EPL": {
+        "premium": 6600,
+        "economy": 6225
+      },
+      "HP": {
+        "premium": 6600,
+        "economy": 6225
+      },
+      "QP": {
+        "premium": 6250,
+        "economy": 6200
+      },
+      "MQP": {
+        "premium": 6075,
+        "economy": 6075
+      }
+    },
+    "36": {
+      "FP": {
+        "premium": 7850,
+        "economy": 6950
+      },
+      "LP": {
+        "premium": 7700,
+        "economy": 6800
+      },
+      "EPL": {
+        "premium": 7350,
+        "economy": 6775
+      },
+      "HP": {
+        "premium": 7350,
+        "economy": 6775
+      },
+      "QP": {
+        "premium": 7000,
+        "economy": 6700
+      },
+      "MQP": {
+        "premium": 6650,
+        "economy": 6450
+      }
+    },
+    "37": {
+      "FP": {
+        "premium": 8050,
+        "economy": 7150
+      },
+      "LP": {
+        "premium": 7900,
+        "economy": 7000
+      },
+      "EPL": {
+        "premium": 7550,
+        "economy": 6975
+      },
+      "HP": {
+        "premium": 7550,
+        "economy": 6975
+      },
+      "QP": {
+        "premium": 7200,
+        "economy": 6900
+      },
+      "MQP": {
+        "premium": 6850,
+        "economy": 6650
+      }
+    },
+    "38": {
+      "FP": {
+        "premium": 8350,
+        "economy": 7450
+      },
+      "LP": {
+        "premium": 8200,
+        "economy": 7300
+      },
+      "EPL": {
+        "premium": 7850,
+        "economy": 7275
+      },
+      "HP": {
+        "premium": 7850,
+        "economy": 7275
+      },
+      "QP": {
+        "premium": 7500,
+        "economy": 7200
+      },
+      "MQP": {
+        "premium": 7150,
+        "economy": 6950
+      }
+    },
+    "17": {
+      "FP": {
+        "premium": 15500,
+        "economy": 15500
+      },
+      "LP": {
+        "premium": 15500,
+        "economy": 15500
+      },
+      "EPL": {
+        "premium": 14850,
+        "economy": 14850
+      },
+      "HP": {
+        "premium": 14850,
+        "economy": 14850
+      },
+      "QP": {
+        "premium": 14650,
+        "economy": 14650
+      },
+      "MQP": {
+        "premium": 14650,
+        "economy": 14650
+      }
+    },
+    "18": {
+      "FP": {
+        "premium": 18500,
+        "economy": 18500
+      },
+      "LP": {
+        "premium": 18500,
+        "economy": 18500
+      },
+      "EPL": {
+        "premium": 18200,
+        "economy": 18200
+      },
+      "HP": {
+        "premium": 18200,
+        "economy": 18200
+      },
+      "QP": {
+        "premium": 18000,
+        "economy": 18000
+      },
+      "MQP": {
+        "premium": 18000,
+        "economy": 18000
+      }
+    },
+    "20": {
+      "FP": {
+        "premium": 19500,
+        "economy": 19500
+      },
+      "LP": {
+        "premium": 19500,
+        "economy": 19500
+      },
+      "EPL": {
+        "premium": 19200,
+        "economy": 19200
+      },
+      "HP": {
+        "premium": 19000,
+        "economy": 19000
+      },
+      "QP": {
+        "premium": 19000,
+        "economy": 19000
+      },
+      "MQP": {
+        "premium": 19000,
+        "economy": 19000
+      }
+    },
+    "21": {
+      "FP": {
+        "premium": 13350,
+        "economy": 13350
+      },
+      "LP": {
+        "premium": 13350,
+        "economy": 13350
+      },
+      "EPL": {
+        "premium": 13200,
+        "economy": 13200
+      },
+      "HP": {
+        "premium": 13200,
+        "economy": 13200
+      },
+      "QP": {
+        "premium": 13050,
+        "economy": 13050
+      },
+      "MQP": {
+        "premium": 13050,
+        "economy": 13050
+      }
+    },
+    "22": {
+      "FP": {
+        "premium": 19050,
+        "economy": 19050
+      },
+      "LP": {
+        "premium": 19050,
+        "economy": 19050
+      },
+      "EPL": {
+        "premium": 18650,
+        "economy": 18650
+      },
+      "HP": {
+        "premium": 18650,
+        "economy": 18650
+      },
+      "QP": {
+        "premium": 18050,
+        "economy": 18050
+      },
+      "MQP": {
+        "premium": 18050,
+        "economy": 18050
+      }
+    },
+    "23": {
+      "FP": {
+        "premium": 10800,
+        "economy": 9725
+      },
+      "LP": {
+        "premium": 10800,
+        "economy": 9725
+      },
+      "EPL": {
+        "premium": 9925,
+        "economy": 8900
+      },
+      "HP": {
+        "premium": 9925,
+        "economy": 8900
+      },
+      "QP": {
+        "premium": 9925,
+        "economy": 8900
+      },
+      "MQP": {
+        "premium": 9925,
+        "economy": 8900
+      }
+    },
+    "24": {
+      "FP": {
+        "premium": 15525,
+        "economy": 15525
+      },
+      "LP": {
+        "premium": 15525,
+        "economy": 15525
+      },
+      "EPL": {
+        "premium": 14500,
+        "economy": 14500
+      },
+      "HP": {
+        "premium": 14500,
+        "economy": 14500
+      },
+      "QP": {
+        "premium": 14500,
+        "economy": 14500
+      },
+      "MQP": {
+        "premium": 14500,
+        "economy": 14500
+      }
+    },
+    "25": {
+      "FP": {
+        "premium": 20850,
+        "economy": 20850
+      },
+      "LP": {
+        "premium": 20850,
+        "economy": 20850
+      },
+      "EPL": {
+        "premium": 17375,
+        "economy": 17375
+      },
+      "HP": {
+        "premium": 17375,
+        "economy": 17375
+      },
+      "QP": {
+        "premium": 14975,
+        "economy": 14975
+      },
+      "MQP": {
+        "premium": 14975,
+        "economy": 14975
+      }
+    },
+    "26": {
+      "FP": {
+        "premium": 34300,
+        "economy": 34300
+      },
+      "LP": {
+        "premium": 34300,
+        "economy": 34300
+      },
+      "EPL": {
+        "premium": 27250,
+        "economy": 27250
+      },
+      "HP": {
+        "premium": 27250,
+        "economy": 27250
+      },
+      "QP": {
+        "premium": 27250,
+        "economy": 27250
+      },
+      "MQP": {
+        "premium": 27250,
+        "economy": 27250
+      }
+    },
+    "101": {
+      "FP": {
+        "premium": 5925,
+        "economy": 5425
+      },
+      "LP": {
+        "premium": 5725,
+        "economy": 5275
+      },
+      "EPL": {
+        "premium": 5425,
+        "economy": 5275
+      },
+      "HP": {
+        "premium": 5425,
+        "economy": 5275
+      },
+      "QP": {
+        "premium": 5225,
+        "economy": 5125
+      },
+      "MQP": {
+        "premium": 5025,
+        "economy": 4975
+      }
+    },
+    "103": {
+      "FP": {
+        "premium": 6625,
+        "economy": 6075
+      },
+      "LP": {
+        "premium": 6375,
+        "economy": 5775
+      },
+      "EPL": {
+        "premium": 6125,
+        "economy": 5625
+      },
+      "HP": {
+        "premium": 6125,
+        "economy": 5625
+      },
+      "QP": {
+        "premium": 5725,
+        "economy": 5525
+      },
+      "MQP": {
+        "premium": 5525,
+        "economy": 5325
+      }
+    },
+    "104": {
+      "FP": {
+        "premium": 7100,
+        "economy": 6150
+      },
+      "LP": {
+        "premium": 6850,
+        "economy": 6000
+      },
+      "EPL": {
+        "premium": 6400,
+        "economy": 5950
+      },
+      "HP": {
+        "premium": 6400,
+        "economy": 5950
+      },
+      "QP": {
+        "premium": 6050,
+        "economy": 5750
+      },
+      "MQP": {
+        "premium": 5850,
+        "economy": 5650
+      }
+    },
+    "105": {
+      "FP": {
+        "premium": 7400,
+        "economy": 6700
+      },
+      "LP": {
+        "premium": 7150,
+        "economy": 6450
+      },
+      "EPL": {
+        "premium": 6800,
+        "economy": 6300
+      },
+      "HP": {
+        "premium": 6800,
+        "economy": 6300
+      },
+      "QP": {
+        "premium": 6700,
+        "economy": 6250
+      },
+      "MQP": {
+        "premium": 6500,
+        "economy": 6100
+      }
+    },
+    "131": {
+      "FP": {
+        "premium": 6900,
+        "economy": 6200
+      },
+      "LP": {
+        "premium": 6700,
+        "economy": 6050
+      },
+      "EPL": {
+        "premium": 6400,
+        "economy": 6025
+      },
+      "HP": {
+        "premium": 6400,
+        "economy": 6025
+      },
+      "QP": {
+        "premium": 6050,
+        "economy": 6000
+      },
+      "MQP": {
+        "premium": 5875,
+        "economy": 5875
+      }
+    },
+    "132": {
+      "FP": {
+        "premium": 6400,
+        "economy": 5900
+      },
+      "LP": {
+        "premium": 6220,
+        "economy": 5720
+      },
+      "EPL": {
+        "premium": 6000,
+        "economy": 5650
+      },
+      "HP": {
+        "premium": 6000,
+        "economy": 5650
+      },
+      "QP": {
+        "premium": 5700,
+        "economy": 5600
+      },
+      "MQP": {
+        "premium": 5475,
+        "economy": 5425
+      }
+    }
+  },
+  "zone_rules": [
+    {
+      "source": "AB",
+      "zone": 9,
+      "area": "AB",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "AL",
+      "zone": 32,
+      "area": "AL",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "B1-5",
+      "zone": 101,
+      "area": "B",
+      "ranges": [
+        [
+          1,
+          5
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "B6-38,40,42-50,60-80,90-99",
+      "zone": 1,
+      "area": "B",
+      "ranges": [
+        [
+          6,
+          38
+        ],
+        [
+          40,
+          40
+        ],
+        [
+          42,
+          50
+        ],
+        [
+          60,
+          80
+        ],
+        [
+          90,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BA1",
+      "zone": 131,
+      "area": "BA",
+      "ranges": [
+        [
+          1,
+          1
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BA2",
+      "zone": 31,
+      "area": "BA",
+      "ranges": [
+        [
+          2,
+          2
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BA20-22",
+      "zone": 6,
+      "area": "BA",
+      "ranges": [
+        [
+          20,
+          22
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BA3-16",
+      "zone": 4,
+      "area": "BA",
+      "ranges": [
+        [
+          3,
+          16
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BB",
+      "zone": 2,
+      "area": "BB",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BD2,4,6,9-17,19-22,97-99",
+      "zone": 3,
+      "area": "BD",
+      "ranges": [
+        [
+          2,
+          2
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          6,
+          6
+        ],
+        [
+          9,
+          17
+        ],
+        [
+          19,
+          22
+        ],
+        [
+          97,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BD1,3,5,7-8,18",
+      "zone": 103,
+      "area": "BD",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          3,
+          3
+        ],
+        [
+          5,
+          5
+        ],
+        [
+          7,
+          8
+        ],
+        [
+          18,
+          18
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BD23-24",
+      "zone": 4,
+      "area": "BD",
+      "ranges": [
+        [
+          23,
+          24
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BH1-24,31",
+      "zone": 31,
+      "area": "BH",
+      "ranges": [
+        [
+          1,
+          24
+        ],
+        [
+          31,
+          31
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BH25",
+      "zone": 6,
+      "area": "BH",
+      "ranges": [
+        [
+          25,
+          25
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BL1,3,5",
+      "zone": 1,
+      "area": "BL",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          3,
+          3
+        ],
+        [
+          5,
+          5
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BL0,2,4,6-9,11,78",
+      "zone": 2,
+      "area": "BL",
+      "ranges": [
+        [
+          0,
+          0
+        ],
+        [
+          2,
+          2
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          6,
+          9
+        ],
+        [
+          11,
+          11
+        ],
+        [
+          78,
+          78
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BN1-3, 41-42",
+      "zone": 36,
+      "area": "BN",
+      "ranges": [
+        [
+          1,
+          3
+        ],
+        [
+          41,
+          42
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BN5,11-18, 43-52,88,99",
+      "zone": 31,
+      "area": "BN",
+      "ranges": [
+        [
+          5,
+          5
+        ],
+        [
+          11,
+          18
+        ],
+        [
+          43,
+          52
+        ],
+        [
+          88,
+          88
+        ],
+        [
+          99,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BN6-10,20-27",
+      "zone": 6,
+      "area": "BN",
+      "ranges": [
+        [
+          6,
+          10
+        ],
+        [
+          20,
+          27
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BR",
+      "zone": 31,
+      "area": "BR",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BS1",
+      "zone": 132,
+      "area": "BS",
+      "ranges": [
+        [
+          1,
+          1
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BS2-16",
+      "zone": 32,
+      "area": "BS",
+      "ranges": [
+        [
+          2,
+          16
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BS20-25,29,40-99",
+      "zone": 4,
+      "area": "BS",
+      "ranges": [
+        [
+          20,
+          25
+        ],
+        [
+          29,
+          29
+        ],
+        [
+          40,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "BS26-28,30-37,39",
+      "zone": 5,
+      "area": "BS",
+      "ranges": [
+        [
+          26,
+          28
+        ],
+        [
+          30,
+          37
+        ],
+        [
+          39,
+          39
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CA",
+      "zone": 6,
+      "area": "CA",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CB1-3",
+      "zone": 31,
+      "area": "CB",
+      "ranges": [
+        [
+          1,
+          3
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CB2-5",
+      "zone": 5,
+      "area": "CB",
+      "ranges": [
+        [
+          2,
+          5
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CB6-7,12-20, 24-25",
+      "zone": 4,
+      "area": "CB",
+      "ranges": [
+        [
+          6,
+          7
+        ],
+        [
+          12,
+          20
+        ],
+        [
+          24,
+          25
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CB8-11, 21-23",
+      "zone": 32,
+      "area": "CB",
+      "ranges": [
+        [
+          8,
+          11
+        ],
+        [
+          21,
+          23
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CF3-30,62-64,83-99",
+      "zone": 3,
+      "area": "CF",
+      "ranges": [
+        [
+          3,
+          30
+        ],
+        [
+          62,
+          64
+        ],
+        [
+          83,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CF31-48,61,71-82",
+      "zone": 5,
+      "area": "CF",
+      "ranges": [
+        [
+          31,
+          48
+        ],
+        [
+          61,
+          61
+        ],
+        [
+          71,
+          82
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CH1-3,25-34,41-99",
+      "zone": 2,
+      "area": "CH",
+      "ranges": [
+        [
+          1,
+          3
+        ],
+        [
+          25,
+          34
+        ],
+        [
+          41,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CH4-8",
+      "zone": 3,
+      "area": "CH",
+      "ranges": [
+        [
+          4,
+          8
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CM0-3,5-10,22,24-99",
+      "zone": 5,
+      "area": "CM",
+      "ranges": [
+        [
+          0,
+          3
+        ],
+        [
+          5,
+          10
+        ],
+        [
+          22,
+          22
+        ],
+        [
+          24,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CM4,11-21,23",
+      "zone": 32,
+      "area": "CM",
+      "ranges": [
+        [
+          4,
+          4
+        ],
+        [
+          11,
+          21
+        ],
+        [
+          23,
+          23
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CO1-3,5,7,11-16",
+      "zone": 5,
+      "area": "CO",
+      "ranges": [
+        [
+          1,
+          3
+        ],
+        [
+          5,
+          5
+        ],
+        [
+          7,
+          7
+        ],
+        [
+          11,
+          16
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CO4,6,8-10",
+      "zone": 4,
+      "area": "CO",
+      "ranges": [
+        [
+          4,
+          4
+        ],
+        [
+          6,
+          6
+        ],
+        [
+          8,
+          10
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CR0,4,7,9",
+      "zone": 36,
+      "area": "CR",
+      "ranges": [
+        [
+          0,
+          0
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          7,
+          7
+        ],
+        [
+          9,
+          9
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CR2-3,5-6,8",
+      "zone": 31,
+      "area": "CR",
+      "ranges": [
+        [
+          2,
+          3
+        ],
+        [
+          5,
+          6
+        ],
+        [
+          8,
+          8
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CT",
+      "zone": 31,
+      "area": "CT",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CV1-23",
+      "zone": 1,
+      "area": "CV",
+      "ranges": [
+        [
+          1,
+          23
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CV31-47",
+      "zone": 5,
+      "area": "CV",
+      "ranges": [
+        [
+          31,
+          47
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CW1-4,7,9-12",
+      "zone": 1,
+      "area": "CW",
+      "ranges": [
+        [
+          1,
+          4
+        ],
+        [
+          7,
+          7
+        ],
+        [
+          9,
+          12
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "CW5-6,8",
+      "zone": 2,
+      "area": "CW",
+      "ranges": [
+        [
+          5,
+          6
+        ],
+        [
+          8,
+          8
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "DA1,5-8,14-18",
+      "zone": 36,
+      "area": "DA",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          5,
+          8
+        ],
+        [
+          14,
+          18
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "DA2-4,9-13",
+      "zone": 31,
+      "area": "DA",
+      "ranges": [
+        [
+          2,
+          4
+        ],
+        [
+          9,
+          13
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "DD",
+      "zone": 8,
+      "area": "DD",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "DE1-24,55-99",
+      "zone": 1,
+      "area": "DE",
+      "ranges": [
+        [
+          1,
+          24
+        ],
+        [
+          55,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "DE45",
+      "zone": 2,
+      "area": "DE",
+      "ranges": [
+        [
+          45,
+          45
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "DG1-7,10-16",
+      "zone": 7,
+      "area": "DG",
+      "ranges": [
+        [
+          1,
+          7
+        ],
+        [
+          10,
+          16
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "DG8-9",
+      "zone": 8,
+      "area": "DG",
+      "ranges": [
+        [
+          8,
+          9
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "DH",
+      "zone": 4,
+      "area": "DH",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "DL",
+      "zone": 5,
+      "area": "DL",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "DN1-6,11-12,22,55",
+      "zone": 1,
+      "area": "DN",
+      "ranges": [
+        [
+          1,
+          6
+        ],
+        [
+          11,
+          12
+        ],
+        [
+          22,
+          22
+        ],
+        [
+          55,
+          55
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "DN7-9,14-21,31-41",
+      "zone": 3,
+      "area": "DN",
+      "ranges": [
+        [
+          7,
+          9
+        ],
+        [
+          14,
+          21
+        ],
+        [
+          31,
+          41
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "DN10",
+      "zone": 2,
+      "area": "DN",
+      "ranges": [
+        [
+          10,
+          10
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "DT1-8",
+      "zone": 7,
+      "area": "DT",
+      "ranges": [
+        [
+          1,
+          8
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "DT9-11",
+      "zone": 6,
+      "area": "DT",
+      "ranges": [
+        [
+          9,
+          11
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "DY",
+      "zone": 1,
+      "area": "DY",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "E1-3,8-9,14,1W",
+      "zone": 38,
+      "area": "E",
+      "ranges": [
+        [
+          1,
+          3
+        ],
+        [
+          8,
+          9
+        ],
+        [
+          14,
+          14
+        ]
+      ],
+      "districts": [
+        "1W"
+      ],
+      "exclude": []
+    },
+    {
+      "source": "E4-7,10-13,15-98",
+      "zone": 37,
+      "area": "E",
+      "ranges": [
+        [
+          4,
+          7
+        ],
+        [
+          10,
+          13
+        ],
+        [
+          15,
+          98
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "EC",
+      "zone": 29,
+      "area": "EC",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "EH1-38, 43-99",
+      "zone": 7,
+      "area": "EH",
+      "ranges": [
+        [
+          1,
+          38
+        ],
+        [
+          43,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "EH39-42",
+      "zone": 8,
+      "area": "EH",
+      "ranges": [
+        [
+          39,
+          42
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "EN",
+      "zone": 31,
+      "area": "EN",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "EX",
+      "zone": 7,
+      "area": "EX",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "FK1-7",
+      "zone": 7,
+      "area": "FK",
+      "ranges": [
+        [
+          1,
+          7
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "FK8-21",
+      "zone": 8,
+      "area": "FK",
+      "ranges": [
+        [
+          8,
+          21
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "FY",
+      "zone": 4,
+      "area": "FY",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "G",
+      "zone": 7,
+      "area": "G",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "GL1-6,18-52",
+      "zone": 4,
+      "area": "GL",
+      "ranges": [
+        [
+          1,
+          6
+        ],
+        [
+          18,
+          52
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "GL7-17,53-56",
+      "zone": 5,
+      "area": "GL",
+      "ranges": [
+        [
+          7,
+          17
+        ],
+        [
+          53,
+          56
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "GU",
+      "zone": 31,
+      "area": "GU",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "GY1-8 (offshore POA)",
+      "zone": 25,
+      "area": "GY",
+      "ranges": [
+        [
+          1,
+          8
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "GY9-10 (offshore POA)",
+      "zone": 26,
+      "area": "GY",
+      "ranges": [
+        [
+          9,
+          10
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "HA",
+      "zone": 31,
+      "area": "HA",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "HD",
+      "zone": 2,
+      "area": "HD",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "HG1-3, 5",
+      "zone": 4,
+      "area": "HG",
+      "ranges": [
+        [
+          1,
+          3
+        ],
+        [
+          5,
+          5
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "HG4",
+      "zone": 5,
+      "area": "HG",
+      "ranges": [
+        [
+          4,
+          4
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "HP1-14,18,",
+      "zone": 32,
+      "area": "HP",
+      "ranges": [
+        [
+          1,
+          14
+        ],
+        [
+          18,
+          18
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "HP15-17,19,20-27",
+      "zone": 5,
+      "area": "HP",
+      "ranges": [
+        [
+          15,
+          17
+        ],
+        [
+          19,
+          19
+        ],
+        [
+          20,
+          27
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "HR1,6-8",
+      "zone": 4,
+      "area": "HR",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          6,
+          8
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "HR2-5,9",
+      "zone": 5,
+      "area": "HR",
+      "ranges": [
+        [
+          2,
+          5
+        ],
+        [
+          9,
+          9
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "HS (offshore POA)",
+      "zone": 18,
+      "area": "HS",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "HU",
+      "zone": 3,
+      "area": "HU",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "HX",
+      "zone": 3,
+      "area": "HX",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "IG1-4,10-11",
+      "zone": 37,
+      "area": "IG",
+      "ranges": [
+        [
+          1,
+          4
+        ],
+        [
+          10,
+          11
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "IG5-9",
+      "zone": 36,
+      "area": "IG",
+      "ranges": [
+        [
+          5,
+          9
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "IM (offshore POA)",
+      "zone": 24,
+      "area": "IM",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "IP1-11",
+      "zone": 4,
+      "area": "IP",
+      "ranges": [
+        [
+          1,
+          11
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "IP12-14,23-29,30-33",
+      "zone": 32,
+      "area": "IP",
+      "ranges": [
+        [
+          12,
+          14
+        ],
+        [
+          23,
+          29
+        ],
+        [
+          30,
+          33
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "IP15-17",
+      "zone": 31,
+      "area": "IP",
+      "ranges": [
+        [
+          15,
+          17
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "IP18-20",
+      "zone": 6,
+      "area": "IP",
+      "ranges": [
+        [
+          18,
+          20
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "IP21-22",
+      "zone": 12,
+      "area": "IP",
+      "ranges": [
+        [
+          21,
+          22
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "IV1-3",
+      "zone": 9,
+      "area": "IV",
+      "ranges": [
+        [
+          1,
+          3
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "IV4-36,63,99",
+      "zone": 10,
+      "area": "IV",
+      "ranges": [
+        [
+          4,
+          36
+        ],
+        [
+          63,
+          63
+        ],
+        [
+          99,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "IV40-56 (Offshore POA)",
+      "zone": 17,
+      "area": "IV",
+      "ranges": [
+        [
+          40,
+          56
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "JE (offshore POA)",
+      "zone": 25,
+      "area": "JE",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "KA1-26,29-30",
+      "zone": 7,
+      "area": "KA",
+      "ranges": [
+        [
+          1,
+          26
+        ],
+        [
+          29,
+          30
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "KA27-28",
+      "zone": 22,
+      "area": "KA",
+      "ranges": [
+        [
+          27,
+          28
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "KT",
+      "zone": 35,
+      "area": "KT",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "KW1-14",
+      "zone": 10,
+      "area": "KW",
+      "ranges": [
+        [
+          1,
+          14
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "KW15-17 (offshore POA)",
+      "zone": 18,
+      "area": "KW",
+      "ranges": [
+        [
+          15,
+          17
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "KY1,6-99",
+      "zone": 8,
+      "area": "KY",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          6,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "KY2-5",
+      "zone": 7,
+      "area": "KY",
+      "ranges": [
+        [
+          2,
+          5
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "L",
+      "zone": 1,
+      "area": "L",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "LA",
+      "zone": 5,
+      "area": "LA",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "LD",
+      "zone": 7,
+      "area": "LD",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "LE",
+      "zone": 1,
+      "area": "LE",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "LL11-14",
+      "zone": 3,
+      "area": "LL",
+      "ranges": [
+        [
+          11,
+          14
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "LL15-34,57",
+      "zone": 6,
+      "area": "LL",
+      "ranges": [
+        [
+          15,
+          34
+        ],
+        [
+          57,
+          57
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "LL35-56,58-78",
+      "zone": 7,
+      "area": "LL",
+      "ranges": [
+        [
+          35,
+          56
+        ],
+        [
+          58,
+          78
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "LN1-8",
+      "zone": 3,
+      "area": "LN",
+      "ranges": [
+        [
+          1,
+          8
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "LN9-11",
+      "zone": 4,
+      "area": "LN",
+      "ranges": [
+        [
+          9,
+          11
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "LN12-13",
+      "zone": 5,
+      "area": "LN",
+      "ranges": [
+        [
+          12,
+          13
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "LS1-21, 25-29",
+      "zone": 32,
+      "area": "LS",
+      "ranges": [
+        [
+          1,
+          21
+        ],
+        [
+          25,
+          29
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "LS22-24",
+      "zone": 3,
+      "area": "LS",
+      "ranges": [
+        [
+          22,
+          24
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "LU",
+      "zone": 31,
+      "area": "LU",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "M1-4",
+      "zone": 2,
+      "area": "M",
+      "ranges": [
+        [
+          1,
+          4
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "M5-99",
+      "zone": 1,
+      "area": "M",
+      "ranges": [
+        [
+          5,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "ME1-5,7-17",
+      "zone": 31,
+      "area": "ME",
+      "ranges": [
+        [
+          1,
+          5
+        ],
+        [
+          7,
+          17
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "ME6,18-20",
+      "zone": 5,
+      "area": "ME",
+      "ranges": [
+        [
+          6,
+          6
+        ],
+        [
+          18,
+          20
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "MK1,5-6,8-16,18-19",
+      "zone": 31,
+      "area": "MK",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          5,
+          6
+        ],
+        [
+          8,
+          16
+        ],
+        [
+          18,
+          19
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "MK2-4,7,43,46",
+      "zone": 4,
+      "area": "MK",
+      "ranges": [
+        [
+          2,
+          4
+        ],
+        [
+          7,
+          7
+        ],
+        [
+          43,
+          43
+        ],
+        [
+          46,
+          46
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "MK40-42,44",
+      "zone": 5,
+      "area": "MK",
+      "ranges": [
+        [
+          40,
+          42
+        ],
+        [
+          44,
+          44
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "MK45",
+      "zone": 32,
+      "area": "MK",
+      "ranges": [
+        [
+          45,
+          45
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "ML",
+      "zone": 7,
+      "area": "ML",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "N1,5,7",
+      "zone": 38,
+      "area": "N",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          5,
+          5
+        ],
+        [
+          7,
+          7
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "N2,4,6,8,10,15-19,22",
+      "zone": 37,
+      "area": "N",
+      "ranges": [
+        [
+          2,
+          2
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          6,
+          6
+        ],
+        [
+          8,
+          8
+        ],
+        [
+          10,
+          10
+        ],
+        [
+          15,
+          19
+        ],
+        [
+          22,
+          22
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "N3,9,11-14,20-21,81",
+      "zone": 36,
+      "area": "N",
+      "ranges": [
+        [
+          3,
+          3
+        ],
+        [
+          9,
+          9
+        ],
+        [
+          11,
+          14
+        ],
+        [
+          20,
+          21
+        ],
+        [
+          81,
+          81
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "NE1,4",
+      "zone": 104,
+      "area": "NE",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          4,
+          4
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "NE2-3,5-45,61-65,82-99",
+      "zone": 4,
+      "area": "NE",
+      "ranges": [
+        [
+          2,
+          3
+        ],
+        [
+          5,
+          45
+        ],
+        [
+          61,
+          65
+        ],
+        [
+          82,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "NE46-49,66-71",
+      "zone": 5,
+      "area": "NE",
+      "ranges": [
+        [
+          46,
+          49
+        ],
+        [
+          66,
+          71
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "NG1-32",
+      "zone": 1,
+      "area": "NG",
+      "ranges": [
+        [
+          1,
+          32
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "NG33-34",
+      "zone": 2,
+      "area": "NG",
+      "ranges": [
+        [
+          33,
+          34
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "NN",
+      "zone": 1,
+      "area": "NN",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "NP10,18-20,26,44",
+      "zone": 3,
+      "area": "NP",
+      "ranges": [
+        [
+          10,
+          10
+        ],
+        [
+          18,
+          20
+        ],
+        [
+          26,
+          26
+        ],
+        [
+          44,
+          44
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "NP4-8,11-16,22-25",
+      "zone": 5,
+      "area": "NP",
+      "ranges": [
+        [
+          4,
+          8
+        ],
+        [
+          11,
+          16
+        ],
+        [
+          22,
+          25
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "NR1-10,15-23",
+      "zone": 12,
+      "area": "NR",
+      "ranges": [
+        [
+          1,
+          10
+        ],
+        [
+          15,
+          23
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "NR11,24-27",
+      "zone": 5,
+      "area": "NR",
+      "ranges": [
+        [
+          11,
+          11
+        ],
+        [
+          24,
+          27
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "NR12-14,28-35",
+      "zone": 6,
+      "area": "NR",
+      "ranges": [
+        [
+          12,
+          14
+        ],
+        [
+          28,
+          35
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "NW1",
+      "zone": 38,
+      "area": "NW",
+      "ranges": [
+        [
+          1,
+          1
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "NW2-3,5-6,8,10-11",
+      "zone": 37,
+      "area": "NW",
+      "ranges": [
+        [
+          2,
+          3
+        ],
+        [
+          5,
+          6
+        ],
+        [
+          8,
+          8
+        ],
+        [
+          10,
+          11
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "NW4,7,9",
+      "zone": 36,
+      "area": "NW",
+      "ranges": [
+        [
+          4,
+          4
+        ],
+        [
+          7,
+          7
+        ],
+        [
+          9,
+          9
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "OL1,4-10,95",
+      "zone": 1,
+      "area": "OL",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          4,
+          10
+        ],
+        [
+          95,
+          95
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "OL2-3,11-13,16",
+      "zone": 2,
+      "area": "OL",
+      "ranges": [
+        [
+          2,
+          3
+        ],
+        [
+          11,
+          13
+        ],
+        [
+          16,
+          16
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "OL14-15",
+      "zone": 3,
+      "area": "OL",
+      "ranges": [
+        [
+          14,
+          15
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "OX1",
+      "zone": 105,
+      "area": "OX",
+      "ranges": [
+        [
+          1,
+          1
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "OX2-49",
+      "zone": 5,
+      "area": "OX",
+      "ranges": [
+        [
+          2,
+          49
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PA1-19",
+      "zone": 7,
+      "area": "PA",
+      "ranges": [
+        [
+          1,
+          19
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PA20",
+      "zone": 18,
+      "area": "PA",
+      "ranges": [
+        [
+          20,
+          20
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PA21-38",
+      "zone": 21,
+      "area": "PA",
+      "ranges": [
+        [
+          21,
+          38
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PA41-80",
+      "zone": 22,
+      "area": "PA",
+      "ranges": [
+        [
+          41,
+          80
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PE1-7,10-11",
+      "zone": 2,
+      "area": "PE",
+      "ranges": [
+        [
+          1,
+          7
+        ],
+        [
+          10,
+          11
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PE8-9,99",
+      "zone": 1,
+      "area": "PE",
+      "ranges": [
+        [
+          8,
+          9
+        ],
+        [
+          99,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PE12-16,30-38",
+      "zone": 4,
+      "area": "PE",
+      "ranges": [
+        [
+          12,
+          16
+        ],
+        [
+          30,
+          38
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PE19,26-29",
+      "zone": 33,
+      "area": "PE",
+      "ranges": [
+        [
+          19,
+          19
+        ],
+        [
+          26,
+          29
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PE20-25",
+      "zone": 5,
+      "area": "PE",
+      "ranges": [
+        [
+          20,
+          25
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PH1-7,11-14",
+      "zone": 8,
+      "area": "PH",
+      "ranges": [
+        [
+          1,
+          7
+        ],
+        [
+          11,
+          14
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PH19-41,49-50",
+      "zone": 10,
+      "area": "PH",
+      "ranges": [
+        [
+          19,
+          41
+        ],
+        [
+          49,
+          50
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PH42-44",
+      "zone": 22,
+      "area": "PH",
+      "ranges": [
+        [
+          42,
+          44
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PH8-10,15-18",
+      "zone": 9,
+      "area": "PH",
+      "ranges": [
+        [
+          8,
+          10
+        ],
+        [
+          15,
+          18
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PL",
+      "zone": 7,
+      "area": "PL",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PO1",
+      "zone": 132,
+      "area": "PO",
+      "ranges": [
+        [
+          1,
+          1
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PO2-17",
+      "zone": 32,
+      "area": "PO",
+      "ranges": [
+        [
+          2,
+          17
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PO18-22",
+      "zone": 31,
+      "area": "PO",
+      "ranges": [
+        [
+          18,
+          22
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PO30-41",
+      "zone": 23,
+      "area": "PO",
+      "ranges": [
+        [
+          30,
+          41
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "PR",
+      "zone": 2,
+      "area": "PR",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "RG",
+      "zone": 31,
+      "area": "RG",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "RH1-5,7-9,12-20",
+      "zone": 31,
+      "area": "RH",
+      "ranges": [
+        [
+          1,
+          5
+        ],
+        [
+          7,
+          9
+        ],
+        [
+          12,
+          20
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "RH6,10-11",
+      "zone": 36,
+      "area": "RH",
+      "ranges": [
+        [
+          6,
+          6
+        ],
+        [
+          10,
+          11
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "RM1-13",
+      "zone": 31,
+      "area": "RM",
+      "ranges": [
+        [
+          1,
+          13
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "RM14,19,50",
+      "zone": 11,
+      "area": "RM",
+      "ranges": [
+        [
+          14,
+          14
+        ],
+        [
+          19,
+          19
+        ],
+        [
+          50,
+          50
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "RM15-18,20",
+      "zone": 13,
+      "area": "RM",
+      "ranges": [
+        [
+          15,
+          18
+        ],
+        [
+          20,
+          20
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "S1,3",
+      "zone": 101,
+      "area": "S",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          3,
+          3
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "S2,4-26,35,40-66,80-99",
+      "zone": 1,
+      "area": "S",
+      "ranges": [
+        [
+          2,
+          2
+        ],
+        [
+          4,
+          26
+        ],
+        [
+          35,
+          35
+        ],
+        [
+          40,
+          66
+        ],
+        [
+          80,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "S32-33,36,70-75",
+      "zone": 2,
+      "area": "S",
+      "ranges": [
+        [
+          32,
+          33
+        ],
+        [
+          36,
+          36
+        ],
+        [
+          70,
+          75
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SA1,4-15,18,80-99",
+      "zone": 6,
+      "area": "SA",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          4,
+          15
+        ],
+        [
+          18,
+          18
+        ],
+        [
+          80,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SA2-3,16-17,19-73",
+      "zone": 7,
+      "area": "SA",
+      "ranges": [
+        [
+          2,
+          3
+        ],
+        [
+          16,
+          17
+        ],
+        [
+          19,
+          73
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SE1,5,8,10-11,14-17",
+      "zone": 38,
+      "area": "SE",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          5,
+          5
+        ],
+        [
+          8,
+          8
+        ],
+        [
+          10,
+          11
+        ],
+        [
+          14,
+          17
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SE2,9,18,25,28",
+      "zone": 36,
+      "area": "SE",
+      "ranges": [
+        [
+          2,
+          2
+        ],
+        [
+          9,
+          9
+        ],
+        [
+          18,
+          18
+        ],
+        [
+          25,
+          25
+        ],
+        [
+          28,
+          28
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SE3-4,6-7,12-13,19-24,26-27,99",
+      "zone": 37,
+      "area": "SE",
+      "ranges": [
+        [
+          3,
+          4
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          12,
+          13
+        ],
+        [
+          19,
+          24
+        ],
+        [
+          26,
+          27
+        ],
+        [
+          99,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SG1-6,9-14",
+      "zone": 31,
+      "area": "SG",
+      "ranges": [
+        [
+          1,
+          6
+        ],
+        [
+          9,
+          14
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SG7-8,15-19",
+      "zone": 5,
+      "area": "SG",
+      "ranges": [
+        [
+          7,
+          8
+        ],
+        [
+          15,
+          19
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SK1,3-5,7,14-16",
+      "zone": 1,
+      "area": "SK",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          3,
+          5
+        ],
+        [
+          7,
+          7
+        ],
+        [
+          14,
+          16
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SK2,6,8-13,17-23",
+      "zone": 2,
+      "area": "SK",
+      "ranges": [
+        [
+          2,
+          2
+        ],
+        [
+          6,
+          6
+        ],
+        [
+          8,
+          13
+        ],
+        [
+          17,
+          23
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SL",
+      "zone": 32,
+      "area": "SL",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SM",
+      "zone": 36,
+      "area": "SM",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SN",
+      "zone": 5,
+      "area": "SN",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SO14-17,40,52",
+      "zone": 5,
+      "area": "SO",
+      "ranges": [
+        [
+          14,
+          17
+        ],
+        [
+          40,
+          40
+        ],
+        [
+          52,
+          52
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SO18-32,50-51,53",
+      "zone": 32,
+      "area": "SO",
+      "ranges": [
+        [
+          18,
+          32
+        ],
+        [
+          50,
+          51
+        ],
+        [
+          53,
+          53
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SO41-45",
+      "zone": 6,
+      "area": "SO",
+      "ranges": [
+        [
+          41,
+          45
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SP1,5-6",
+      "zone": 31,
+      "area": "SP",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          5,
+          6
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SP2-4,7-11",
+      "zone": 6,
+      "area": "SP",
+      "ranges": [
+        [
+          2,
+          4
+        ],
+        [
+          7,
+          11
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SR",
+      "zone": 4,
+      "area": "SR",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SS",
+      "zone": 31,
+      "area": "SS",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "ST",
+      "zone": 1,
+      "area": "ST",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SW1,8-9",
+      "zone": 38,
+      "area": "SW",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          8,
+          9
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SW2-7,10-99",
+      "zone": 37,
+      "area": "SW",
+      "ranges": [
+        [
+          2,
+          7
+        ],
+        [
+          10,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SY10-11,15-25",
+      "zone": 7,
+      "area": "SY",
+      "ranges": [
+        [
+          10,
+          11
+        ],
+        [
+          15,
+          25
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SY1-6,13-14,99",
+      "zone": 2,
+      "area": "SY",
+      "ranges": [
+        [
+          1,
+          6
+        ],
+        [
+          13,
+          14
+        ],
+        [
+          99,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SY12",
+      "zone": 3,
+      "area": "SY",
+      "ranges": [
+        [
+          12,
+          12
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "SY7-9",
+      "zone": 4,
+      "area": "SY",
+      "ranges": [
+        [
+          7,
+          9
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "TA1-15,21-24",
+      "zone": 6,
+      "area": "TA",
+      "ranges": [
+        [
+          1,
+          15
+        ],
+        [
+          21,
+          24
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "TA16-20",
+      "zone": 7,
+      "area": "TA",
+      "ranges": [
+        [
+          16,
+          20
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "TD1-2,4",
+      "zone": 7,
+      "area": "TD",
+      "ranges": [
+        [
+          1,
+          2
+        ],
+        [
+          4,
+          4
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "TD3,5-15",
+      "zone": 8,
+      "area": "TD",
+      "ranges": [
+        [
+          3,
+          3
+        ],
+        [
+          5,
+          15
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "TF",
+      "zone": 1,
+      "area": "TF",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "TN",
+      "zone": 31,
+      "area": "TN",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "TQ",
+      "zone": 7,
+      "area": "TQ",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "TR1-9",
+      "zone": 7,
+      "area": "TR",
+      "ranges": [
+        [
+          1,
+          9
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "TR10-93",
+      "zone": 8,
+      "area": "TR",
+      "ranges": [
+        [
+          10,
+          93
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "TS",
+      "zone": 4,
+      "area": "TS",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "TW1-8,11-20",
+      "zone": 32,
+      "area": "TW",
+      "ranges": [
+        [
+          1,
+          8
+        ],
+        [
+          11,
+          20
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "TW9-10",
+      "zone": 31,
+      "area": "TW",
+      "ranges": [
+        [
+          9,
+          10
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "UB",
+      "zone": 32,
+      "area": "UB",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "W1D,F,T",
+      "zone": 29,
+      "area": "W",
+      "ranges": [],
+      "districts": [
+        "1D",
+        "1F",
+        "1T"
+      ],
+      "exclude": []
+    },
+    {
+      "source": "W1(except D,F,T),14",
+      "zone": 38,
+      "area": "W",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          14,
+          14
+        ]
+      ],
+      "districts": [],
+      "exclude": [
+        "1D",
+        "1F",
+        "1T"
+      ]
+    },
+    {
+      "source": "W2,6,8-11",
+      "zone": 37,
+      "area": "W",
+      "ranges": [
+        [
+          2,
+          2
+        ],
+        [
+          6,
+          6
+        ],
+        [
+          8,
+          11
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "W3-5,7,12-13",
+      "zone": 36,
+      "area": "W",
+      "ranges": [
+        [
+          3,
+          5
+        ],
+        [
+          7,
+          7
+        ],
+        [
+          12,
+          13
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "WA1-5,8-16",
+      "zone": 1,
+      "area": "WA",
+      "ranges": [
+        [
+          1,
+          5
+        ],
+        [
+          8,
+          16
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "WA6-7",
+      "zone": 2,
+      "area": "WA",
+      "ranges": [
+        [
+          6,
+          7
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "WC",
+      "zone": 29,
+      "area": "WC",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "WD",
+      "zone": 31,
+      "area": "WD",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "WF",
+      "zone": 32,
+      "area": "WF",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "WN",
+      "zone": 1,
+      "area": "WN",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "WR1-7,9,15-99",
+      "zone": 1,
+      "area": "WR",
+      "ranges": [
+        [
+          1,
+          7
+        ],
+        [
+          9,
+          9
+        ],
+        [
+          15,
+          99
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "WR8,10-14",
+      "zone": 3,
+      "area": "WR",
+      "ranges": [
+        [
+          8,
+          8
+        ],
+        [
+          10,
+          14
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "WS",
+      "zone": 1,
+      "area": "WS",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "WV",
+      "zone": 1,
+      "area": "WV",
+      "ranges": [],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "YO8-10,19,23-24,26-32,43,90-95",
+      "zone": 3,
+      "area": "YO",
+      "ranges": [
+        [
+          8,
+          10
+        ],
+        [
+          19,
+          19
+        ],
+        [
+          23,
+          24
+        ],
+        [
+          26,
+          32
+        ],
+        [
+          43,
+          43
+        ],
+        [
+          90,
+          95
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "YO1,62",
+      "zone": 4,
+      "area": "YO",
+      "ranges": [
+        [
+          1,
+          1
+        ],
+        [
+          62,
+          62
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "YO7,11-18,21-22,25,41-42,51-61",
+      "zone": 5,
+      "area": "YO",
+      "ranges": [
+        [
+          7,
+          7
+        ],
+        [
+          11,
+          18
+        ],
+        [
+          21,
+          22
+        ],
+        [
+          25,
+          25
+        ],
+        [
+          41,
+          42
+        ],
+        [
+          51,
+          61
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    },
+    {
+      "source": "ZE1-3 (offshore POA)",
+      "zone": 20,
+      "area": "ZE",
+      "ranges": [
+        [
+          1,
+          3
+        ]
+      ],
+      "districts": [],
+      "exclude": []
+    }
+  ]
+}

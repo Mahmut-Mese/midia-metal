@@ -93,6 +93,9 @@ class ParcelBuilder
                 $profile['is_divider_bar'],
                 $profile['shipping_class'],
             );
+            if ($profile['carrier'] === 'palletways' && ! $profile['complete_measurements']) {
+                throw new RuntimeException('This product needs confirmed weight and dimensions before pallet delivery can be quoted. Please contact us for a delivery quote.');
+            }
             $profile['shipping_class'] = $profile['carrier'] === 'palletways' ? 'freight' : 'standard';
 
             for ($i = 0; $i < $line['quantity']; $i++) {
@@ -111,7 +114,7 @@ class ParcelBuilder
             throw new RuntimeException('No shippable items were provided.');
         }
 
-        // Packing metadata only: prices must come from the carrier account API.
+        // Packing metadata only: the gateway supplies carrier API / approved tariff prices.
         $freightPlan = null;
         if (count($freightItems) > 0) {
             $freightPlan = [
@@ -219,8 +222,15 @@ class ParcelBuilder
             $shipsSeparately = true;
         }
 
+        $completeMeasurements = true;
+        foreach (['weight_kg', 'length_cm', 'width_cm', 'height_cm'] as $field) {
+            $value = $variantOverride[$field] ?? $selectedVariant['shipping_'.$field] ?? $product->{'shipping_'.$field};
+            $completeMeasurements = $completeMeasurements && is_numeric($value) && is_finite((float) $value) && (float) $value > 0;
+        }
+
         return [
             'product_id' => $product->id,
+            'complete_measurements' => $completeMeasurements,
             'product_name' => $product->name,
             'is_divider_bar' => (bool) $product->is_divider_bar,
             'shipping_class' => $shippingClass,
@@ -296,6 +306,13 @@ class ParcelBuilder
         $parcel['width'] = round((float) $parcel['base_width_cm'] + ($padding * 2), 2);
         $parcel['height'] = round((float) $parcel['base_height_cm'] + ($padding * 2), 2);
         $parcel['weight'] = round((float) $parcel['base_weight_kg'] + $tareWeight, 3);
+
+        if (($parcel['carrier'] ?? null) === 'palletways') {
+            $parcel['height'] += max(0, (float) config('services.shipping.carriers.palletways.packaging.height_cm', 15));
+            $parcel['weight'] += max(0, (float) config('services.shipping.carriers.palletways.packaging.tare_weight_kg', 20));
+            $parcel['height'] = round($parcel['height'], 2);
+            $parcel['weight'] = round($parcel['weight'], 3);
+        }
 
         return $parcel;
     }

@@ -37,6 +37,8 @@ export default function CarrierShipments({ orderId, shipments, mode }: { orderId
                 <p className="mt-1 text-xs text-gray-600">Status: {(shipment.status || "pending").replaceAll("_", " ")}</p>
                 {shipment.parcel_reference && <p className="mt-1 text-xs text-gray-600">Parcel: {shipment.parcel_reference}</p>}
                 {shipment.tracking_number && <p className="mt-1 break-all text-sm text-[#10275c]">Tracking: {shipment.tracking_number}</p>}
+                {shipment.consignment_reference && <p className="mt-1 break-all text-xs text-gray-600">Consignment: {shipment.consignment_reference}</p>}
+                {shipment.requires_confirmation && <p className="mt-2 text-sm text-amber-800">Draft booking: review and confirm this consignment in the Palletways portal before dispatch. It has not been sent to the depot.</p>}
                 {shipment.carrier_status_code && <p className="mt-1 text-xs text-gray-600">Carrier status code: {shipment.carrier_status_code}</p>}
                 {(shipment.tracking_detail || shipment.provider_status) && <p className="mt-1 text-sm text-gray-700">Carrier update: {shipment.tracking_detail || shipment.provider_status}</p>}
                 {shipment.label_review_required && <p className="mt-2 text-sm text-amber-800">Open and check this PDF before printing. Palletways can return an error message inside a PDF.</p>}

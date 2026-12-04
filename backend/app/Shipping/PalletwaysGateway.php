@@ -12,9 +12,8 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Documented Palletways read operations. Account rating and booking remain gated
- * until the depot supplies its rating API and complete consignment schema.
- * https://api.palletways.com/documentation/en/index-en.html
+ * Palletways consignment API with the owner's separately approved pricebook.
+ * https://palletways.freshservice.com/support/solutions/articles/26000059775
  */
 class PalletwaysGateway implements ShippingGateway
 {
@@ -25,19 +24,22 @@ class PalletwaysGateway implements ShippingGateway
 
     public function quote(array $toAddress, array $items = [], array $context = []): array
     {
-        $this->assertPallets($context['parcels'] ?? []);
+        $options = app(PalletwaysPricebook::class)->quote($toAddress, $context['parcels'] ?? []);
+        $services = $this->serviceRecords($this->availableServices($toAddress));
+        $options = array_values(array_filter($options, fn ($option) => isset($services[$option['service_code'].':'.$option['surcharge_code']])));
+        if ($options === []) {
+            throw new RuntimeException('No standard Palletways service is available for this address. Please contact us for a delivery quote.');
+        }
 
-        // availableServices provides service availability, never a monetary rate.
-        // Do not substitute the old per-product freight price or invent a £0 rate.
-        throw new RuntimeException('Palletways live prices are not configured. Your depot must provide its account pricing API before pallet delivery can be quoted online.');
+        return $options;
     }
 
     public function createLabel(Order $order, array $context = []): array
     {
-        $this->assertPallets($context['parcels'] ?? []);
         $shipments = $this->shipments($order);
         if ($shipments === []) {
-            throw new BookingNotCreated('Palletways booking is not configured. A verified account API quote and depot-approved consignment schema are required before a live booking can be created.');
+            $this->book($order, $context);
+            $shipments = $this->shipments($order);
         }
         $expected = array_column($context['parcels'], 'reference');
         $actual = array_column($shipments, 'parcel_reference');
@@ -48,6 +50,119 @@ class PalletwaysGateway implements ShippingGateway
         }
 
         return $this->retrieveLabels($order);
+    }
+
+    /** Build delivery-only data. Calling this method does not submit a job. */
+    public function buildManifest(Order $order, array $context, string $reference): array
+    {
+        $pallets = app(PalletwaysPricebook::class)->classify($context['parcels'] ?? []);
+        $selected = $context['selected_delivery_option'] ?? [];
+        if (($selected['price_source'] ?? '') !== 'approved_pricebook'
+            || ! in_array($selected['service_code'] ?? '', ['A', 'B'], true)
+            || ($selected['surcharge_code'] ?? '') !== $selected['service_code']
+            || json_encode($selected['pallets'] ?? []) !== json_encode($pallets) || ($selected['tail_lift'] ?? false) !== true) {
+            throw new RuntimeException('A matching Palletways pricebook quote is required before booking.');
+        }
+        $address = [
+            'Type' => 'Delivery', 'ContactName' => trim((string) $order->customer_name),
+            'Telephone' => preg_replace('/[^0-9]/', '', (string) $order->customer_phone),
+            'CompanyName' => trim((string) ($order->company_name ?: $order->customer_name)),
+            'Line' => trim(implode(', ', array_filter([$order->shipping_address_line1 ?: $order->shipping_address, $order->shipping_address_line2]))),
+            'Town' => trim((string) $order->shipping_city), 'County' => trim((string) $order->shipping_county),
+            'PostCode' => strtoupper(trim((string) $order->shipping_postcode)), 'Country' => 'GB',
+        ];
+        app(PalletwaysPricebook::class)->zone(['postcode' => $address['PostCode'], 'country' => $order->shipping_country ?: 'GB']);
+        foreach (['ContactName', 'Telephone', 'CompanyName', 'Line', 'Town', 'PostCode'] as $field) {
+            if ($address[$field] === '') {
+                throw new RuntimeException('A delivery contact, phone number and complete address are required for Palletways.');
+            }
+        }
+        $billUnits = [];
+        foreach (array_count_values(array_column($pallets, 'type')) as $type => $count) {
+            $billUnits[] = ['Type' => $type, 'Amount' => (string) $count];
+        }
+
+        return ['Manifest' => [
+            'Date' => now('Europe/London')->toDateString(), 'Time' => now('Europe/London')->format('H:i:s'),
+            'Confirm' => config('services.shipping.carriers.palletways.confirm_bookings', false) ? 'yes' : 'no',
+            'Depot' => ['Account' => [['Consignment' => [[
+                'Type' => 'D', 'ImportID' => $reference, 'Number' => $reference,
+                'Reference' => (string) $order->order_number,
+                'Lifts' => (string) count($pallets), 'Weight' => (string) (int) ceil(array_sum(array_column($pallets, 'weight_kg'))),
+                'TailLift' => 'true', 'Handball' => 'false', 'BookInRequest' => 'false',
+                'Service' => ['Type' => 'Delivery', 'Code' => $selected['service_code'], 'Surcharge' => $selected['surcharge_code']],
+                'Address' => [$address], 'BillUnit' => $billUnits,
+            ]]]]],
+        ]];
+    }
+
+    private function book(Order $order, array $context): void
+    {
+        try {
+            if (! config('services.shipping.carriers.palletways.booking_enabled', false)) {
+                throw new RuntimeException('Palletways booking is not enabled for this account.');
+            }
+            $reference = 'MM'.substr(str_replace('-', '', (string) Str::uuid()), 0, 20);
+            $manifest = $this->buildManifest($order, $context, $reference);
+            $selected = $context['selected_delivery_option'];
+            $services = $this->serviceRecords($this->availableServices(['postcode' => $order->shipping_postcode, 'country' => 'GB']));
+            if (! isset($services[$selected['service_code'].':'.$selected['surcharge_code']])) {
+                throw new RuntimeException('The selected Palletways service is no longer available. Contact the depot before booking.');
+            }
+        } catch (Throwable $e) {
+            throw new BookingNotCreated($e instanceof RuntimeException ? $e->getMessage() : 'Palletways booking details need review.');
+        }
+
+        $metadata = (array) $order->shipping_metadata;
+        $metadata['palletways_booking'] = ['reference' => $reference, 'state' => 'pending'];
+        $order->update(['shipping_metadata' => $metadata]);
+        // Never retry a timed-out POST: it can have created a consignment.
+        $response = $this->request('createconsignment', true, [
+            'inputformat' => 'json', 'data' => json_encode($manifest, JSON_THROW_ON_ERROR), 'commit' => 'true',
+        ]);
+        $raw = json_decode($response->body(), true, 512, JSON_BIGINT_AS_STRING);
+        $status = data_get($raw, 'Status.Code', data_get($raw, 'Response.Status.Code'));
+        if (in_array($status, ['ERROR_VALIDATION', 'ERROR_FORMAT_INVALID'], true)) {
+            throw new BookingNotCreated('Palletways rejected the consignment data; no booking was created. Check the address and pallet details.');
+        }
+        $data = $this->decode($response);
+        $imports = data_get($data, 'Detail.ImportDetail', data_get($data, 'Response.Detail.ImportDetail', []));
+        $imports = isset($imports['ResponseID']) ? [$imports] : $imports;
+        if ($status !== 'OK' || ! is_array($imports) || count($imports) !== 1) {
+            throw new RuntimeException('Palletways did not confirm one consignment. Reconcile the saved reference before retrying.');
+        }
+        $import = array_values($imports)[0];
+        $id = (string) ($import['ResponseID'] ?? '');
+        if (! preg_match('/^[0-9]+$/', $id) || (string) ($import['ImportID'] ?? '') !== $reference) {
+            throw new RuntimeException('Palletways returned an unmatched booking acknowledgement. Reconcile the saved reference before retrying.');
+        }
+        $draft = $manifest['Manifest']['Confirm'] === 'no';
+        $metadata['palletways_booking'] = ['reference' => $reference, 'state' => $draft ? 'draft' : 'confirmed', 'shipment_id' => $id];
+        $others = array_values(array_filter($metadata['shipments'] ?? [], fn ($shipment) => ($shipment['provider'] ?? '') !== 'palletways'));
+        $shipments = array_map(fn ($pallet) => [
+            'provider' => 'palletways', 'carrier' => 'Palletways', 'service' => $selected['service'],
+            'service_code' => $selected['service_code'], 'parcel_reference' => $pallet['parcel_reference'],
+            'shipment_id' => $id, 'consignment_reference' => $reference, 'tracking_number' => null,
+            'status' => 'pre_transit', 'requires_confirmation' => $draft,
+        ], $selected['pallets']);
+        $metadata['shipments'] = array_merge($others, $shipments);
+        // Persist IDs before fetching documents, so a label failure cannot rebook.
+        $order->update(['shipping_metadata' => $metadata]);
+    }
+
+    private function serviceRecords(array $data): array
+    {
+        $records = [];
+        if (isset($data['ServiceGroupCode'], $data['ServiceCode'])) {
+            $records[$data['ServiceGroupCode'].':'.$data['ServiceCode']] = $data;
+        }
+        foreach ($data as $value) {
+            if (is_array($value)) {
+                $records = array_replace($records, $this->serviceRecords($value));
+            }
+        }
+
+        return $records;
     }
 
     /** Recover documents for confirmed consignments without creating another booking. */
@@ -157,10 +272,25 @@ class PalletwaysGateway implements ShippingGateway
         }
 
         $responses = [];
+        $consignments = [];
         $map = (array) config('services.shipping.carriers.palletways.status_map', []);
         foreach ($shipments as &$shipment) {
             $trackingId = (string) ($shipment['tracking_number'] ?? '');
-            $responses[$trackingId] ??= $this->getConsignment($trackingId);
+            if ($trackingId === '' && ! empty($shipment['shipment_id'])) {
+                $id = (string) $shipment['shipment_id'];
+                $this->assertIdentifier($id);
+                $consignments[$id] ??= $this->json('constatusbyid/'.rawurlencode($id));
+                $trackingId = $this->trackingId($consignments[$id]);
+                if ($trackingId === '') {
+                    $shipment['last_checked_at'] = now()->toIso8601String();
+
+                    continue; // Draft / asynchronous processing has no tracking ID yet.
+                }
+                $shipment['tracking_number'] = $trackingId;
+                $shipment['requires_confirmation'] = false;
+            }
+            $this->assertIdentifier($trackingId);
+            $responses[$trackingId] ??= $this->json('getNotes/trackingid/'.rawurlencode($trackingId));
             $events = $this->trackingEvents($responses[$trackingId]);
             usort($events, fn ($a, $b) => strcmp(($a['Note_Date'] ?? '').' '.($a['Note_Time'] ?? ''), ($b['Note_Date'] ?? '').' '.($b['Note_Time'] ?? '')));
             $latest = $events === [] ? [] : $events[array_key_last($events)];
@@ -180,6 +310,20 @@ class PalletwaysGateway implements ShippingGateway
         unset($shipment);
 
         return $this->result($order, $shipments);
+    }
+
+    private function trackingId(array $data): string
+    {
+        foreach ($data as $key => $value) {
+            if (strtolower((string) $key) === 'dc_syscon' && is_scalar($value) && preg_match('/^[0-9]+$/', (string) $value)) {
+                return (string) $value;
+            }
+            if (is_array($value) && ($id = $this->trackingId($value)) !== '') {
+                return $id;
+            }
+        }
+
+        return '';
     }
 
     private function result(Order $order, array $shipments): array
@@ -300,26 +444,5 @@ class PalletwaysGateway implements ShippingGateway
     {
         return array_values(array_filter((array) data_get($order->shipping_metadata, 'shipments', []), fn ($shipment) => is_array($shipment)
             && strtolower((string) ($shipment['provider'] ?? $shipment['carrier'] ?? '')) === $this->provider()));
-    }
-
-    private function assertPallets(array $parcels): void
-    {
-        if ($parcels === []) {
-            throw new RuntimeException('A packed pallet plan is required for Palletways.');
-        }
-        $limits = array_replace(['max_weight_kg' => 1200, 'max_length_cm' => 160, 'max_width_cm' => 120, 'max_height_cm' => 220], (array) config('services.shipping.carriers.palletways.limits', []));
-        foreach ($parcels as $parcel) {
-            if (($parcel['carrier'] ?? '') !== $this->provider() || ($parcel['distance_unit'] ?? 'cm') !== 'cm' || ($parcel['mass_unit'] ?? 'kg') !== 'kg') {
-                throw new RuntimeException('Palletways requires its own pallet plan in centimetres and kilograms.');
-            }
-            $base = [(float) ($parcel['length'] ?? 0), (float) ($parcel['width'] ?? 0)];
-            rsort($base, SORT_NUMERIC);
-            $measurements = ['max_length_cm' => $base[0], 'max_width_cm' => $base[1], 'max_height_cm' => (float) ($parcel['height'] ?? 0), 'max_weight_kg' => (float) ($parcel['weight'] ?? 0)];
-            foreach ($measurements as $key => $measurement) {
-                if (! is_finite($measurement) || $measurement <= 0 || $measurement > (float) $limits[$key]) {
-                    throw new RuntimeException('This item exceeds the Palletways standard pallet limits. Contact us for a depot delivery quote.');
-                }
-            }
-        }
     }
 }

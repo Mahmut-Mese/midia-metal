@@ -12,7 +12,7 @@ class CheckCarrierAccount extends Command
 {
     protected $signature = 'shipping:check-carrier {carrier : dpd or palletways}
         {--postcode= : Destination postcode} {--country=GB : Destination country}
-        {--product= : Product ID for a DPD parcel/service check}
+        {--product= : Product ID for a parcel/service or Palletways pricebook check}
         {--manifest= : Local depot-provided JSON file to validate with commit=false}';
 
     protected $description = 'Check DPD or Palletways account access without booking shipments or exposing credentials';
@@ -39,6 +39,14 @@ class CheckCarrierAccount extends Command
             } else {
                 $palletways->availableServices($destination);
                 $this->info('Palletways account access verified.');
+                if ($productId = $this->option('product')) {
+                    if (! ctype_digit((string) $productId)) {
+                        throw new \RuntimeException('Supply a numeric product ID.');
+                    }
+                    $plan = $builder->buildForCheckoutItems([['product_id' => (int) $productId, 'quantity' => 1]]);
+                    $options = $palletways->quote($destination, [], $plan);
+                    $this->info('Approved pricebook verified: '.count($options).' available services. No consignment was created.');
+                }
                 if ($path = $this->option('manifest')) {
                     if (! is_file($path) || ! is_readable($path) || filesize($path) > 1048576) {
                         throw new \RuntimeException('The manifest must be a readable local JSON file no larger than 1 MB.');
@@ -51,7 +59,9 @@ class CheckCarrierAccount extends Command
                     $this->info('Manifest validation confirmed; commit=false. No consignment was created.');
                 }
             }
-            $this->warn('This checks account/service access only. Checkout still requires a documented account pricing API.');
+            $this->warn($carrier === 'dpd'
+                ? 'This checks account/service access only. DPD checkout still requires a documented account pricing API.'
+                : 'Prices use the approved merchant pricebook. Account checks never create consignments.');
 
             return self::SUCCESS;
         } catch (Throwable $exception) {

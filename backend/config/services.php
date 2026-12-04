@@ -91,11 +91,20 @@ return [
                 'api_key' => env('PALLETWAYS_API_KEY'),
                 'depot_number' => env('PALLETWAYS_DEPOT_NUMBER'),
                 'account_number' => env('PALLETWAYS_ACCOUNT_NUMBER'),
+                'pricebook_enabled' => env('PALLETWAYS_PRICEBOOK_ENABLED', false),
+                // Zero means the merchant absorbs fuel; it is not a carrier fuel quote.
+                'fuel_percent' => env('PALLETWAYS_FUEL_PERCENT', 0),
+                'booking_enabled' => env('PALLETWAYS_BOOKING_ENABLED', false),
+                'confirm_bookings' => env('PALLETWAYS_CONFIRM_BOOKINGS', false),
+                'packaging' => [
+                    'tare_weight_kg' => (float) env('PALLETWAYS_PALLET_TARE_KG', 20),
+                    'height_cm' => (float) env('PALLETWAYS_PALLET_HEIGHT_CM', 15),
+                ],
                 // Only mappings supplied and approved by this account's depot.
                 'status_map' => json_decode((string) env('PALLETWAYS_STATUS_MAP', '{}'), true) ?: [],
                 'limits' => [
-                    'max_weight_kg' => 1200,
-                    'max_length_cm' => 160,
+                    'max_weight_kg' => 750,
+                    'max_length_cm' => 120,
                     'max_width_cm' => 120,
                     'max_height_cm' => 220,
                 ],

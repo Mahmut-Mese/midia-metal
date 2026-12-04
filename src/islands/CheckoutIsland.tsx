@@ -106,6 +106,7 @@ type ShippingOption = {
   estimated_delivery_window_start?: string | null;
   estimated_delivery_window_end?: string | null;
   is_premium?: boolean;
+  delivery_notes?: string;
   parcel_summary?: {
     parcel_count?: number;
     total_weight_kg?: number;
@@ -537,6 +538,7 @@ function CheckoutIsland() {
                           </div>
 
                           <div className="mt-4 pl-8 md:pl-9 text-primary">
+                            {option.delivery_notes && <p className="mb-3 text-sm text-[#6e7a92]">{option.delivery_notes}</p>}
                             <p className="text-[17px] font-medium">Estimated delivery</p>
                             <p className="text-[18px] mt-1">{formatEtaDate(option.estimated_delivery_date)}</p>
                             <p className="text-[18px] mt-1">{formatEtaWindow(option.estimated_delivery_window_start, option.estimated_delivery_window_end)}</p>

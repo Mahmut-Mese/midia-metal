@@ -33,7 +33,7 @@ class PalletwaysGatewayTest extends TestCase
             ]);
             $this->fail('Account pricing is required.');
         } catch (RuntimeException $e) {
-            $this->assertStringContainsString('account pricing API', $e->getMessage());
+            $this->assertStringContainsString('pricebook is not enabled', $e->getMessage());
         }
         Http::assertNothingSent();
     }
@@ -42,9 +42,10 @@ class PalletwaysGatewayTest extends TestCase
     public function test_oversized_pallets_require_a_depot_quote(string $field, float $value): void
     {
         Http::fake();
+        config(['services.shipping.carriers.palletways.pricebook_enabled' => true]);
         $pallet = array_merge($this->pallet(), [$field => $value]);
         try {
-            (new PalletwaysGateway)->quote([], [], ['parcels' => [$pallet]]);
+            (new PalletwaysGateway)->quote(['postcode' => 'SW1A 1AA'], [], ['parcels' => [$pallet]]);
             $this->fail('Oversized pallet should need a depot quote.');
         } catch (RuntimeException $e) {
             $this->assertStringContainsString('exceeds the Palletways', $e->getMessage());
@@ -54,7 +55,7 @@ class PalletwaysGatewayTest extends TestCase
 
     public static function oversizedPallets(): array
     {
-        return [['length', 160.01], ['width', 120.01], ['height', 220.01], ['weight', 1200.01]];
+        return [['length', 120.01], ['width', 120.01], ['height', 220.01], ['weight', 750.01]];
     }
 
     public function test_no_live_booking_is_sent_without_verified_quote_and_complete_account_schema(): void
@@ -67,7 +68,7 @@ class PalletwaysGatewayTest extends TestCase
             ]);
             $this->fail('Do not create a consignment from incomplete account details.');
         } catch (RuntimeException $e) {
-            $this->assertStringContainsString('depot-approved consignment schema', $e->getMessage());
+            $this->assertStringContainsString('booking is not enabled', $e->getMessage());
         }
         Http::assertNothingSent();
     }
@@ -107,7 +108,7 @@ class PalletwaysGatewayTest extends TestCase
         $this->assertSame('999', $shipment['carrier_status_code']);
         $this->assertSame('Delivered to depot for onward delivery', $shipment['tracking_detail']);
         $this->assertCount(2, $shipment['tracking_events']);
-        Http::assertSent(fn (Request $request) => parse_url($request->url(), PHP_URL_PATH) === '/getconsignment/'.$id);
+        Http::assertSent(fn (Request $request) => parse_url($request->url(), PHP_URL_PATH) === '/getNotes/trackingid/'.$id);
     }
 
     public function test_existing_label_is_fetched_privately_and_flagged_for_pdf_review(): void
@@ -237,6 +238,6 @@ class PalletwaysGatewayTest extends TestCase
 
     private function pallet(): array
     {
-        return ['reference' => 'pallet_1', 'carrier' => 'palletways', 'length' => 160, 'width' => 120, 'height' => 220, 'weight' => 1200, 'distance_unit' => 'cm', 'mass_unit' => 'kg'];
+        return ['reference' => 'pallet_1', 'carrier' => 'palletways', 'length' => 120, 'width' => 120, 'height' => 220, 'weight' => 750, 'distance_unit' => 'cm', 'mass_unit' => 'kg'];
     }
 }

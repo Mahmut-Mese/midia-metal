@@ -169,7 +169,8 @@ class CarrierRoutingTest extends TestCase
         $this->assertCount(2, $plan['parcels']);
         $this->assertSame(['palletways', 'palletways'], array_column($plan['parcels'], 'carrier'));
         $this->assertSame(32.0, $plan['parcels'][0]['length']);
-        $this->assertSame(2.15, $plan['parcels'][0]['weight']);
+        $this->assertSame(22.15, $plan['parcels'][0]['weight']);
+        $this->assertSame(27.0, $plan['parcels'][0]['height']);
         $this->assertArrayNotHasKey('flat_rate', $plan['freight_plan']);
         $this->assertArrayNotHasKey('freight_delivery_price', $plan['freight_plan']['items'][0]);
         $this->assertSame(2, $plan['freight_plan']['items'][0]['quantity']);
@@ -188,7 +189,7 @@ class CarrierRoutingTest extends TestCase
         ]]);
 
         $this->assertSame('palletways', $plan['parcels'][0]['carrier']);
-        $this->assertSame(40.15, $plan['parcels'][0]['weight']);
+        $this->assertSame(60.15, $plan['parcels'][0]['weight']);
         $this->assertSame(82.0, $plan['parcels'][0]['length']);
         $this->assertTrue($plan['parcels'][0]['ships_separately']);
     }
