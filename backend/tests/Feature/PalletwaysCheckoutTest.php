@@ -90,11 +90,18 @@ class PalletwaysCheckoutTest extends TestCase
 
     private function order(): Order
     {
+        $quote = $this->quote();
+        // Exercise MySQL's object-key reordering on SQLite too.
+        $quote['carrier_options']['palletways']['pallets'] = array_map(
+            static fn ($pallet) => array_reverse($pallet, true),
+            $quote['carrier_options']['palletways']['pallets'],
+        );
+
         return Order::factory()->create([
             'customer_name' => 'Test Customer', 'customer_phone' => '07700 900123',
             'shipping_address_line1' => '10 High Street', 'shipping_city' => 'Ilford', 'shipping_county' => 'Essex',
             'shipping_postcode' => 'IG6 3UG', 'shipping_country' => 'GB',
-            'shipping_metadata' => ['selected_delivery_option' => $this->quote()],
+            'shipping_metadata' => ['selected_delivery_option' => $quote],
         ]);
     }
 
@@ -199,6 +206,24 @@ class PalletwaysCheckoutTest extends TestCase
             $this->assertStringContainsString('reconciliation', $e->getMessage());
         }
         Http::assertNothingSent();
+    }
+
+    public function test_changed_quoted_pallets_are_rejected_before_booking(): void
+    {
+        foreach (['type' => 'LP', 'weight_kg' => 1, 'parcel_reference' => 'different-pallet'] as $field => $value) {
+            $order = $this->order();
+            $metadata = $order->shipping_metadata;
+            $metadata['selected_delivery_option']['carrier_options']['palletways']['pallets'][0][$field] = $value;
+            $order->update(['shipping_metadata' => $metadata]);
+            $this->fakeCarrier();
+            try {
+                app(ShippingManager::class)->createLabel($order);
+                $this->fail('Changed pallet details must not be booked');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('matching Palletways pricebook quote', $e->getMessage());
+            }
+            Http::assertNothingSent();
+        }
     }
 
     public function test_explicit_validation_rejection_is_retryable(): void

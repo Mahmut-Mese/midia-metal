@@ -60,7 +60,7 @@ class PalletwaysGateway implements ShippingGateway
         if (($selected['price_source'] ?? '') !== 'approved_pricebook'
             || ! in_array($selected['service_code'] ?? '', ['A', 'B'], true)
             || ($selected['surcharge_code'] ?? '') !== $selected['service_code']
-            || json_encode($selected['pallets'] ?? []) !== json_encode($pallets) || ($selected['tail_lift'] ?? false) !== true) {
+            || ! $this->matchingPallets($selected['pallets'] ?? [], $pallets) || ($selected['tail_lift'] ?? false) !== true) {
             throw new RuntimeException('A matching Palletways pricebook quote is required before booking.');
         }
         $address = [
@@ -94,6 +94,19 @@ class PalletwaysGateway implements ShippingGateway
                 'Address' => [$address], 'BillUnit' => $billUnits,
             ]]]]],
         ]];
+    }
+
+    private function matchingPallets(array $selected, array $actual): bool
+    {
+        // MySQL JSON storage reorders object keys. Compare canonical objects,
+        // preserving the pallet sequence and every quoted field/value.
+        $canonical = static fn (array $plan) => array_map(static function (array $pallet) {
+            ksort($pallet);
+
+            return $pallet;
+        }, $plan);
+
+        return json_encode($canonical($selected)) === json_encode($canonical($actual));
     }
 
     private function book(Order $order, array $context): void
