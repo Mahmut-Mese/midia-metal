@@ -121,7 +121,7 @@ class PaymentController extends Controller
         return response()->json([
             'client_secret' => $intent->client_secret,
             'payment_intent_id' => $intent->id,
-            'payment_token' => $this->context->issue($intent->id, $fingerprint),
+            'payment_token' => $this->context->issue($intent->id, $fingerprint, $totals['shipping_option']),
             'amount' => $totals['total'],
         ]);
     }

@@ -56,6 +56,7 @@ class OrderService
             $validated['fulfilment_method'] ?? 'delivery',
             $validated['shipping_option_token'] ?? null,
             ShippingManager::checkoutAddress($validated),
+            $this->checkoutContext->authorizedShippingOption($validated, $authenticatedCustomer),
         );
 
         $subtotal = $totals['subtotal'];

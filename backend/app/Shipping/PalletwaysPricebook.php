@@ -14,7 +14,7 @@ class PalletwaysPricebook
         return hash('sha256', json_encode([
             'book' => $this->book(),
             'enabled' => config('services.shipping.carriers.palletways.pricebook_enabled', false),
-            'fuel_percent' => $this->fuelPercent(),
+            'fuel' => app(PalletwaysFuelPolicy::class)->current(),
             'packing' => config('services.shipping.carriers.palletways.packaging'),
         ], JSON_THROW_ON_ERROR));
     }
@@ -27,7 +27,7 @@ class PalletwaysPricebook
         $zone = $this->zone($address);
         $pallets = $this->classify($parcels);
         $book = $this->book();
-        $fuelPercent = $this->fuelPercent();
+        $fuelPolicy = app(PalletwaysFuelPolicy::class)->current();
         $options = [];
         foreach (['economy' => 'B', 'premium' => 'A'] as $service => $code) {
             $base = 0;
@@ -39,9 +39,8 @@ class PalletwaysPricebook
                 $base += $amount;
             }
             $tailLift = count($pallets) * $book['tail_lift_pence_per_pallet'];
-            // Merchant policy: fuel is absorbed at 0%. Any configured percentage
-            // applies to base carriage only, never VAT or tail-lift fees.
-            $fuel = (int) round($base * $fuelPercent / 100);
+            $fuelBasis = $base + ($fuelPolicy['basis'] === 'carriage_and_tail_lift' ? $tailLift : 0);
+            $fuel = (int) round($fuelBasis * $fuelPolicy['percent'] / 100);
             $net = $base + $tailLift + $fuel;
             $vat = (int) round($net * 0.2);
             $options[] = [
@@ -52,10 +51,13 @@ class PalletwaysPricebook
                 'net_rate' => $net / 100, 'vat_rate' => 20, 'vat_amount' => $vat / 100,
                 'price_source' => 'approved_pricebook', 'pricebook_version' => $book['version'],
                 'pricing_fingerprint' => $this->fingerprint(), 'zone' => $zone,
+                'fuel_terms' => array_diff_key($fuelPolicy, ['evidence_fingerprint' => true]),
                 'price_breakdown' => [
                     'base_rate' => $base / 100, 'tail_lift' => $tailLift / 100,
-                    'fuel_percent' => $fuelPercent, 'fuel' => $fuel / 100,
-                    'fuel_policy' => $fuelPercent === 0.0 ? 'absorbed_by_merchant' : 'percentage_of_base_carriage',
+                    'fuel_percent' => $fuelPolicy['percent'], 'fuel' => $fuel / 100,
+                    'fuel_policy' => $fuelPolicy['mode'] === 'included' ? 'included_in_tariff' : 'confirmed_carrier_percentage',
+                    'fuel_basis' => $fuelPolicy['basis'],
+                    'fuel_basis_amount' => $fuelPolicy['mode'] === 'included' ? 0 : $fuelBasis / 100,
                 ],
                 'tail_lift' => true, 'pallets' => $pallets, 'parcels' => $parcels,
                 'delivery_days' => null, 'estimated_delivery_date' => null,
@@ -146,16 +148,6 @@ class PalletwaysPricebook
         }
 
         return $pallets;
-    }
-
-    private function fuelPercent(): float
-    {
-        $value = config('services.shipping.carriers.palletways.fuel_percent', 0);
-        if (! is_numeric($value) || ! is_finite((float) $value) || (float) $value < 0 || (float) $value > 100) {
-            throw new RuntimeException('Pallet delivery fuel configuration needs review.');
-        }
-
-        return (float) $value;
     }
 
     private function book(): array

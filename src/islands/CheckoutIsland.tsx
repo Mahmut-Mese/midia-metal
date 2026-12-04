@@ -488,7 +488,10 @@ function CheckoutIsland() {
                     )}
 
                     {!shippingOptionsLoading && shippingOptionsError && (
-                      <div className="text-sm text-red-700">{shippingOptionsError}</div>
+                      <div className="text-sm text-red-700">
+                        <p>{shippingOptionsError}</p>
+                        <a href="/contact" className="mt-3 inline-block font-semibold text-[#10275c] underline underline-offset-4">Request a delivery quote</a>
+                      </div>
                     )}
 
                     {!shippingOptionsLoading && !shippingOptionsError && shippingOptions.length === 0 && (

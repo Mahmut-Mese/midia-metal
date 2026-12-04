@@ -92,8 +92,13 @@ return [
                 'depot_number' => env('PALLETWAYS_DEPOT_NUMBER'),
                 'account_number' => env('PALLETWAYS_ACCOUNT_NUMBER'),
                 'pricebook_enabled' => env('PALLETWAYS_PRICEBOOK_ENABLED', false),
-                // Zero means the merchant absorbs fuel; it is not a carrier fuel quote.
-                'fuel_percent' => env('PALLETWAYS_FUEL_PERCENT', 0),
+                // No implicit zero: fuel terms must be confirmed and currently valid.
+                'fuel_mode' => env('PALLETWAYS_FUEL_MODE'),
+                'fuel_percent' => env('PALLETWAYS_FUEL_PERCENT'),
+                'fuel_basis' => env('PALLETWAYS_FUEL_BASIS'),
+                'fuel_valid_from' => env('PALLETWAYS_FUEL_VALID_FROM'),
+                'fuel_valid_until' => env('PALLETWAYS_FUEL_VALID_UNTIL'),
+                'fuel_source' => env('PALLETWAYS_FUEL_SOURCE'),
                 'booking_enabled' => env('PALLETWAYS_BOOKING_ENABLED', false),
                 'confirm_bookings' => env('PALLETWAYS_CONFIRM_BOOKINGS', false),
                 'packaging' => [

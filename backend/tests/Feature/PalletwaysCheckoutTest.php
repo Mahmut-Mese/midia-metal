@@ -6,12 +6,14 @@ use App\Models\Order;
 use App\Models\Product;
 use App\Shipping\DirectCarrierGateway;
 use App\Shipping\ShippingManager;
+use App\Support\CheckoutCalculator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -28,6 +30,11 @@ class PalletwaysCheckoutTest extends TestCase
             'services.shipping.carriers.palletways.booking_enabled' => true,
             'services.shipping.carriers.palletways.confirm_bookings' => false,
             'services.shipping.carriers.palletways.fuel_percent' => 0,
+            'services.shipping.carriers.palletways.fuel_mode' => 'percentage',
+            'services.shipping.carriers.palletways.fuel_basis' => 'base_carriage',
+            'services.shipping.carriers.palletways.fuel_valid_from' => now('Europe/London')->toDateString(),
+            'services.shipping.carriers.palletways.fuel_valid_until' => now('Europe/London')->addMonth()->toDateString(),
+            'services.shipping.carriers.palletways.fuel_source' => 'Test fixture only: confirmed zero',
         ]);
         Http::preventStrayRequests();
         Storage::fake('local');
@@ -80,11 +87,11 @@ class PalletwaysCheckoutTest extends TestCase
         ], $extra));
     }
 
-    private function quote(): array
+    private function quote(?Product $product = null): array
     {
         return $this->postJson('/api/v1/shipping/options', [
             'shipping_address_line1' => '10 High Street', 'shipping_city' => 'Ilford', 'shipping_postcode' => 'IG6 3UG', 'shipping_country' => 'GB',
-            'items' => [['product_id' => $this->product()->id, 'quantity' => 1]],
+            'items' => [['product_id' => ($product ?? $this->product())->id, 'quantity' => 1]],
         ])->assertOk()->json('options.0');
     }
 
@@ -141,6 +148,32 @@ class PalletwaysCheckoutTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_legacy_zero_without_confirmation_cannot_offer_a_payable_quote(): void
+    {
+        config(['services.shipping.carriers.palletways.fuel_mode' => null]);
+        $this->postJson('/api/v1/shipping/options', ['shipping_postcode' => 'IG6 3UG', 'items' => [
+            ['product_id' => $this->product()->id, 'quantity' => 1],
+        ]])->assertUnprocessable()->assertJsonMissingPath('options.0');
+        Http::assertNothingSent();
+    }
+
+    public function test_fuel_expiry_rejects_an_existing_payment_quote_without_a_server_error(): void
+    {
+        $product = $this->product();
+        $quote = $this->quote($product);
+        config(['services.shipping.carriers.palletways.fuel_valid_until' => now('Europe/London')->subDay()->toDateString()]);
+        $this->assertFalse(app(DirectCarrierGateway::class)->matchesEnvironment($quote));
+        try {
+            app(CheckoutCalculator::class)->calculate(
+                [['product_id' => $product->id, 'quantity' => 1]], null, 'delivery', $quote['quote_token'],
+                ['street1' => '10 High Street', 'city' => 'Ilford', 'postcode' => 'IG6 3UG', 'country' => 'GB'],
+            );
+            $this->fail('An expired fuel rate must invalidate payment');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('shipping_option_token', $e->errors());
+        }
+    }
+
     public function test_unavailable_standard_service_cannot_be_quoted_even_when_tariff_exists(): void
     {
         Http::swap(new Factory);
@@ -179,6 +212,8 @@ class PalletwaysCheckoutTest extends TestCase
                 && $job['BillUnit'] === [['Type' => 'HP', 'Amount' => '1']];
         });
         $this->fakeCarrier();
+        // Paid orders keep their accepted delivery price when tariff terms expire.
+        config(['services.shipping.carriers.palletways.fuel_valid_until' => now('Europe/London')->subDay()->toDateString()]);
         $completed = app(ShippingManager::class)->createLabel($order);
         $this->assertSame('complete', data_get($completed->shipping_metadata, 'booking_attempts.palletways'));
         $this->assertTrue(data_get($completed->shipping_metadata, 'shipments.0.requires_confirmation'));

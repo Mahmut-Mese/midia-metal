@@ -38,6 +38,7 @@ for (const width of [1440, 390]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.getByLabel('Postcode *', { exact: true }).fill('CB2 1AA');
     await expect(page.getByText(/Please contact us for a delivery quote or choose click & collect/).first()).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Request a delivery quote', exact: true })).toHaveAttribute('href', '/contact');
     await expect(proceed).toBeDisabled();
     await expect(economy).toHaveCount(0);
     await page.getByRole('button', { name: /Click & Collect Collect your order/ }).click();

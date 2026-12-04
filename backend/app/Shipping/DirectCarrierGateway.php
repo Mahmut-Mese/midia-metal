@@ -15,12 +15,25 @@ class DirectCarrierGateway implements ShippingGateway
 
     public function matchesEnvironment(array $option): bool
     {
-        if (! hash_equals($this->environment(array_keys($option['carrier_options'] ?? [])), $option['environment'] ?? '')) {
+        if (! $this->matchesAccountEnvironment($option)) {
             return false;
         }
         $palletOption = $option['carrier_options']['palletways'] ?? null;
 
-        return $this->isMock() || $palletOption === null || hash_equals(app(PalletwaysPricebook::class)->fingerprint(), $palletOption['pricing_fingerprint'] ?? '');
+        if ($this->isMock() || $palletOption === null) {
+            return true;
+        }
+        try {
+            return hash_equals(app(PalletwaysPricebook::class)->fingerprint(), $palletOption['pricing_fingerprint'] ?? '');
+        } catch (RuntimeException) {
+            // Expired/unconfirmed fuel terms invalidate payment quotes cleanly.
+            return false;
+        }
+    }
+
+    public function matchesAccountEnvironment(array $option): bool
+    {
+        return hash_equals($this->environment(array_keys($option['carrier_options'] ?? [])), $option['environment'] ?? '');
     }
 
     public function quote(array $toAddress, array $items = [], array $context = []): array

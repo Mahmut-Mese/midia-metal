@@ -22,6 +22,7 @@ class CheckoutCalculator
         string $fulfilmentMethod = 'delivery',
         ?string $shippingOptionToken = null,
         array $shippingAddress = [],
+        ?array $authorizedShippingOption = null,
     ): array {
         if (count($items) === 0) {
             throw ValidationException::withMessages([
@@ -97,7 +98,9 @@ class CheckoutCalculator
                 ]);
             }
 
-            $selectedShippingOption = $this->shippingQuoteStore->resolve($shippingOptionToken);
+            // This optional snapshot comes only from the validated, encrypted
+            // Stripe context issued after the server priced a payment intent.
+            $selectedShippingOption = $authorizedShippingOption ?? $this->shippingQuoteStore->resolve($shippingOptionToken);
 
             if (! $selectedShippingOption) {
                 throw ValidationException::withMessages([
@@ -106,7 +109,11 @@ class CheckoutCalculator
             }
 
             if (($selectedShippingOption['provider'] ?? '') === 'direct_carriers') {
-                if (! app(DirectCarrierGateway::class)->matchesEnvironment($selectedShippingOption)) {
+                $gateway = app(DirectCarrierGateway::class);
+                $matchesEnvironment = $authorizedShippingOption === null
+                    ? $gateway->matchesEnvironment($selectedShippingOption)
+                    : $gateway->matchesAccountEnvironment($selectedShippingOption);
+                if (! $matchesEnvironment) {
                     throw ValidationException::withMessages([
                         'shipping_option_token' => ['Shipping settings have changed. Please request a new delivery quote.'],
                     ]);

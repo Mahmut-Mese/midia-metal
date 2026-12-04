@@ -37,16 +37,32 @@ class StripeCheckoutContext
         return hash('sha256', json_encode($context, JSON_THROW_ON_ERROR));
     }
 
-    public function issue(string $intentId, string $fingerprint): string
+    public function issue(string $intentId, string $fingerprint, ?array $shippingOption = null): string
     {
         return Crypt::encryptString(json_encode([
             'intent' => $intentId,
             'fingerprint' => $fingerprint,
             'expires' => now()->addDays(7)->timestamp,
+            // Retain the server-approved delivery price across carrier rate
+            // changes while Stripe completes this specific payment attempt.
+            'shipping_option' => $shippingOption,
         ], JSON_THROW_ON_ERROR));
     }
 
     public function validate(array $data, ?Customer $customer): string
+    {
+        return $this->validatedContext($data, $customer)['fingerprint'];
+    }
+
+    public function authorizedShippingOption(array $data, ?Customer $customer): ?array
+    {
+        // Never consume a client-supplied option or an unvalidated token.
+        $context = $this->validatedContext($data, $customer);
+
+        return $context['shipping_option'] ?? null;
+    }
+
+    private function validatedContext(array $data, ?Customer $customer): array
     {
         try {
             $context = json_decode(Crypt::decryptString($data['payment_token']), true, 512, JSON_THROW_ON_ERROR);
@@ -57,7 +73,7 @@ class StripeCheckoutContext
                 throw new \RuntimeException('Mismatched checkout context.');
             }
 
-            return $fingerprint;
+            return $context;
         } catch (\Throwable $e) {
             throw new PaymentVerificationException('Your payment session has changed or expired. Please return to checkout.', 'invalid_checkout_context', $e);
         }
