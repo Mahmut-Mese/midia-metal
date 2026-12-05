@@ -92,7 +92,7 @@ return [
                 'depot_number' => env('PALLETWAYS_DEPOT_NUMBER'),
                 'account_number' => env('PALLETWAYS_ACCOUNT_NUMBER'),
                 'pricebook_enabled' => env('PALLETWAYS_PRICEBOOK_ENABLED', false),
-                // No implicit zero: fuel terms must be confirmed and currently valid.
+                // Leave fuel terms blank to use the tariff without a separate fuel charge.
                 'fuel_mode' => env('PALLETWAYS_FUEL_MODE'),
                 'fuel_percent' => env('PALLETWAYS_FUEL_PERCENT'),
                 'fuel_basis' => env('PALLETWAYS_FUEL_BASIS'),

@@ -4,7 +4,7 @@ namespace App\Shipping;
 
 use RuntimeException;
 
-/** Account-confirmed fuel terms; an absent rate is never a zero rate. */
+/** A separate checkout fuel charge is optional on the approved pallet tariff. */
 class PalletwaysFuelPolicy
 {
     public function current(): array
@@ -16,6 +16,16 @@ class PalletwaysFuelPolicy
         $from = config($prefix.'fuel_valid_from');
         $until = config($prefix.'fuel_valid_until');
         $source = config($prefix.'fuel_source');
+        $terms = [$mode, $basis, $from, $until, $source];
+        $configuredTerms = array_filter($terms, static fn ($term) => $term !== null && $term !== '');
+        // Older installations may set only the customer fuel adjustment to zero.
+        if ($configuredTerms === [] && ($value === null || $value === '' || (is_numeric($value) && (float) $value === 0.0))) {
+            return [
+                'mode' => 'tariff_only', 'percent' => null, 'basis' => 'none',
+                'valid_from' => null, 'valid_until' => null, 'evidence_fingerprint' => null,
+            ];
+        }
+
         $today = now('Europe/London')->toDateString();
 
         if (! in_array($mode, ['percentage', 'included'], true)

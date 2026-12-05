@@ -26,7 +26,7 @@ class DirectCarrierGateway implements ShippingGateway
         try {
             return hash_equals(app(PalletwaysPricebook::class)->fingerprint(), $palletOption['pricing_fingerprint'] ?? '');
         } catch (RuntimeException) {
-            // Expired/unconfirmed fuel terms invalidate payment quotes cleanly.
+            // A configured adjustment can expire before the customer pays.
             return false;
         }
     }

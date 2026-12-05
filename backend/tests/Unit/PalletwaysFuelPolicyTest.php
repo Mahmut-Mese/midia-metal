@@ -59,7 +59,36 @@ class PalletwaysFuelPolicyTest extends TestCase
         $this->assertSame('included', $policy['basis']);
     }
 
-    public function test_a_carrier_confirmed_zero_percentage_is_distinct_from_an_unconfigured_rate(): void
+    #[DataProvider('tariffOnlySettings')]
+    public function test_plain_tariff_does_not_claim_the_depot_confirmed_fuel_is_included(mixed $percent, ?string $emptySetting): void
+    {
+        config([
+            'services.shipping.carriers.palletways.fuel_mode' => $emptySetting,
+            'services.shipping.carriers.palletways.fuel_percent' => $percent,
+            'services.shipping.carriers.palletways.fuel_basis' => $emptySetting,
+            'services.shipping.carriers.palletways.fuel_valid_from' => $emptySetting,
+            'services.shipping.carriers.palletways.fuel_valid_until' => $emptySetting,
+            'services.shipping.carriers.palletways.fuel_source' => $emptySetting,
+        ]);
+        $policy = app(PalletwaysFuelPolicy::class)->current();
+        $this->assertSame('tariff_only', $policy['mode']);
+        $this->assertNull($policy['percent']);
+        $this->assertSame('none', $policy['basis']);
+        $this->assertNull($policy['valid_from']);
+        $this->assertNull($policy['valid_until']);
+        $this->assertNull($policy['evidence_fingerprint']);
+    }
+
+    public static function tariffOnlySettings(): array
+    {
+        return [
+            'no account terms configured' => [null, null],
+            'blank environment values' => ['', ''],
+            'legacy zero setting without terms' => ['0', null],
+        ];
+    }
+
+    public function test_a_carrier_confirmed_zero_percentage_requires_an_explicit_value(): void
     {
         config(['services.shipping.carriers.palletways.fuel_percent' => 0]);
         $policy = app(PalletwaysFuelPolicy::class)->current();
@@ -98,7 +127,9 @@ class PalletwaysFuelPolicyTest extends TestCase
         return [
             'missing mode' => [['fuel_mode' => null]],
             'blank mode' => [['fuel_mode' => '']],
-            'unknown cost cannot be absorbed' => [['fuel_mode' => 'absorbed_by_merchant']],
+            'unsupported absorption mode' => [['fuel_mode' => 'absorbed_by_merchant']],
+            'standalone positive percentage' => [['fuel_mode' => null, 'fuel_percent' => '8',
+                'fuel_basis' => null, 'fuel_valid_from' => null, 'fuel_valid_until' => null, 'fuel_source' => null]],
             'unconfirmed mode' => [['fuel_mode' => 'unconfirmed']],
             'missing percent' => [['fuel_percent' => null]],
             'blank percent' => [['fuel_percent' => '']],

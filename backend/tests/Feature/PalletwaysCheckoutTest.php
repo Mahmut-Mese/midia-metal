@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Order;
 use App\Models\Product;
+use App\Services\StripeGateway;
 use App\Shipping\DirectCarrierGateway;
 use App\Shipping\ShippingManager;
 use App\Support\CheckoutCalculator;
@@ -13,8 +14,11 @@ use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
+use Tests\Fakes\StripeGatewayFake;
 use Tests\TestCase;
 
 class PalletwaysCheckoutTest extends TestCase
@@ -29,6 +33,21 @@ class PalletwaysCheckoutTest extends TestCase
             'services.shipping.carriers.palletways.pricebook_enabled' => true,
             'services.shipping.carriers.palletways.booking_enabled' => true,
             'services.shipping.carriers.palletways.confirm_bookings' => false,
+            'services.shipping.carriers.palletways.fuel_mode' => null,
+            'services.shipping.carriers.palletways.fuel_percent' => null,
+            'services.shipping.carriers.palletways.fuel_basis' => null,
+            'services.shipping.carriers.palletways.fuel_valid_from' => null,
+            'services.shipping.carriers.palletways.fuel_valid_until' => null,
+            'services.shipping.carriers.palletways.fuel_source' => null,
+        ]);
+        Http::preventStrayRequests();
+        Storage::fake('local');
+        $this->fakeCarrier();
+    }
+
+    private function configureConfirmedFuelTerms(): void
+    {
+        config([
             'services.shipping.carriers.palletways.fuel_percent' => 0,
             'services.shipping.carriers.palletways.fuel_mode' => 'percentage',
             'services.shipping.carriers.palletways.fuel_basis' => 'base_carriage',
@@ -36,9 +55,6 @@ class PalletwaysCheckoutTest extends TestCase
             'services.shipping.carriers.palletways.fuel_valid_until' => now('Europe/London')->addMonth()->toDateString(),
             'services.shipping.carriers.palletways.fuel_source' => 'Test fixture only: confirmed zero',
         ]);
-        Http::preventStrayRequests();
-        Storage::fake('local');
-        $this->fakeCarrier();
     }
 
     private function fakeCarrier(?string $bookingError = null, bool $badLabel = false): void
@@ -129,6 +145,7 @@ class PalletwaysCheckoutTest extends TestCase
 
     public function test_price_or_packing_changes_invalidate_unpaid_quotes_but_not_existing_tracking_identity(): void
     {
+        $this->configureConfirmedFuelTerms();
         $quote = $this->quote();
         $router = app(DirectCarrierGateway::class);
         $this->assertTrue($router->matchesEnvironment($quote));
@@ -148,17 +165,36 @@ class PalletwaysCheckoutTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_legacy_zero_without_confirmation_cannot_offer_a_payable_quote(): void
+    #[TestWith([null])]
+    #[TestWith(['0'])]
+    public function test_tariff_only_delivery_can_be_used_for_payment(?string $legacyPercent): void
     {
-        config(['services.shipping.carriers.palletways.fuel_mode' => null]);
-        $this->postJson('/api/v1/shipping/options', ['shipping_postcode' => 'IG6 3UG', 'items' => [
-            ['product_id' => $this->product()->id, 'quantity' => 1],
-        ]])->assertUnprocessable()->assertJsonMissingPath('options.0');
-        Http::assertNothingSent();
+        config(['services.shipping.carriers.palletways.fuel_percent' => $legacyPercent]);
+        $gateway = new StripeGatewayFake;
+        $this->app->instance(StripeGateway::class, $gateway);
+        $product = $this->product();
+        $quote = $this->quote($product);
+        $option = $quote['carrier_options']['palletways'];
+        $this->assertSame('tariff_only', $option['fuel_terms']['mode']);
+        $this->assertNull($option['fuel_terms']['percent']);
+        $this->assertEquals(0, $option['price_breakdown']['fuel']);
+        $this->assertEquals(87.30, $quote['rate']);
+
+        $this->postJson('/api/v1/payment/intent', [
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+            'shipping_option_token' => $quote['quote_token'], 'fulfilment_method' => 'delivery',
+            'shipping_address_line1' => '10 High Street', 'shipping_city' => 'Ilford',
+            'shipping_postcode' => 'IG6 3UG', 'shipping_country' => 'GB',
+            'shipping_address' => '10 High Street, Ilford, IG6 3UG', 'billing_address' => '10 High Street, Ilford, IG6 3UG',
+            'customer_name' => 'Test Customer', 'customer_email' => 'customer@example.invalid',
+            'payment_method' => 'card', 'payment_attempt_id' => (string) Str::uuid(),
+        ])->assertOk()->assertJsonPath('amount', 137.3);
+        $this->assertSame(13730, $gateway->requests[0]['amount']);
     }
 
     public function test_fuel_expiry_rejects_an_existing_payment_quote_without_a_server_error(): void
     {
+        $this->configureConfirmedFuelTerms();
         $product = $this->product();
         $quote = $this->quote($product);
         config(['services.shipping.carriers.palletways.fuel_valid_until' => now('Europe/London')->subDay()->toDateString()]);
@@ -188,6 +224,7 @@ class PalletwaysCheckoutTest extends TestCase
 
     public function test_draft_booking_uses_quoted_billing_units_and_retries_only_document_retrieval(): void
     {
+        $this->configureConfirmedFuelTerms();
         $order = $this->order();
         $this->fakeCarrier(null, true);
         try {
