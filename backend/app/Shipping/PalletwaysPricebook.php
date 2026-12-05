@@ -39,8 +39,13 @@ class PalletwaysPricebook
                 $base += $amount;
             }
             $tailLift = count($pallets) * $book['tail_lift_pence_per_pallet'];
-            $fuelBasis = $base + ($fuelPolicy['basis'] === 'carriage_and_tail_lift' ? $tailLift : 0);
-            $fuel = (int) round($fuelBasis * $fuelPolicy['percent'] / 100);
+            $fuelBasis = match ($fuelPolicy['basis']) {
+                'base_carriage' => $base,
+                'carriage_and_tail_lift' => $base + $tailLift,
+                'included', 'none' => 0,
+            };
+            $fuelPercent = $fuelPolicy['percent'] ?? 0.0;
+            $fuel = (int) round($fuelBasis * $fuelPercent / 100);
             $net = $base + $tailLift + $fuel;
             $vat = (int) round($net * 0.2);
             $options[] = [
@@ -54,10 +59,14 @@ class PalletwaysPricebook
                 'fuel_terms' => array_diff_key($fuelPolicy, ['evidence_fingerprint' => true]),
                 'price_breakdown' => [
                     'base_rate' => $base / 100, 'tail_lift' => $tailLift / 100,
-                    'fuel_percent' => $fuelPolicy['percent'], 'fuel' => $fuel / 100,
-                    'fuel_policy' => $fuelPolicy['mode'] === 'included' ? 'included_in_tariff' : 'confirmed_carrier_percentage',
+                    'fuel_percent' => $fuelPercent, 'fuel' => $fuel / 100,
+                    'fuel_policy' => match ($fuelPolicy['mode']) {
+                        'tariff_only' => 'tariff_only',
+                        'included' => 'included_in_tariff',
+                        'percentage' => 'confirmed_carrier_percentage',
+                    },
                     'fuel_basis' => $fuelPolicy['basis'],
-                    'fuel_basis_amount' => $fuelPolicy['mode'] === 'included' ? 0 : $fuelBasis / 100,
+                    'fuel_basis_amount' => $fuelBasis / 100,
                 ],
                 'tail_lift' => true, 'pallets' => $pallets, 'parcels' => $parcels,
                 'delivery_days' => null, 'estimated_delivery_date' => null,

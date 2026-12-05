@@ -14,12 +14,24 @@ class PalletwaysPricebookTest extends TestCase
         parent::setUp();
         config([
             'services.shipping.carriers.palletways.pricebook_enabled' => true,
-            'services.shipping.carriers.palletways.fuel_mode' => 'percentage',
-            'services.shipping.carriers.palletways.fuel_percent' => 0,
-            'services.shipping.carriers.palletways.fuel_basis' => 'base_carriage',
+            'services.shipping.carriers.palletways.fuel_mode' => null,
+            'services.shipping.carriers.palletways.fuel_percent' => null,
+            'services.shipping.carriers.palletways.fuel_basis' => null,
+            'services.shipping.carriers.palletways.fuel_valid_from' => null,
+            'services.shipping.carriers.palletways.fuel_valid_until' => null,
+            'services.shipping.carriers.palletways.fuel_source' => null,
+        ]);
+    }
+
+    private function confirmFuel(string $mode, string $percent, string $basis): void
+    {
+        config([
+            'services.shipping.carriers.palletways.fuel_mode' => $mode,
+            'services.shipping.carriers.palletways.fuel_percent' => $percent,
+            'services.shipping.carriers.palletways.fuel_basis' => $basis,
             'services.shipping.carriers.palletways.fuel_valid_from' => now('Europe/London')->toDateString(),
             'services.shipping.carriers.palletways.fuel_valid_until' => now('Europe/London')->addMonth()->toDateString(),
-            'services.shipping.carriers.palletways.fuel_source' => 'Test fixture only: explicitly confirmed zero surcharge',
+            'services.shipping.carriers.palletways.fuel_source' => 'Test fixture: terms confirmed by depot',
         ]);
     }
 
@@ -67,7 +79,11 @@ class PalletwaysPricebookTest extends TestCase
         $this->assertEquals(73, $economy['net_rate']);
         $this->assertSame(14.6, $economy['vat_amount']);
         $this->assertEquals(68, $economy['price_breakdown']['base_rate']);
-        $this->assertSame('confirmed_carrier_percentage', $economy['price_breakdown']['fuel_policy']);
+        $this->assertSame('tariff_only', $economy['price_breakdown']['fuel_policy']);
+        $this->assertNull($economy['fuel_terms']['percent']);
+        $this->assertEquals(0, $economy['price_breakdown']['fuel']);
+        $this->assertEquals(0, $economy['price_breakdown']['fuel_basis_amount']);
+        $this->assertEquals(0, $economy['price_breakdown']['fuel_percent']);
         $this->assertSame('LP', $economy['pallets'][0]['type']);
         $this->assertSame('B', $economy['service_code']);
         $this->assertSame(98.4, $options[1]['rate']);
@@ -75,17 +91,17 @@ class PalletwaysPricebookTest extends TestCase
 
     public function test_configured_fuel_uses_base_carriage_and_rounds_before_vat(): void
     {
-        config(['services.shipping.carriers.palletways.fuel_percent' => '12.5']);
+        $this->confirmFuel('percentage', '12.5', 'base_carriage');
         $option = (new PalletwaysPricebook)->quote(['postcode' => 'L1 1AA'], [$this->pallet(['height' => 60, 'weight' => 150])])[0];
         // £47.75 + £5 + round(£47.75 * 12.5%) = £58.72, VAT £11.74.
+        $this->assertSame('confirmed_carrier_percentage', $option['price_breakdown']['fuel_policy']);
         $this->assertEquals(5.97, $option['price_breakdown']['fuel']);
         $this->assertSame(70.46, $option['rate']);
     }
 
     public function test_confirmed_basis_can_include_tail_lift_without_double_charging_vat(): void
     {
-        config(['services.shipping.carriers.palletways.fuel_percent' => '12.5',
-            'services.shipping.carriers.palletways.fuel_basis' => 'carriage_and_tail_lift']);
+        $this->confirmFuel('percentage', '12.5', 'carriage_and_tail_lift');
         $option = (new PalletwaysPricebook)->quote(['postcode' => 'L1 1AA'], [$this->pallet(['height' => 60, 'weight' => 150])])[0];
         // Test-only rate: (47.75 + 5) + round(52.75 * 12.5%) = 59.34 net.
         $this->assertEquals(52.75, $option['price_breakdown']['fuel_basis_amount']);
@@ -96,7 +112,7 @@ class PalletwaysPricebookTest extends TestCase
 
     public function test_confirmed_included_fuel_is_never_added_again(): void
     {
-        config(['services.shipping.carriers.palletways.fuel_mode' => 'included']);
+        $this->confirmFuel('included', '0', 'included');
         $option = (new PalletwaysPricebook)->quote(['postcode' => 'IG6 3UG'], [$this->pallet()])[0];
         $this->assertSame(87.6, $option['rate']);
         $this->assertSame('included_in_tariff', $option['price_breakdown']['fuel_policy']);

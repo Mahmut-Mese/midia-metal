@@ -12,9 +12,9 @@ The owner confirmed on **4 December 2026** that the recently supplied V4 D72 D11
 - The supplied rate sheet says 120 cm for a half pallet, but the current API specifies 110 cm. Use the stricter 110 cm; a taller load moves to an eligible Euro Light or Light class.
 - Add the configured pallet tare (default 20 kg) and pallet height (default 15 cm) to product measurements plus ordinary wrapping/padding. These are merchant packing allowances, not claimed carrier measurements. Configure them to match the warehouse's actual pallets. Missing product measurements prevent an online pallet quote.
 - Include the supplied £5 tail-lift fee for **each pallet** in both standard services. Delivery is kerbside; checkout explains the hard-surface and access requirements.
-- **No automatic fuel subsidy or default percentage.** The supplied surcharge sheet says the fuel tracker is based on AA prices and is available on request. An AA diesel price is not an account surcharge: the depot must supply its current percentage or conversion table, applicable charge base, and effective dates.
-- Automatic pricing requires a current confirmed fuel policy. `percentage` adds the confirmed percentage to the confirmed eligible base; `included` adds nothing only when the depot confirms fuel is already in the tariff. Even zero must be explicit and supported by a source. Missing, malformed, future or expired terms produce a manual-quote route; customers can follow **Request a delivery quote** or use collection.
-- `base_carriage` applies fuel to the selected zone/pallet tariff. `carriage_and_tail_lift` also includes the tail-lift fee. Both include the CAZ amount already built into the tariff. Confirm this applicability with the depot; a different contract formula needs corresponding support before automatic pricing is enabled. Round fuel to pence, add the fees once, and then calculate VAT once. Do not borrow another depot's percentage or invent a handling margin.
+- **Use the approved tariff for eligible orders.** With no fuel terms configured, checkout charges the applicable postcode, pallet and service rate plus the tail-lift fee and VAT. The separate customer fuel charge is £0.
+- The supplied surcharge sheet describes an AA-based fuel tracker available on request. The documents leave open whether the depot will invoice an additional amount. The £0 above describes Midia’s customer price.
+- To apply a confirmed fuel percentage, select the base specified by the depot. `base_carriage` applies to the tariff alone. `carriage_and_tail_lift` also includes the tail-lift fee. Both bases include any CAZ amount already in the selected tariff. Round the fuel adjustment to pence before adding VAT. If an explicitly configured policy is incomplete, invalid, future-dated or expired, checkout offers **Request a delivery quote** until the configuration is reviewed.
 - Apply the storefront's existing 20% VAT exactly once to carriage plus fees. Quote metadata retains base carriage, tail-lift, fuel, net amount and VAT.
 - CAZ postcode zones already contain their higher supplied rate; no second CAZ fee is added.
 - Require a manual quote for ambiguous CB2/CB3, Scilly TR21–TR25, every zone marked POA (17, 18, 20–26), unmatched postcodes, non-GB destinations and excessive loads. Never choose the cheaper overlapping zone.
@@ -27,7 +27,7 @@ Keep API keys in the private QA environment only. Use the supplied **test accoun
 ```dotenv
 PALLETWAYS_BASE_URL=https://api.palletways.com
 PALLETWAYS_PRICEBOOK_ENABLED=true
-# Keep blank until the depot's actual terms arrive. This intentionally needs a quote.
+# Leave the fuel settings blank to use the approved tariff with £0 additional fuel.
 PALLETWAYS_FUEL_MODE=
 PALLETWAYS_FUEL_PERCENT=
 PALLETWAYS_FUEL_BASIS=
@@ -42,15 +42,11 @@ PALLETWAYS_CONFIRM_BOOKINGS=false
 
 `PALLETWAYS_API_KEY` and the account identity must be set separately. Pricing requires successful service availability, so wrong/missing credentials cannot leave a payable but unavailable option. DPD failure still blocks an incomplete mixed basket.
 
-For a confirmed percentage, set mode `percentage`, the numeric rate without `%`, basis `base_carriage` or `carriage_and_tail_lift`, inclusive `YYYY-MM-DD` dates, and a private source/reference identifying the depot confirmation. For fuel already included, set mode `included`, percentage `0`, dates and source. There is no `absorbed` mode or test bypass. The legacy `PALLETWAYS_FUEL_PERCENT=0` by itself cannot enable checkout.
+Leaving all six fuel fields blank uses the approved tariff. A legacy `PALLETWAYS_FUEL_PERCENT=0` with the other five fields blank gives the same customer price.
 
-The source text stays private; quotes retain the effective terms and a pricing fingerprint. After changing the private environment, rebuild Laravel's config cache using the guarded QA procedure. A confirmed rate must cover the intended shipping period; orders dispatched later may need a separately agreed price because carrier costs can change after checkout.
+To add an agreed fuel adjustment, set `percentage`, the numeric percentage, the applicable base, the inclusive date range in `YYYY-MM-DD` format and a private reference to the depot’s terms. Use `included` with percentage `0`, dates and a reference if the depot explicitly confirms fuel is included. Quotes retain the effective pricing settings and a fingerprint. The source text stays private. After changing the environment on QA, rebuild Laravel’s config cache using the guarded QA procedure.
 
-An existing Stripe checkout retains its authenticated shipping price for the payment context's existing seven-day lifetime, including accepted bank-transfer orders. This is a customer price commitment; later carrier-cost changes are not passed on silently. New intents require current fuel terms. Product pricing, stock, address, parcel plan, carrier account and Stripe amount/status checks remain in force. Reconcile the first carrier invoice against the tariff, eligible fuel base and rounding before widening live use.
-
-Example only, **not Midia's confirmed fuel rate**: for £68 carriage, a hypothetical 10% fuel rate on carriage only, and one £5 tail lift, fuel is £6.80 and delivery is £79.80 excluding VAT / £95.76 including VAT. The customer sees the final total. This example must never be copied into production configuration without confirmation.
-
-To finish launch pricing, obtain: **the current surcharge percentage, what charges it applies to (including CAZ and tail lift), effective/expiry dates, and the account's AA fuel-tracker table/formula for future updates.** A recent itemised invoice can corroborate the charge, but the depot must confirm whether it remains current. Until those terms arrive, a manual quote is the supported outcome.
+An existing Stripe checkout retains its authenticated shipping price for the payment context’s seven-day lifetime, including accepted bank-transfer orders. New payment intents use the current customer pricing policy. Product pricing, stock, address, parcel plan, carrier account and Stripe amount/status checks remain in force.
 
 ## Booking and acceptance
 
