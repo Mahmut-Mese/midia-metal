@@ -9,6 +9,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -160,6 +161,83 @@ class DpdGatewayTest extends TestCase
         $this->assertNotEmpty($result['shipping_metadata']['shipments'][1]['label_path']);
         $this->assertCount(1, Http::recorded(fn (Request $request) => str_ends_with($request->url(), '/shipments/domestic')));
         $this->assertSame(3, $labelRequests);
+    }
+
+    #[DataProvider('notificationRules')]
+    public function test_booking_uses_the_selected_services_notification_rule(
+        ?string $rule, string $email, string $phone, ?array $notifications, bool $includeName
+    ): void {
+        $eligibleService = array_filter(['networkKey' => '1^12', 'notifyRequired' => $rule]);
+        Http::fake([
+            self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/reference/outboundservices' => Http::response([
+                'data' => [['networkKey' => '1^13', 'notifyRequired' => 'M'], $eligibleService],
+            ]),
+            self::HOST.'/v1/customer/shipping/shipments/domestic' => Http::response($this->bookingResponse()),
+            self::HOST.'/v1/customer/shipping/shipments/dpd-shipment-1/labels*' => Http::response(['printString' => ['label']]),
+        ]);
+        $order = $this->order(['customer_email' => $email, 'customer_phone' => $phone]);
+        $context = $this->context();
+        $context['parcels'][0]['weight'] = 0.03;
+        app(DpdGateway::class)->createLabel($order, $context);
+
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/reference/outboundservices') && $request['totalWeight'] === 0.1);
+        $bookings = Http::recorded(fn (Request $request) => str_ends_with($request->url(), '/shipments/domestic'));
+        $this->assertCount(1, $bookings);
+        $consignment = $bookings->first()[0]['outboundConsignment'];
+        $this->assertSame(0.1, $consignment['totalWeight']);
+        $delivery = $consignment['deliveryDetails'];
+        $this->assertSame($notifications !== null, array_key_exists('notificationDetails', $delivery));
+        $this->assertSame($notifications, $delivery['notificationDetails'] ?? null);
+        $this->assertSame($includeName ? 'Test Customer' : null, $delivery['contactDetails']['contactName'] ?? null);
+        $this->assertNotEmpty($delivery['contactDetails']['telephone']);
+    }
+
+    public static function notificationRules(): array
+    {
+        $email = 'customer@example.com';
+
+        return [
+            'mandatory UK mobile' => ['M', $email, '+44 (0)7700 900123', ['email' => $email, 'mobile' => '+447700900123'], true],
+            'mandatory international number' => ['M', $email, '0033 6 12 34 56 78', ['email' => $email, 'mobile' => '+33612345678'], true],
+            'optional valid email only' => ['Y', $email, '07700 900123', ['email' => $email], true],
+            'optional invalid email omitted' => ['Y', 'invalid', '020 7946 0123', null, true],
+            'prohibited' => ['N', $email, '07700 900123', null, false],
+            'unspecified' => [null, $email, '07700 900123', null, false],
+        ];
+    }
+
+    #[DataProvider('invalidNotificationInputs')]
+    public function test_unusable_notification_details_stop_booking_before_a_pending_attempt(string $rule, array $attributes): void
+    {
+        Http::fake([
+            self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/reference/outboundservices' => Http::response(['data' => [['networkKey' => '1^12', 'notifyRequired' => $rule]]]),
+        ]);
+        $order = $this->order($attributes);
+        try {
+            app(DpdGateway::class)->createLabel($order, $this->context());
+            $this->fail('Invalid notification details must be caught before booking.');
+        } catch (BookingNotCreated $exception) {
+            $this->assertStringContainsString('notification', $exception->getMessage());
+        }
+
+        Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/shipments/domestic'));
+        $this->assertNull(data_get($order->refresh()->shipping_metadata, 'dpd_booking_attempt'));
+    }
+
+    public static function invalidNotificationInputs(): array
+    {
+        return [
+            'missing name' => ['M', ['customer_name' => ' ']],
+            'invalid email' => ['M', ['customer_email' => 'invalid']],
+            'email exceeds carrier limit' => ['M', ['customer_email' => str_repeat('a', 60).'@'.str_repeat('b', 40).'.com']],
+            'missing phone' => ['M', ['customer_phone' => null]],
+            'UK landline' => ['M', ['customer_phone' => '+44 20 7946 0123']],
+            'malformed phone' => ['M', ['customer_phone' => '07700 900123 ext 0']],
+            'overlong international number' => ['M', ['customer_phone' => '+33612345678901234']],
+            'unknown service rule' => ['other', []],
+        ];
     }
 
     public function test_ambiguous_booking_failure_requires_account_check_before_a_repeat_attempt(): void
