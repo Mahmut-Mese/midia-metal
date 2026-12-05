@@ -48,14 +48,15 @@ class DpdGateway implements ShippingGateway
                 if ($serviceCode === '') {
                     throw new RuntimeException('A DPD account network/service code is required before booking a shipment.');
                 }
-                $payload = $this->bookingPayload($order, $parcels, $serviceCode);
                 $services = $this->availableServices([
                     'country' => $order->shipping_country, 'postcode' => $order->shipping_postcode,
                     'city' => $order->shipping_city, 'county' => $order->shipping_county,
                 ], $parcels);
-                if (! in_array($serviceCode, array_column($services, 'networkKey'), true)) {
+                $eligibleService = collect($services)->firstWhere('networkKey', '===', $serviceCode);
+                if ($eligibleService === null) {
                     throw new RuntimeException('The selected DPD service is unavailable for this address and parcel plan. Obtain a new quote.');
                 }
+                $payload = $this->bookingPayload($order, $parcels, $eligibleService);
             } catch (RuntimeException $exception) {
                 throw new BookingNotCreated($exception->getMessage());
             }
@@ -206,7 +207,7 @@ class DpdGateway implements ShippingGateway
                 'city' => config('services.shipping.from_city'), 'county' => config('services.shipping.from_county'),
             ])],
             'shipmentType' => 0, 'numberOfParcels' => count($parcels),
-            'totalWeight' => max(0.1, round(array_sum(array_column($parcels, 'weight')), 3)),
+            'totalWeight' => $this->declaredWeight($parcels),
         ]);
         $this->assertSuccessful($response, 'check service availability');
         $services = $response->json('data');
@@ -218,7 +219,12 @@ class DpdGateway implements ShippingGateway
             && is_string($service['networkKey'] ?? null) && trim($service['networkKey']) !== ''));
     }
 
-    private function bookingPayload(Order $order, array $parcels, string $serviceCode): array
+    private function declaredWeight(array $parcels): float
+    {
+        return max(0.1, round(array_sum(array_column($parcels, 'weight')), 3));
+    }
+
+    private function bookingPayload(Order $order, array $parcels, array $eligibleService): array
     {
         $this->assertMainlandDestination((string) $order->shipping_country, (string) $order->shipping_postcode);
         $fromAddress = [
@@ -254,24 +260,55 @@ class DpdGateway implements ShippingGateway
             'shipmentDate' => now()->format('Y-m-d\TH:i:s'),
             'generateCustomsData' => false,
             'outboundConsignment' => [
-                'numberOfParcels' => count($parcels), 'totalWeight' => round(array_sum(array_column($parcels, 'weight')), 3),
-                'networkCode' => $serviceCode, 'shippingRef1' => mb_substr((string) $order->order_number, 0, 25),
+                'numberOfParcels' => count($parcels), 'totalWeight' => $this->declaredWeight($parcels),
+                'networkCode' => $eligibleService['networkKey'], 'shippingRef1' => mb_substr((string) $order->order_number, 0, 25),
                 'collectionDetails' => [
                     'address' => $fromAddress,
                     'contactDetails' => ['contactName' => mb_substr((string) config('services.shipping.from_name'), 0, 35), 'telephone' => $this->phone((string) config('services.shipping.from_phone'))],
                 ],
-                'deliveryDetails' => [
-                    'address' => $toAddress,
-                    'contactDetails' => ['contactName' => mb_substr((string) $order->customer_name, 0, 35), 'telephone' => $this->phone((string) $order->customer_phone)],
-                    'notificationDetails' => ['email' => (string) $order->customer_email],
-                ],
+                'deliveryDetails' => ['address' => $toAddress] + $this->deliveryContacts($order, $eligibleService),
             ],
         ];
     }
 
+    private function deliveryContacts(Order $order, array $eligibleService): array
+    {
+        $rule = $eligibleService['notifyRequired'] ?? 'N';
+        if (! in_array($rule, ['M', 'Y', 'N'], true)) {
+            throw new RuntimeException('DPD returned an unrecognised notification rule for the selected service.');
+        }
+
+        $phone = $this->phone((string) $order->customer_phone);
+        $contact = array_filter(['telephone' => $phone]);
+        $notifications = [];
+        if ($rule !== 'N') {
+            $name = trim((string) $order->customer_name);
+            $email = trim((string) $order->customer_email);
+            if ($name !== '') {
+                $contact['contactName'] = mb_substr($name, 0, 35);
+            }
+            if (mb_strlen($email) <= 100 && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                $notifications['email'] = $email;
+            }
+            if ($rule === 'M') {
+                $ukMobile = preg_match('/^(?:0|\+44)(?:7[1-57-9]\d{8}|7624\d{6})$/D', $phone);
+                $internationalNumber = ! str_starts_with($phone, '+44') && preg_match('/^\+[1-9]\d{5,13}$/D', $phone);
+                if ($name === '' || ! isset($notifications['email']) || (! $ukMobile && ! $internationalNumber)) {
+                    throw new RuntimeException('The selected DPD service requires a recipient name, a valid email of up to 100 characters and a mobile number for delivery notifications.');
+                }
+                $notifications['mobile'] = $phone;
+            }
+        }
+
+        return array_filter(['contactDetails' => $contact, 'notificationDetails' => $notifications]);
+    }
+
     private function phone(string $value): string
     {
-        return mb_substr(preg_replace('/[^\d+]/', '', $value), 0, 15);
+        $number = preg_replace('/[\s().-]+/', '', preg_replace('/^(\+44|0044)\s*\(0\)/', '$1', trim($value)));
+        $number = preg_replace('/^00/', '+', $number);
+
+        return preg_match('/^(?:\+[1-9]\d{0,13}|\d{1,15})$/D', $number) ? $number : '';
     }
 
     private function validateParcels(array $parcels): void
