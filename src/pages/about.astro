@@ -9,7 +9,7 @@
  * Original: src/islands/AboutIsland.tsx
  */
 import BaseLayout from '@/layouts/BaseLayout.astro';
-import { buildBreadcrumbJsonLd, buildOrganizationJsonLd } from '@/lib/seo';
+import { buildBreadcrumbJsonLd, buildBusinessJsonLdFromSettings } from '@/lib/seo';
 import { fetchSettings, getPageTitle, getPageDescription } from '@/lib/settings';
 
 const siteUrl = import.meta.env.SITE;
@@ -56,14 +56,7 @@ const values = [
       { name: 'Home', url: `${siteUrl}/` },
       { name: 'About Us', url: `${siteUrl}/about` },
     ]),
-    buildOrganizationJsonLd({
-      name: t('site_name', 'Midia Metal'),
-      url: `${siteUrl}/`,
-      logo: new URL(t('site_logo', '/logo.png'), siteUrl).href,
-      email: t('contact_email'),
-      address: t('contact_address'),
-      ...(contactPhone ? { telephone: contactPhone } : {}),
-    }),
+    buildBusinessJsonLdFromSettings(settings, siteUrl),
   ]}
 >
   <div class="min-h-screen bg-[#eaf0f3]">

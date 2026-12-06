@@ -15,7 +15,8 @@ import { resolveServiceSlug } from '@/lib/service-destination';
 import { fetchPublicJson } from '@/lib/public-api';
 import HeroCarousel from '@/islands/HeroCarousel';
 import { getApiBase } from '@/lib/api-base';
-import { buildOrganizationJsonLd, buildBreadcrumbJsonLd, stripHtml, truncateText } from '@/lib/seo';
+import { buildBusinessJsonLdFromSettings, buildBreadcrumbJsonLd, stripHtml, truncateText } from '@/lib/seo';
+import { normalizeMediaUrl } from '@/lib/media';
 import { getStandardizedDisplayPrice, getStandardizedDisplayTitle, shouldShowOldPrice } from '@/lib/pricing';
 import { fetchSettings, getPageTitle, getPageDescription } from '@/lib/settings';
 
@@ -38,7 +39,8 @@ try {
     fetch(`${API_BASE}/v1/product-categories`).then(r => r.ok ? r.json() : []),
     fetch(`${API_BASE}/v1/products/featured`).then(r => r.ok ? r.json() : []),
   ]);
-  heroSlides = slidesRes || [];
+  heroSlides = (Array.isArray(slidesRes) ? slidesRes : []).map((slide: any) => ({ ...slide, image: normalizeMediaUrl(slide?.image, '') }))
+    .filter((slide: any) => slide.image);
   categories = (categoriesRes || []).filter((category: any) => Number(category.products_count) > 0);
   trendingItems = trendingRes || [];
 } catch (err) {
@@ -47,8 +49,8 @@ try {
 
 const t = (key: string, def: string) => settings[key] || def;
 
-const weldingPrimaryImage = t("home_welding_image", "/images/welding.jpg");
-const weldingSecondaryImage = t("home_welding_secondary_image", "/images/workshop.jpg");
+const weldingPrimaryImage = normalizeMediaUrl(settings.home_welding_image, "/images/welding.jpg");
+const weldingSecondaryImage = normalizeMediaUrl(settings.home_welding_secondary_image, "/images/workshop.jpg");
 const weldingServiceSlug = resolveServiceSlug(t("home_welding_service_slug", "custom-fabrication"), services);
 const weldingServicePath = weldingServiceSlug ? `/services/${encodeURIComponent(weldingServiceSlug)}` : '/services';
 const kitchenSystemsCtaLabel = t("home_learn_more_label", "Browse Products");
@@ -56,25 +58,9 @@ const kitchenSystemsCtaLabel = t("home_learn_more_label", "Browse Products");
 const title = getPageTitle(settings, 'meta_title', "Midia Metal | Commercial Kitchen Equipment & Welding");
 const description = getPageDescription(settings, 'meta_description', "Commercial kitchen equipment, stainless steel fabrication, ventilation systems and canopy installation. Our factory is in London.");
 const image = settings.site_logo || '/logo.png';
-const normalizeImage = (value: unknown, fallback = '/logo.png') => {
-  if (typeof value !== 'string' || value.trim().length === 0) return fallback;
-  const trimmed = value.trim();
-  if (trimmed.startsWith('/uploads/')) return `/storage${trimmed}`;
-  if (trimmed.startsWith('uploads/')) return `/storage/${trimmed}`;
-  if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('/')) return trimmed;
-  return `/${trimmed}`;
-};
 
 const contactPhone = settings['contact_phone'] || '';
-const organizationJsonLd = buildOrganizationJsonLd({
-  name: settings.site_name || 'Midia Metal',
-  url: `${siteUrl}/`,
-  logo: new URL(image, siteUrl).href,
-  email: settings['contact_email'] || '',
-  address: settings.contact_address,
-  ...(contactPhone ? { telephone: contactPhone } : {}),
-  sameAs: [],
-});
+const organizationJsonLd = buildBusinessJsonLdFromSettings(settings, siteUrl);
 
 const websiteJsonLd = {
   '@context': 'https://schema.org',
@@ -254,7 +240,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
             href={`/shop/category/${cat.slug}`}
             class="relative block overflow-hidden group"
           >
-            <img src={normalizeImage(cat.image)} alt={cat.name} width="400" height="300" loading="lazy" decoding="async" class="w-full h-[124px] sm:h-[150px] md:h-[260px] object-cover transition-transform duration-500 group-hover:scale-105" />
+            <img src={normalizeMediaUrl(cat.image)} alt={cat.name} width="400" height="300" loading="lazy" decoding="async" class="w-full h-[124px] sm:h-[150px] md:h-[260px] object-cover transition-transform duration-500 group-hover:scale-105" />
             <div class="absolute inset-0 bg-gradient-to-t from-black/45 via-black/10 to-transparent flex items-end p-3 md:p-5">
               <p class="text-white text-[13px] sm:text-[16px] md:text-[22px] leading-tight font-semibold">{cat.name}</p>
             </div>
@@ -276,7 +262,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
                   {item.badge}
                 </span>
               )}
-              <img src={normalizeImage(item.image)} alt={item.name} width="400" height="400" loading="lazy" decoding="async" class="w-full aspect-square object-cover" />
+              <img src={normalizeMediaUrl(item.image)} alt={item.name} width="400" height="400" loading="lazy" decoding="async" class="w-full aspect-square object-cover" />
             </div>
             <h3 class="font-sans text-[16px] md:text-[20px] leading-tight md:leading-7 font-semibold text-orange">{getStandardizedDisplayTitle(item)}</h3>
             <div class="flex items-center gap-2 mt-1 flex-wrap">

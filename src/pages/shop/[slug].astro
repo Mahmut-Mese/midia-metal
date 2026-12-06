@@ -16,6 +16,7 @@ import { initialProductSelection, selectedOffer, selectedProductUrl } from '@/li
 import { fetchSettings } from '@/lib/settings';
 import { normalizeMediaUrl } from '@/lib/media';
 import { stripHtml, truncateText, buildBreadcrumbJsonLd, buildProductJsonLd } from '@/lib/seo';
+import { resolveSelectedVariantUnitPrice } from '@/lib/pricing';
 
 const siteUrl = import.meta.env.SITE;
 const API = `${getApiBase()}/v1`;
@@ -60,21 +61,41 @@ const pageDescription = truncateText(stripHtml(rawDescription) || `View details 
 const productUrl = new URL(productPath, siteUrl).href;
 const selection = initialProductSelection(product, Astro.url.search);
 const facts = product?.specifications || {};
-const ratings = (product?.reviews || []).map((row: { rating: number }) => Number(row.rating))
-  .filter((rating: number) => Number.isInteger(rating) && rating >= 1 && rating <= 5);
+const visibleReviews = (product?.reviews || [])
+  .map((row: { rating: number; comment?: string; created_at?: string; customer?: { name?: string } }) => ({
+    rating: Number(row.rating),
+    body: row.comment,
+    author: row.customer?.name,
+    datePublished: row.created_at,
+  }))
+  .filter((review: { rating: number }) => Number.isInteger(review.rating) && review.rating >= 1 && review.rating <= 5);
+const offer = selectedOffer(product || {}, selection);
+// Bulk prices use the same resolver as the basket, so markup and checkout always agree.
+const quantityPrices = offer.price === null ? [] : (Array.isArray(product?.quantity_price_tiers) ? product.quantity_price_tiers : [])
+  .map((tier: { min_quantity: number; max_quantity: number | null }) => ({
+    minQuantity: Number(tier.min_quantity),
+    maxQuantity: tier.max_quantity === null ? null : Number(tier.max_quantity),
+    price: resolveSelectedVariantUnitPrice(product.price, selection, product, Number(tier.min_quantity)),
+  }))
+  .filter((tier: { price: number | null }) => tier.price !== null);
+const absoluteMedia = (value: unknown) => new URL(normalizeMediaUrl(value), siteUrl).href;
+const productImages = [product?.image, ...(Array.isArray(product?.gallery) ? product.gallery : [])]
+  .filter((value) => typeof value === 'string' && value.trim())
+  .map(absoluteMedia);
 const productJsonLd = buildProductJsonLd({
   name: productName,
   description: facts['Specification review'] ? pageDescription : rawDescription || pageDescription,
-  image: product?.image ? new URL(normalizeMediaUrl(product.image), siteUrl).href : undefined,
+  image: productImages[0],
+  images: productImages,
+  quantityPrices,
+  reviews: visibleReviews,
   sku: facts['Merchant SKU'] || undefined,
   mpn: facts.MPN || undefined,
   brand: facts.Manufacturer || facts.Brand || undefined,
   sellerName: siteName,
   url: productUrl,
   offerUrl: selectedProductUrl(productUrl, selection),
-  ...selectedOffer(product || {}, selection),
-  ratingValue: ratings.length ? ratings.reduce((sum: number, rating: number) => sum + rating, 0) / ratings.length : undefined,
-  reviewCount: ratings.length,
+  ...offer,
 });
 
 const breadcrumbJsonLd = buildBreadcrumbJsonLd([
@@ -92,6 +113,8 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
   image={product?.image}
   canonicalPath={productUnavailable ? undefined : productPath}
   noindex={productUnavailable}
+  ogType={productUnavailable ? 'website' : 'product'}
+  productPrice={productUnavailable ? null : offer.price}
   structuredData={productUnavailable ? [] : [productJsonLd, breadcrumbJsonLd]}
 >
   <div class="min-h-screen bg-[#eaf0f3]">

@@ -10,12 +10,13 @@ export const prerender = false;
  */
 import { Image } from 'astro:assets';
 import { fetchPublicPage, fetchPublicList, fetchPublicRecord, PublicApiError, temporarilyUnavailable } from '@/lib/public-api';
-import { sectionHeadings } from '@/lib/public-html';
+import { preparePublicHtml } from '@/lib/public-html';
 import RelatedPages from '@/components/RelatedPages.astro';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import ContentVideos from '@/components/ContentVideos';
 import { getApiBase } from '@/lib/api-base';
 import { buildBreadcrumbJsonLd, buildBlogPostingJsonLd, publicByline } from '@/lib/seo';
+import { normalizeMediaUrl } from '@/lib/media';
 import { fetchSettings } from '@/lib/settings';
 
 const siteUrl = import.meta.env.SITE;
@@ -61,13 +62,13 @@ const byline = publicByline(post.author, publisherName).name;
 const blogPostingJsonLd = buildBlogPostingJsonLd({
   headline: pageTitle,
   description: post?.excerpt,
-  image: post?.image,
+  image: post?.image ? normalizeMediaUrl(post.image) : undefined,
   datePublished: publishedDate,
   dateModified: post?.updated_at || publishedDate,
   authorName: byline,
   url: postUrl,
   publisherName,
-  publisherLogo: new URL(settings.site_logo || '/logo.png', siteUrl).href,
+  publisherLogo: new URL(normalizeMediaUrl(settings.site_logo || '/logo.png'), siteUrl).href,
 });
 ---
 
@@ -77,6 +78,9 @@ const blogPostingJsonLd = buildBlogPostingJsonLd({
   description={pageDescription}
   image={post?.image}
   canonicalPath={`/blog/${slug}`}
+  ogType="article"
+  articlePublishedTime={publishedDate}
+  articleModifiedTime={post?.updated_at || publishedDate}
   structuredData={[
     blogPostingJsonLd,
     buildBreadcrumbJsonLd([
@@ -186,7 +190,7 @@ const blogPostingJsonLd = buildBlogPostingJsonLd({
           {post?.content && (
             <div
               class="prose prose-slate max-w-none text-[15px] leading-8 prose-headings:text-[#10275c] prose-a:text-orange prose-a:no-underline hover:prose-a:underline prose-blockquote:border-orange prose-strong:text-[#10275c] prose-ul:list-disc prose-ol:list-decimal prose-li:my-1"
-              set:html={sectionHeadings(post.content || '')}
+              set:html={preparePublicHtml(post.content || '')}
             />
           )}
 

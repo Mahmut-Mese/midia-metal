@@ -1,16 +1,61 @@
-User-agent: *
-Allow: /
+# Midia Metal crawler rules.
+# Pages also send "noindex, nofollow" until search indexing is enabled for launch.
+# A crawler follows only the most specific group that names it, so every group repeats the private paths.
 
-# Disallow admin and auth pages
+# Search engines and AI answer/search assistants (they cite and link to pages).
+User-agent: Googlebot
+User-agent: Bingbot
+User-agent: Applebot
+User-agent: DuckDuckBot
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: PerplexityBot
+User-agent: Perplexity-User
+User-agent: Claude-SearchBot
+User-agent: Claude-User
+Allow: /
 Disallow: /admin/
+Disallow: /cart
+Disallow: /checkout
+Disallow: /payment
+Disallow: /thank-you
+Disallow: /account
 Disallow: /login
 Disallow: /register
 Disallow: /forgot-password
 Disallow: /reset-password
-Disallow: /account
+
+# AI model-training crawlers. Allowed by default; the owner may change this group to "Disallow: /".
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: CCBot
+Allow: /
+Disallow: /admin/
+Disallow: /cart
 Disallow: /checkout
 Disallow: /payment
 Disallow: /thank-you
+Disallow: /account
+Disallow: /login
+Disallow: /register
+Disallow: /forgot-password
+Disallow: /reset-password
+
+# Everyone else.
+User-agent: *
+Allow: /
+Disallow: /admin/
+Disallow: /cart
+Disallow: /checkout
+Disallow: /payment
+Disallow: /thank-you
+Disallow: /account
+Disallow: /login
+Disallow: /register
+Disallow: /forgot-password
+Disallow: /reset-password
 
 # Sitemap
 Sitemap: https://midiametal.com/sitemap-index.xml

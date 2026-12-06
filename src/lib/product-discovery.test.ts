@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { initialProductSelection, selectedOffer, selectedProductUrl } from "./product-discovery";
 import { buildBlogPostingJsonLd, buildProductJsonLd, publicByline } from "./seo";
 import { resolveServiceSlug } from "./service-destination";
-import { sectionHeadings } from "./public-html";
+import { preparePublicHtml } from "./public-html";
 
 const url = "https://midiametal.com/shop/fixture";
 
@@ -54,8 +54,19 @@ describe("storefront search facts", () => {
     const article = buildBlogPostingJsonLd({ headline: "Worktop guide", url, authorName: "Midia M Metal" });
     expect(article.author).toMatchObject({ "@type": "Organization", "@id": "https://midiametal.com/#organization" });
     expect(publicByline("Alex Smith", "Midia Metal")).toEqual({ "@type": "Person", name: "Alex Smith" });
-    const rich = sectionHeadings('<h1 class="model">GBW 400/4 T120</h1><table><tbody><tr><td>250 mm</td></tr></tbody></table>');
+    const rich = preparePublicHtml('<h1 class="model">GBW 400/4 T120</h1><table><tbody><tr><td>250 mm</td></tr></tbody></table>');
     expect(rich).toContain('<h2 class="model">GBW 400/4 T120</h2>');
     expect(rich).toContain("<td>250 mm</td>");
+  });
+
+  it("serves imported description photos from the current site's uploads", () => {
+    const original = '<p><a href="https://midiametal.com/contact">Contact</a></p>'
+      + '<img src="https://api-test.midiawork.com/storage/uploads/fan.jpg?v=2" alt="Fan">'
+      + '<img src="https://cdn.example.com/photo.jpg" alt="Supplier">';
+    const html = preparePublicHtml(original);
+    expect(html).toContain('src="/storage/uploads/fan.jpg?v=2"');
+    expect(html).toContain('href="https://midiametal.com/contact"');
+    expect(html).toContain('src="https://cdn.example.com/photo.jpg"');
+    expect(preparePublicHtml(html)).toBe(html);
   });
 });

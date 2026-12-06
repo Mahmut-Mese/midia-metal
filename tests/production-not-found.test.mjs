@@ -24,6 +24,11 @@ before(async () => {
     res.writeHead(missing ? 404 : failure ? 500 : 200, { 'Content-Type': 'application/json' });
     if (path.endsWith('/products/115') || path.endsWith('/products/MixedCase-Fan')) {
       res.end(JSON.stringify({ id: 115, slug: 'MixedCase-Fan', name: 'Helios fan', price: 15, specifications: { Manufacturer: 'Helios' } }));
+    } else if (['/api/v1/blog', '/api/v1/products'].includes(path.split('?')[0])) {
+      const page = new URL(path, 'http://localhost').searchParams.get('page') || '1';
+      res.end(JSON.stringify({ data: [{ id: Number(page), slug: page === '1' ? 'first' : null, name: 'Fan', title: 'Guide' }], last_page: 2 }));
+    } else if (path.endsWith('/product-categories') || path.endsWith('/portfolio')) {
+      res.end('[]');
     } else if (path.endsWith('/services/fixture-service')) {
       res.end(JSON.stringify({ slug: 'fixture-service', title: 'Fabrication', content: '<p>Workshop</p>' }));
     } else {
@@ -63,7 +68,8 @@ const { title, noindex } = Astro.props;
   await writeFile(join(fixture, 'src', 'components', 'ContentVideos.tsx'), 'export default function ContentVideos(){return null}');
   await writeFile(join(fixture, 'src', 'service-content.css'), '');
   await writeFile(join(fixture, 'src', 'pages', 'shop', '[slug].astro'), await readFile(join(root, 'src', 'pages', 'shop', '[slug].astro')));
-  for (const name of ['api-base.ts', 'public-api.ts', 'pricing.ts', 'variants.ts', 'dimensions.ts', 'seo.ts', 'product-discovery.ts', 'stock.ts', 'settings.ts', 'media.ts', 'service-content-layout.ts', 'public-html.ts']) {
+  await writeFile(join(fixture, 'src', 'pages', 'llms.txt.ts'), await readFile(join(root, 'src', 'pages', 'llms.txt.ts')));
+  for (const name of ['api-base.ts', 'public-api.ts', 'pricing.ts', 'variants.ts', 'dimensions.ts', 'seo.ts', 'product-discovery.ts', 'stock.ts', 'settings.ts', 'media.ts', 'contact-map.ts', 'service-content-layout.ts', 'public-html.ts']) {
     await writeFile(join(fixture, 'src', 'lib', name), await readFile(join(root, 'src', 'lib', name)));
   }
   await writeFile(join(fixture, 'src', 'islands', 'ProductDetailIsland.tsx'), `import React from 'react'; export default function ProductDetailIsland({initialProduct}) { return <h1>{initialProduct.name}</h1>; }`);
@@ -122,6 +128,17 @@ test('production product page survives one temporary upstream failure', async ()
   assert.equal(response.status, 200);
   assert.match(await response.text(), /Fixture product/);
   assert.equal(upstreamRequests.get('/api/v1/products/qa-fails-once'), 2);
+});
+
+test('llms.txt includes later catalogue pages and uses the configured site origin', async () => {
+  const response = await fetch(`${origin}/llms.txt`);
+  assert.equal(response.status, 200);
+  const text = await response.text();
+  for (const section of ['shop', 'blog']) {
+    for (const key of ['first', '2']) assert.ok(text.includes(`(https://test.example/${section}/${key})`));
+  }
+  assert.equal(upstreamRequests.get('/api/v1/products?per_page=500&page=2'), 1);
+  assert.equal(upstreamRequests.get('/api/v1/blog?page=2'), 1);
 });
 
 test('production product page preserves the product when related products fail', async () => {

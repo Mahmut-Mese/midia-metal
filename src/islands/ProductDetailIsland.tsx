@@ -1,4 +1,4 @@
-import { sectionHeadings } from "@/lib/public-html";
+import { preparePublicHtml } from "@/lib/public-html";
 import { initialProductSelection, selectedProductUrl } from "@/lib/product-discovery";
 import {
   Heart,
@@ -334,7 +334,7 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
   const shareOrigin = isHydrated ? window.location.origin : import.meta.env.SITE || 'https://midiametal.com';
   const shareUrl = selectedProductUrl(new URL(`/shop/${encodeURIComponent(product?.slug || id)}`, shareOrigin).href, selectedVariants);
   const shareText = encodeURIComponent(`${product?.name || "Product"} | Midia Metal`);
-  const description = useMemo(() => sectionHeadings((product?.description || "").trim()), [product?.description]);
+  const description = useMemo(() => preparePublicHtml((product?.description || "").trim()), [product?.description]);
   const descriptionHasHtml = /<\/?[a-z][\s\S]*>/i.test(description);
   const descriptionHasTable = /<table[\s>]/i.test(description);
   const hasEditorial = hasProductEditorial(description);

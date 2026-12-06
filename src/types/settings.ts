@@ -3,9 +3,9 @@
 // Matches backend: SiteSetting model, HeroSlide
 // ---------------------------------------------------------------------------
 
-/** A single site setting row from the `site_settings` table. */
+/** A persisted site setting or an optional default that has yet to be saved. */
 export interface SiteSetting {
-  id: number;
+  id?: number;
   key: string;
   value: string;
   type: string;
