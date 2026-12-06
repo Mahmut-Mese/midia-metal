@@ -19,7 +19,12 @@ class SitemapController extends Controller
                 if (! $record->slug && $model === ProductCategory::class) {
                     continue;
                 }
-                $entries[] = ['path' => $prefix.rawurlencode($record->slug ?: $record->id), 'lastmod' => $record->updated_at?->toAtomString()];
+                // A stock administration, sorting or private project edit can change updated_at
+                // without changing these public pages. Only publish dates tied to editorial content.
+                $entries[] = [
+                    'path' => $prefix.rawurlencode($record->slug ?: $record->id),
+                    'lastmod' => $model === BlogPost::class ? $record->updated_at?->toAtomString() : null,
+                ];
             }
         }
 

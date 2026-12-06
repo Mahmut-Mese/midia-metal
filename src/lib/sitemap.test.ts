@@ -2,7 +2,7 @@ import type { APIContext } from 'astro';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GET } from '../pages/sitemap-content.xml';
 
-const context = { site: new URL('https://midiammetal.com') } as APIContext;
+const context = { site: new URL('https://midiametal.com') } as APIContext;
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('live content sitemap', () => {
@@ -17,7 +17,7 @@ describe('live content sitemap', () => {
     expect(response.status).toBe(200);
     const xml = new DOMParser().parseFromString(await response.text(), 'application/xml');
     expect(xml.querySelector('parsererror')).toBeNull();
-    expect([...xml.querySelectorAll('loc')].map(node => node.textContent)).toEqual(['https://midiammetal.com/shop/fan', 'https://midiammetal.com/blog/a&b']);
+    expect([...xml.querySelectorAll('loc')].map(node => node.textContent)).toEqual(['https://midiametal.com/shop/fan', 'https://midiametal.com/blog/a&b']);
     expect(xml.querySelectorAll('lastmod')).toHaveLength(1);
   });
 

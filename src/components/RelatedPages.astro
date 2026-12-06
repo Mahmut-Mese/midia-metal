@@ -1,0 +1,16 @@
+---
+import { relatedPages } from "@/lib/related-pages";
+const path = Astro.props.path;
+const links = relatedPages(path);
+if (path === '/blog/commercial-kitchen-canopies-ductwork') {
+  links.push({ href: 'https://www.hse.gov.uk/pubns/cais10.htm', label: 'HSE guidance on ventilation in catering kitchens' });
+}
+if (path === '/shop/category/stainless-steel-sheets' || path === '/shop/category/stainless-steel-sheet-430-grade') {
+  links.push({ href: 'https://bssa.org.uk/bssa_articles/selection-of-stainless-steels-for-the-food-processing-industries/', label: 'Stainless steel selection guidance from the BSSA' });
+}
+---
+{links.length > 0 && <nav aria-label="Related pages" class="container mx-auto px-4 lg:px-8 py-8">
+  <ul class="flex flex-wrap gap-x-8 gap-y-3">
+    {links.map(link => <li><a class="text-primary underline underline-offset-4 hover:text-orange" href={link.href}>{link.label}</a></li>)}
+  </ul>
+</nav>}

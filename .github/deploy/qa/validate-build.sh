@@ -24,6 +24,10 @@ for file in "${admin_css[@]}"; do
 done
 
 test -f "$DIST_DIR/server/entry.mjs"
+grep -Fxq 'Sitemap: https://test.midiametal.com/sitemap-index.xml' "$DIST_DIR/client/robots.txt" || {
+  echo '::error::QA robots.txt must advertise the QA sitemap.'
+  exit 1
+}
 # These content pages now use SSR; older builds may still prerender them.
 for page in services blog portfolio; do
   if [[ ! -f "$DIST_DIR/server/pages/$page.astro.mjs" && ! -f "$DIST_DIR/client/$page/index.html" ]]; then

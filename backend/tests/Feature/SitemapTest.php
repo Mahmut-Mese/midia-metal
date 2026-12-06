@@ -21,6 +21,7 @@ class SitemapTest extends TestCase
         $entries = $this->getJson('/api/v1/sitemap')->assertOk()->json();
         $this->assertEqualsCanonicalizing(['/shop/fan', '/shop/category/fans', '/services/service'], array_column($entries, 'path'));
         $this->assertSame(['path', 'lastmod'], array_keys($entries[0]));
+        $this->assertNull(collect($entries)->firstWhere('path', '/shop/fan')['lastmod']);
         $product->update(['active' => false]);
         $this->getJson('/api/v1/sitemap')->assertOk()->assertJsonMissing(['path' => '/shop/fan']);
     }

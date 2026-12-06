@@ -50,6 +50,8 @@ const compress = compression({
 });
 
 const server = createServer((req, res) => {
+  // Keep every response out of search, including files served before middleware.
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   compress(req, res, () => {
     astroHandler(req, res);
   });

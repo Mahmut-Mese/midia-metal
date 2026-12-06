@@ -17,12 +17,18 @@ before(async () => {
     const path = req.url;
     const attempts = (upstreamRequests.get(path) || 0) + 1;
     upstreamRequests.set(path, attempts);
-    const missing = path.includes('qa-missing-product');
+    const missing = path.includes('qa-missing-product') || path.endsWith('/missing-service');
     const failure = path.includes('qa-unavailable')
       || (path.includes('qa-fails-once') && attempts === 1 && !path.endsWith('/related'))
       || (path.includes('qa-related-failure') && path.endsWith('/related'));
     res.writeHead(missing ? 404 : failure ? 500 : 200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(missing || failure ? {} : path.endsWith('/related') ? [] : { id: 51, name: 'Fixture product', price: 12.5 }));
+    if (path.endsWith('/products/115') || path.endsWith('/products/MixedCase-Fan')) {
+      res.end(JSON.stringify({ id: 115, slug: 'MixedCase-Fan', name: 'Helios fan', price: 15, specifications: { Manufacturer: 'Helios' } }));
+    } else if (path.endsWith('/services/fixture-service')) {
+      res.end(JSON.stringify({ slug: 'fixture-service', title: 'Fabrication', content: '<p>Workshop</p>' }));
+    } else {
+      res.end(JSON.stringify(missing || failure ? {} : path.endsWith('/related') || path.endsWith('/settings') || path.endsWith('/services') ? [] : { id: 51, name: 'Fixture product', price: 12.5 }));
+    }
   });
   await new Promise(resolveReady => upstream.listen(0, '127.0.0.1', resolveReady));
   const output = join(root, 'output', 'e2e');
@@ -50,8 +56,14 @@ const { title, noindex } = Astro.props;
 ---
 <html lang="en"><head><title>{title}</title>{noindex && <meta name="robots" content="noindex, nofollow" />}</head><body><slot /></body></html>
 `);
+  await mkdir(join(fixture, 'src', 'pages', 'services'), { recursive: true });
+  await mkdir(join(fixture, 'src', 'components'), { recursive: true });
+  await writeFile(join(fixture, 'src', 'pages', 'services', '[slug].astro'), await readFile(join(root, 'src', 'pages', 'services', '[slug].astro')));
+  await writeFile(join(fixture, 'src', 'components', 'RelatedPages.astro'), '');
+  await writeFile(join(fixture, 'src', 'components', 'ContentVideos.tsx'), 'export default function ContentVideos(){return null}');
+  await writeFile(join(fixture, 'src', 'service-content.css'), '');
   await writeFile(join(fixture, 'src', 'pages', 'shop', '[slug].astro'), await readFile(join(root, 'src', 'pages', 'shop', '[slug].astro')));
-  for (const name of ['api-base.ts', 'public-api.ts', 'pricing.ts', 'variants.ts', 'dimensions.ts', 'seo.ts']) {
+  for (const name of ['api-base.ts', 'public-api.ts', 'pricing.ts', 'variants.ts', 'dimensions.ts', 'seo.ts', 'product-discovery.ts', 'stock.ts', 'settings.ts', 'media.ts', 'service-content-layout.ts', 'public-html.ts']) {
     await writeFile(join(fixture, 'src', 'lib', name), await readFile(join(root, 'src', 'lib', name)));
   }
   await writeFile(join(fixture, 'src', 'islands', 'ProductDetailIsland.tsx'), `import React from 'react'; export default function ProductDetailIsland({initialProduct}) { return <h1>{initialProduct.name}</h1>; }`);
@@ -129,4 +141,21 @@ test('persistent upstream failure returns a useful non-cacheable 503, not a miss
   assert.match(html, /Try again/);
   assert.match(html, /noindex, nofollow/);
   assert.equal(upstreamRequests.get('/api/v1/products/qa-unavailable'), 3);
+});
+
+test('numeric product aliases redirect directly to the mixed-case slug and preserve option parameters', async () => {
+  const response = await fetch(`${origin}/shop/115?option.Size=large`, { redirect: 'manual' });
+  assert.equal(response.status, 301);
+  assert.equal(new URL(response.headers.get('location'), origin).pathname, '/shop/MixedCase-Fan');
+  assert.equal(new URL(response.headers.get('location'), origin).search, '?option.Size=large');
+  assert.equal((await fetch(`${origin}/shop/MixedCase-Fan`)).status, 200);
+});
+
+test('service detail distinguishes successful, missing and temporarily unavailable records', async () => {
+  assert.equal((await fetch(`${origin}/services/fixture-service`)).status, 200);
+  assert.equal((await fetch(`${origin}/services/missing-service`, { redirect: 'manual' })).status, 404);
+  const unavailable = await fetch(`${origin}/services/qa-unavailable`, { redirect: 'manual' });
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers.get('cache-control'), 'no-store');
+  assert.match(await unavailable.text(), /noindex, nofollow/);
 });

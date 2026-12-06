@@ -6,57 +6,57 @@ export const prerender = false;
  * Server-rendered: fetches fresh portfolio data on every request.
  * No getStaticPaths — the slug comes from the URL at request time.
  */
+import { fetchPublicList, fetchPublicRecord, PublicApiError, temporarilyUnavailable } from '@/lib/public-api';
+import { sectionHeadings } from '@/lib/public-html';
+import RelatedPages from '@/components/RelatedPages.astro';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import ContentVideos from '@/components/ContentVideos';
 import { Image } from 'astro:assets';
 import { getApiBase } from '@/lib/api-base';
-import { buildBreadcrumbJsonLd } from '@/lib/seo';
+import { buildBreadcrumbJsonLd, stripHtml, truncateText } from '@/lib/seo';
 import portfolioImageAlt from '@/data/portfolio-image-alt.json';
 import '@/content-sections.css';
 
 const siteUrl = import.meta.env.SITE;
 const API = `${getApiBase()}/v1`;
 const imageAltByUrl: Record<string, string> = portfolioImageAlt;
+const galleryAlt = (url: string, fallback: string) => {
+  try { return imageAltByUrl[new URL(url, siteUrl).pathname] || fallback; }
+  catch { return fallback; }
+};
 
 const { slug } = Astro.params;
 
 // Cache headers: CDN caches for 10 min
 Astro.response.headers.set('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=3600');
 
-// Fetch project detail at request time
-let project: any = null;
-let related: any[] = [];
-
+let project;
 try {
-  const detailRes = await fetch(`${API}/portfolio/${slug}`);
-  if (detailRes.ok) {
-    project = await detailRes.json();
-  }
-
-  // Fetch related projects from same category
-  if (project?.portfolio_category?.slug) {
-    const relRes = await fetch(`${API}/portfolio?category=${project.portfolio_category.slug}`);
-    if (relRes.ok) {
-      const relData = await relRes.json();
-      related = (relData || []).filter((p: any) => p.slug !== slug).slice(0, 3);
-    }
-  }
-} catch (e) {
-  console.error('Failed to fetch portfolio data:', e);
+  project = await fetchPublicRecord(`${API}/portfolio/${encodeURIComponent(slug!)}`);
+} catch (error) {
+  if (error instanceof PublicApiError && error.status === 404) return Astro.rewrite('/404');
+  return temporarilyUnavailable();
 }
-
-// 404 if project not found
-if (!project) {
-  return Astro.redirect('/404');
-}
+if (project.slug && project.slug !== slug) return Astro.redirect(`/portfolio/${encodeURIComponent(project.slug)}` + Astro.url.search, 301);
+const neighbours = project.portfolio_category?.slug
+  ? await fetchPublicList(`${API}/portfolio?category=${encodeURIComponent(project.portfolio_category.slug)}`).catch(() => [])
+  : [];
+const related = neighbours.filter(row => row.slug !== slug).slice(0, 3);
 const hasStructuredDescription = typeof project.description_html === 'string' && !!project.description_html.trim();
 ---
 
 <BaseLayout
   title={project?.title || 'Project'}
-  description={`${project?.title || 'Project'} - A portfolio project by Midia M Metal showcasing our commercial kitchen and fabrication work.`}
+  description={truncateText(stripHtml(project.description || project.description_html || project.title), 155)}
+  image={project.image}
   canonicalPath={`/portfolio/${slug}`}
-  structuredData={[buildBreadcrumbJsonLd([
+  structuredData={[{
+    "@context": "https://schema.org", "@type": "CreativeWork",
+    "@id": `${siteUrl}/portfolio/${slug}#project`, url: `${siteUrl}/portfolio/${slug}`,
+    name: project.title, description: truncateText(stripHtml(project.description || ""), 300),
+    ...(project.image ? { image: new URL(project.image, siteUrl).href } : {}),
+    creator: { "@id": new URL("/#organization", siteUrl).href },
+  }, buildBreadcrumbJsonLd([
     { name: 'Home', url: `${siteUrl}/` },
     { name: 'Portfolio', url: `${siteUrl}/portfolio` },
     { name: project?.title || 'Project', url: `${siteUrl}/portfolio/${slug}` },
@@ -68,7 +68,7 @@ const hasStructuredDescription = typeof project.description_html === 'string' &&
         <section class="container mx-auto px-4 lg:px-8 pt-16 md:pt-24 pb-14 md:pb-20">
           <div class="grid grid-cols-1 xl:grid-cols-[minmax(0,68fr)_minmax(0,32fr)] gap-8 xl:gap-10 items-start [&>*]:min-w-0 [overflow-wrap:anywhere]" data-portfolio-overview="">
             <div>
-              <Image src={project.image} alt={imageAltByUrl[project.image] || project.title} width={800} height={600} loading="eager" decoding="async" class="w-full h-auto md:h-[520px] object-contain bg-[#f4f5f7]" />
+              <Image src={project.image} alt={galleryAlt(project.image, project.title)} width={800} height={600} loading="eager" decoding="async" class="w-full h-auto md:h-[520px] object-contain bg-[#f4f5f7]" />
 
               <p class="mt-8 text-[10px] font-bold uppercase tracking-[0.22em] text-muted-foreground">{project.portfolio_category?.name || "Uncategorized"}</p>
               <h1 class="font-sans text-[42px] md:text-[58px] leading-[0.95] font-semibold text-[#10275c] mt-3 mb-6">{project.title}</h1>
@@ -82,7 +82,7 @@ const hasStructuredDescription = typeof project.description_html === 'string' &&
               {!hasStructuredDescription && project.gallery && project.gallery.length > 0 && (
                 <div class={`grid grid-cols-1 ${project.gallery.length >= 2 ? 'md:grid-cols-2' : ''} gap-4 mb-8`}>
                   {project.gallery.map((imgUrl: string, index: number) => (
-                    <Image src={imgUrl} alt={imageAltByUrl[imgUrl] || `${project.title} - additional project view ${index + 1}`} width={600} height={400} loading="lazy" decoding="async" class="w-full h-auto md:h-[280px] object-contain bg-[#f4f5f7]" />
+                    <Image src={imgUrl} alt={galleryAlt(imgUrl, `${project.title} – view ${index + 1}`)} width={600} height={400} loading="lazy" decoding="async" class="w-full h-auto md:h-[280px] object-contain bg-[#f4f5f7]" />
                   ))}
                 </div>
               )}
@@ -136,11 +136,11 @@ const hasStructuredDescription = typeof project.description_html === 'string' &&
           </div>
 
           {hasStructuredDescription && <div class="mt-8 md:mt-12 min-w-0" data-portfolio-content="structured">
-            <div class="section-content service-rich-content prose prose-slate max-w-none" set:html={project.description_html} />
+            <div class="section-content service-rich-content prose prose-slate max-w-none" set:html={sectionHeadings(project.description_html || '')} />
             {project.gallery && project.gallery.length > 0 && (
               <div class={`mt-8 grid grid-cols-1 ${project.gallery.length >= 2 ? 'md:grid-cols-2' : ''} gap-4`} data-portfolio-gallery="structured">
                 {project.gallery.map((imgUrl: string, index: number) => (
-                  <Image src={imgUrl} alt={imageAltByUrl[imgUrl] || `${project.title} - additional project view ${index + 1}`} width={800} height={530} loading="lazy" decoding="async" class="w-full h-auto md:h-[360px] object-contain bg-[#f4f5f7]" />
+                  <Image src={imgUrl} alt={galleryAlt(imgUrl, `${project.title} – view ${index + 1}`)} width={800} height={530} loading="lazy" decoding="async" class="w-full h-auto md:h-[360px] object-contain bg-[#f4f5f7]" />
                 ))}
               </div>
             )}
@@ -174,4 +174,5 @@ const hasStructuredDescription = typeof project.description_html === 'string' &&
       </section>
     )}
   </div>
+  <RelatedPages path={`/portfolio/${slug}`} />
 </BaseLayout>

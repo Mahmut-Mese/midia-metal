@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\BlogPost;
+use App\Support\PublicCatalogueRecord;
 use Illuminate\Http\Request;
 
 class BlogController extends Controller
@@ -29,9 +30,7 @@ class BlogController extends Controller
 
     public function show($slug)
     {
-        $post = BlogPost::where('active', true)
-            ->where(fn ($q) => $q->where('slug', $slug)->orWhere('id', $slug))
-            ->firstOrFail();
+        $post = PublicCatalogueRecord::find(BlogPost::query(), (string) $slug);
 
         return response()->json($post);
     }

@@ -63,3 +63,33 @@ export async function fetchPublicJson<T = unknown>(url: string, options: PublicG
   }
   throw new Error('Public API request failed.');
 }
+
+/** A failed primary read must stay retryable, including on hosts with page caching. */
+export function temporarilyUnavailable() {
+  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow">
+<title>Temporarily unavailable | Midia Metal</title></head><body><main>
+<h1>This page is temporarily unavailable.</h1><p>Please try again shortly.</p>
+<p><a href="/">Home</a> · <a href="/contact">Contact Midia Metal</a></p></main></body></html>`, {
+    status: 503,
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Retry-After": "30", "X-Robots-Tag": "noindex, nofollow" },
+  });
+}
+
+export async function fetchPublicRecord<T extends { id?: string | number; slug?: string } = Record<string, any>>(url: string): Promise<T> {
+  const record = await fetchPublicJson<T>(url);
+  if (!record || typeof record !== "object" || Array.isArray(record) || (!record.id && !record.slug)) throw new Error("Invalid public record");
+  return record;
+}
+
+export async function fetchPublicList<T = any>(url: string): Promise<T[]> {
+  const rows = await fetchPublicJson<T[]>(url);
+  if (!Array.isArray(rows)) throw new Error("Invalid public list");
+  return rows;
+}
+
+export async function fetchPublicPage<T = any>(url: string) {
+  const result = await fetchPublicJson<{ data: T[]; last_page: number; total: number; from?: number; to?: number }>(url);
+  if (!result || !Array.isArray(result.data)) throw new Error("Invalid public page");
+  return result;
+}

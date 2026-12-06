@@ -7,8 +7,12 @@ export const prerender = false;
  * No getStaticPaths — the slug comes from the URL at request time.
  */
 import '@/service-content.css';
+import { fetchPublicList, fetchPublicRecord, PublicApiError, temporarilyUnavailable } from '@/lib/public-api';
+import { sectionHeadings } from '@/lib/public-html';
+import RelatedPages from '@/components/RelatedPages.astro';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import ContentVideos from '@/components/ContentVideos';
+import { fetchSettings } from '@/lib/settings';
 import { getApiBase } from '@/lib/api-base';
 import { buildBreadcrumbJsonLd, buildServiceJsonLd } from '@/lib/seo';
 import { serviceContentLayout } from '@/lib/service-content-layout';
@@ -18,38 +22,27 @@ const API = `${getApiBase()}/v1`;
 
 const { slug } = Astro.params;
 
-// Fetch service detail + settings in parallel at request time
-let service: any = null;
-let services: any[] = [];
-let settings: Record<string, string> = {};
-
+let service;
+let services;
+let settings;
 try {
-  const [serviceRes, settingsRes, servicesRes] = await Promise.all([
-    fetch(`${API}/services/${slug}`).then(r => r.ok ? r.json() : null),
-    fetch(`${API}/settings`).then(r => r.ok ? r.json() : []),
-    fetch(`${API}/services`).then(r => r.ok ? r.json() : []),
+  [service, services, settings] = await Promise.all([
+    fetchPublicRecord(`${API}/services/${encodeURIComponent(slug!)}`),
+    fetchPublicList(`${API}/services`).catch(() => []),
+    fetchSettings(),
   ]);
-  service = serviceRes;
-  services = servicesRes || [];
-  (settingsRes || []).forEach((s: any) => {
-    settings[s.key] = s.value;
-  });
-} catch (err) {
-  console.error('Failed to fetch service data:', err);
+} catch (error) {
+  if (error instanceof PublicApiError && error.status === 404) return Astro.rewrite('/404');
+  return temporarilyUnavailable();
 }
-
-// 404 if service not found
-if (!service) {
-  return Astro.redirect('/404');
-}
-
+if (service.slug && service.slug !== slug) return Astro.redirect(`/services/${encodeURIComponent(service.slug)}` + Astro.url.search, 301);
 const t = (key: string, def = '') => settings[key] || def;
 const contactPhone = t('contact_phone');
 const contentLayout = serviceContentLayout(service.content);
 
 // Handle missing service (shouldn't happen with SSR redirect above, but be safe)
 const pageTitle = service?.title || 'Service';
-const pageDescription = service?.excerpt || `${pageTitle} service from Midia M Metal - commercial kitchen ventilation and stainless steel fabrication.`;
+const pageDescription = service?.excerpt || `${pageTitle} service from Midia Metal - commercial kitchen ventilation and stainless steel fabrication.`;
 
 // Cache headers: CDN caches for 10 min
 Astro.response.headers.set('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=3600');
@@ -58,6 +51,7 @@ Astro.response.headers.set('Cache-Control', 'public, s-maxage=600, stale-while-r
 const serviceUrl = `${siteUrl}/services/${slug}`;
 const serviceJsonLd = buildServiceJsonLd({
   name: pageTitle,
+  providerName: settings.site_name || 'Midia Metal',
   description: service?.excerpt || service?.content,
   image: service?.image,
   url: serviceUrl,
@@ -65,6 +59,7 @@ const serviceJsonLd = buildServiceJsonLd({
 ---
 
 <BaseLayout
+  settings={settings}
   title={pageTitle}
   description={pageDescription}
   image={service?.image}
@@ -163,10 +158,10 @@ const serviceJsonLd = buildServiceJsonLd({
 
     <article aria-label={pageTitle} data-service-content-layout={contentLayout}>
       {contentLayout !== 'legacy' ? (
-        <div class:list={['service-rich-content', contentLayout === 'sections' && 'max-w-[1248px] mx-auto px-6 py-14']} set:html={service.content} />
+        <div class:list={['service-rich-content', contentLayout === 'sections' && 'max-w-[1248px] mx-auto px-6 py-14']} set:html={sectionHeadings(service.content || '')} />
       ) : (
         <div class="max-w-[1248px] mx-auto px-6 py-14 grid md:grid-cols-2 gap-10 items-start">
-          <div class="prose prose-slate max-w-none prose-headings:text-primary" set:html={service.content || ''} />
+          <div class="prose prose-slate max-w-none prose-headings:text-primary" set:html={sectionHeadings(service.content || '')} />
           {service.image && <img src={service.image} alt={service.title} width="800" height="600" class="w-full h-auto max-h-[540px] object-contain" />}
         </div>
       )}
@@ -206,4 +201,5 @@ const serviceJsonLd = buildServiceJsonLd({
       </div>
     </section>
   </div>
+  <RelatedPages path={`/services/${slug}`} />
 </BaseLayout>

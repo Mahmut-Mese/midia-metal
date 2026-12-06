@@ -9,6 +9,7 @@ export const prerender = false;
  *   2. Render CTA banner as pure Astro HTML
  *   3. Mount PortfolioFilter island for interactive category filtering + project grid
  */
+import { fetchPublicList, temporarilyUnavailable } from '@/lib/public-api';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import PortfolioFilter from '@/islands/PortfolioFilter';
 import { getApiBase } from '@/lib/api-base';
@@ -27,8 +28,8 @@ let projects: any[] = [];
 
 try {
   const [catsRes, projRes] = await Promise.all([
-    fetch(`${API_BASE}/v1/portfolio/categories`).then(r => r.ok ? r.json() : []),
-    fetch(`${API_BASE}/v1/portfolio`).then(r => r.ok ? r.json() : []),
+    fetchPublicList(`${API_BASE}/v1/portfolio/categories`).catch(() => []),
+    fetchPublicList(`${API_BASE}/v1/portfolio`),
   ]);
   categories = catsRes || [];
   projects = (Array.isArray(projRes) ? projRes : []).map(({ description, ...project }: any) => ({
@@ -36,7 +37,7 @@ try {
     excerpt: portfolioExcerpt(description),
   }));
 } catch (err) {
-  console.error('Failed to load portfolio data on request:', err);
+  return temporarilyUnavailable();
 }
 
 const t = (key: string, def: string) => settings[key] || def;
@@ -46,7 +47,7 @@ const portfolioUrl = `${siteUrl}/portfolio`;
 const itemListJsonLd = projects.length > 0
   ? buildItemListJsonLd({
       name: 'Portfolio',
-      description: 'Recent commercial kitchen and fabrication projects by Midia M Metal.',
+      description: 'Recent commercial kitchen and fabrication projects by Midia Metal.',
       url: portfolioUrl,
       items: projects.map((p: any) => ({
         url: `${siteUrl}/portfolio/${p.slug}`,
@@ -57,8 +58,9 @@ const itemListJsonLd = projects.length > 0
 ---
 
 <BaseLayout
+  settings={settings}
   title={getPageTitle(settings, undefined, 'Portfolio')}
-  description={getPageDescription(settings, undefined, 'View recent commercial kitchen ventilation, stainless steel fabrication, canopy installation, and custom metalwork projects completed by Midia M Metal.')}
+  description={getPageDescription(settings, undefined, 'View recent commercial kitchen ventilation, stainless steel fabrication, canopy installation, and custom metalwork projects completed by Midia Metal.')}
   canonicalPath="/portfolio"
   structuredData={[
     buildBreadcrumbJsonLd([

@@ -5,6 +5,7 @@
  * Filters and product grid render from URL params on the server so the first
  * visit paints complete HTML immediately without waiting for the Shop island.
  */
+import { fetchPublicPage, fetchPublicList, temporarilyUnavailable } from '@/lib/public-api';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { getApiBase } from '@/lib/api-base';
 import { fetchSettings, getPageTitle, getPageDescription } from '@/lib/settings';
@@ -55,24 +56,22 @@ try {
   if (inStockOnly) query.set('in_stock', '1');
   const queryStr = query.toString();
 
-  const fetchWithTimeout = (url: string, timeoutMs = 10000) => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    return fetch(url, { signal: controller.signal, cache: 'no-store' }).finally(() => clearTimeout(timer));
-  };
-
-  const [productsRes, catsRes, tagsRes] = await Promise.all([
-    fetchWithTimeout(`${API}/products${queryStr ? `?${queryStr}` : ''}`).then((r) => r.ok ? r.json() : { data: [] }),
-    fetchWithTimeout(`${API}/product-categories`).then((r) => r.ok ? r.json() : []),
-    fetchWithTimeout(`${API}/products/tags`).then((r) => r.ok ? r.json() : []),
+  const [firstPage, catsRes, tagsRes] = await Promise.all([
+    fetchPublicPage(`${API}/products?${queryStr}`),
+    fetchPublicList(`${API}/product-categories`).catch(() => []),
+    fetchPublicList(`${API}/products/tags`).catch(() => []),
   ]);
-
-  products = productsRes.data || [];
-  categories = (Array.isArray(catsRes) ? catsRes : catsRes.data || [])
+  products = firstPage.data;
+  // Filters and sorting operate on the entire result set, including catalogues over 500 items.
+  for (let page = 2; page <= firstPage.last_page; page++) {
+    const next = await fetchPublicPage(`${API}/products?${queryStr}&page=${page}`);
+    products = products.concat(next.data);
+  }
+  categories = catsRes
     .filter((category: any) => Number(category.products_count) > 0);
   tags = Array.isArray(tagsRes) ? tagsRes : [];
 } catch (e) {
-  console.error(`[shop] Failed to fetch shop data from ${API}:`, e);
+  return temporarilyUnavailable();
 }
 
 let filteredProducts = products;
@@ -111,13 +110,27 @@ const hasActiveSidebarFilters = Boolean(
   priceFilter.active
 );
 
-const shopUrl = `${siteUrl}/shop`;
+// Preserve the existing progressively disclosed grid, with addressable sections for larger catalogues.
+const pageSize = 100;
+const requestedPage = Number(searchParams.get('page') || 1);
+const pageNumber = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+const pageCount = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
+const pagePath = (page: number) => {
+  const params = new URLSearchParams(searchParams);
+  params.delete('page');
+  if (page > 1) params.set('page', String(page));
+  return params.size ? `/shop?${params}` : '/shop';
+};
+if (pageNumber > pageCount) return Astro.redirect(pagePath(pageCount));
+filteredProducts = filteredProducts.slice((pageNumber - 1) * pageSize, pageNumber * pageSize);
+const canonicalPath = pageNumber > 1 && !hasActiveSidebarFilters && !searchParam ? `/shop?page=${pageNumber}` : '/shop';
+const shopUrl = `${siteUrl}${canonicalPath}`;
 const itemListJsonLd = filteredProducts.length > 0
   ? buildItemListJsonLd({
       name: 'Shop',
       description: pageDescription,
       url: shopUrl,
-      items: filteredProducts.slice(0, 50).map((p: any) => ({
+      items: filteredProducts.map((p: any) => ({
         url: `${siteUrl}/shop/${p.slug || p.id}`,
         name: p.name,
       })),
@@ -134,11 +147,13 @@ const initialVisibleProducts = Math.min(INITIAL_VISIBLE_COUNT, filteredProducts.
 ---
 
 <BaseLayout
-  title={pageTitle}
+  settings={settings}
+  title={pageNumber > 1 ? `${pageTitle} – Page ${pageNumber}` : pageTitle}
   description={pageDescription}
-  canonicalPath="/shop"
+  canonicalPath={canonicalPath}
   structuredData={[breadcrumbJsonLd, ...(itemListJsonLd ? [itemListJsonLd] : [])]}
 >
+  <noscript><style is:inline>[data-product-card] { display: block !important } [data-shop-pagination] { display: none }</style></noscript>
   <div class="min-h-screen bg-[#eaf0f3]">
     <h1 class="container mx-auto px-4 lg:px-8 pt-8 font-sans text-3xl font-semibold text-primary">Shop</h1>
     <form
@@ -309,6 +324,11 @@ const initialVisibleProducts = Math.min(INITIAL_VISIBLE_COUNT, filteredProducts.
       </div>
     </form>
   </div>
+  {pageCount > 1 && <nav aria-label="Catalogue pages" class="container mx-auto px-6 pb-10 flex gap-5">
+    {pageNumber > 1 && <a class="underline" rel="prev" href={pagePath(pageNumber - 1)}>Previous page</a>}
+    <span>Page {pageNumber} of {pageCount}</span>
+    {pageNumber < pageCount && <a class="underline" rel="next" href={pagePath(pageNumber + 1)}>Next page</a>}
+  </nav>}
 </BaseLayout>
 
 <script>

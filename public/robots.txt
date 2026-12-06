@@ -13,4 +13,4 @@ Disallow: /payment
 Disallow: /thank-you
 
 # Sitemap
-Sitemap: https://midiammetal.com/sitemap-index.xml
+Sitemap: https://midiametal.com/sitemap-index.xml

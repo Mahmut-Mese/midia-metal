@@ -1,0 +1,820 @@
+{
+  "products": [
+    {
+      "id": 100,
+      "slug": "helios-motor-fan-sX4v",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Helios"
+        }
+      }
+    },
+    {
+      "id": 103,
+      "slug": "flakt-woods-500mm-heavy-duty-long-cased-axial-extract-fan-bXgc",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 104,
+      "slug": "flakt-woods-450mm-long-cased-axial-flow-fan-wj461466-GvXT",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 105,
+      "slug": "flakt-woods-400mm-long-cased-axial-extract-fan-single-phase-r4A9",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 106,
+      "slug": "helios-gbd-63043-630mm-insulated-gigabox-centrifugal-extract-fan-3-phase-MR8S",
+      "attributes": {
+        "name": {
+          "was": "04bf26d2f490d9ca5335fca0aafecffac8df583074ce6eb74127d88d9e24e2b8",
+          "set": "Helios GBD 630/4/3 GigaBox centrifugal extract fan"
+        },
+        "description": {
+          "was": "d1bb253f86449097d62f5f189dcf2ca05412ce69f1511e7962f1b145e10d3f08",
+          "set": "<p>Send the complete GBD 630/4/3 nameplate reference for confirmation of the required fan version and operating rating.</p>",
+          "qa": {
+            "was": "a6d47a1d8fe87db9aff8be444747a0c2a6eb71936734fb2633649a92d148fde9"
+          }
+        }
+      },
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Helios"
+        },
+        "Specification review": {
+          "was": null,
+          "set": "Please confirm the manufacturer article and temperature designation for this unit."
+        }
+      }
+    },
+    {
+      "id": 107,
+      "slug": "helios-gbw5604-560mm-insulated-gigabox-centrifugal-extract-fan-single-phase-AH3P",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Helios"
+        }
+      }
+    },
+    {
+      "id": 108,
+      "slug": "helios-gbw-5004-500mm-insulated-gigabox-centrifugal-extract-fan-single-phase-VLya",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Helios"
+        }
+      }
+    },
+    {
+      "id": 109,
+      "slug": "helios-gbw-3554-355mm-insulated-gigabox-centrifugal-extract-fan-single-phase-wj9i",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Helios"
+        }
+      }
+    },
+    {
+      "id": 110,
+      "slug": "helios-gbw-4004-400mm-insulated-gigabox-centrifugal-extract-fan-single-phase-97ny",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Helios"
+        }
+      }
+    },
+    {
+      "id": 111,
+      "slug": "helios-gbw-4504-gigabox-centrifugal-extract-fan-single-phase-1ph-wyST",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Helios"
+        }
+      }
+    },
+    {
+      "id": 114,
+      "slug": "helios-gbw3554-t120-high-temperature-gigabox-centrifugal-fan-single-phase-uxtB",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Helios"
+        }
+      }
+    },
+    {
+      "id": 115,
+      "slug": "helios-gbw-4004-t120-400mm-high-temperature-gigabox-centrifugal-fan-single-phase-120c-pPMC",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Helios"
+        },
+        "MPN": {
+          "was": null,
+          "set": "05772"
+        },
+        "Manufacturer reference": {
+          "was": null,
+          "set": "https://www.heliosventilatoren.de/en/products/box-fans/gigabox-t120/gbw-4004-t120-en-05772"
+        }
+      }
+    },
+    {
+      "id": 116,
+      "slug": "helios-gbw-4504-t120-450mm-single-phase-high-temperature-insulated-gigabox-centrifugal-fan-SqoV",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Helios"
+        }
+      }
+    },
+    {
+      "id": 117,
+      "slug": "helios-gbw-5004-t120-500mm-single-phase-high-temperature-insulated-gigabox-centrifugal-fan-dus1",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Helios"
+        }
+      }
+    },
+    {
+      "id": 118,
+      "slug": "flakt-woods-50jm-maxfan-500mm-high-pressure-long-cased-axial-fan-single-phase-2e2J",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 119,
+      "slug": "flakt-woods-maxfan-560mm-high-pressure-long-cased-axial-extract-fan-single-phase-eq571460-Yigs",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 120,
+      "slug": "flakt-woods-eq641406-630mm-maxfan-high-pressure-long-cased-axial-extract-fan-single-phase-CIbs",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 121,
+      "slug": "flakt-woods-wj313266-315mm-maxfan-compac-high-pressure-axial-extract-fan-fan-only-bMJ3",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 122,
+      "slug": "flakt-woods-wj353266-355mm-maxfan-compac-high-pressure-axial-fan-inverter-sold-separately-Thva",
+      "attributes": {
+        "product_code": {
+          "was": "5d1ef28dfb459522e9ec678d11c4bd397749dc3e4a3e90472d51ae74079846ec",
+          "set": "WJ353266"
+        }
+      },
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        },
+        "MPN": {
+          "was": null,
+          "set": "WJ353266"
+        },
+        "Fan diameter": {
+          "was": null,
+          "set": "355 mm"
+        },
+        "Manufacturer reference": {
+          "was": null,
+          "set": "https://planning.redcar-cleveland.gov.uk/Document/Download?fileName=35_MaXfan_Compac.pdf&imageId=15&isPlan=False&module=PLA&planId=743363&recordNumber=86348"
+        }
+      }
+    },
+    {
+      "id": 123,
+      "slug": "flakt-woods-wj413456-f-400mm-maxfan-compac-high-pressure-axial-extract-fan-wj413456-Bfpr",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 124,
+      "slug": "flakt-woods-wj463266-45-maxfan-compac-450mm-high-pressure-axial-fan-fan-only-wj463266-4EvI",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 125,
+      "slug": "lakt-woods-maxfan-compac-500mm-short-cased-axial-fan-wj513255-f-fan-only-TsF5",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 126,
+      "slug": "flakt-woods-wj563236f-560mm-maxfan-compac-high-pressure-axial-extract-fan-fan-only-4FiM",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 128,
+      "slug": "flakt-woods-63-maxfan-compac-630mm-axial-fan-fan-only-W7b1",
+      "attributes": {
+        "name": {
+          "was": "6d16634f7998889e54d98d4833db27c2e28a33326af713a9cc0c89d1e144b6d7",
+          "set": "Fläkt Woods 63 MaXfan Compac axial fan"
+        },
+        "description": {
+          "was": "8448c9aefbc7e106ae3ce8e48afbc94ce7332c2de3574497e6d1d7be4f2987ed",
+          "set": "<p>Use the complete Woods type-plate number to confirm the exact MaXfan Compac configuration required.</p>",
+          "qa": {
+            "was": "34c500532324a34bf12358aa6239f09dce68769328256b35ae856a758070df8e"
+          }
+        }
+      },
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        },
+        "Specification review": {
+          "was": null,
+          "set": "Please confirm the full manufacturer part number and supplied configuration."
+        }
+      }
+    },
+    {
+      "id": 129,
+      "slug": "flakt-woods-50-maxfan-compac-500mm-long-cased-fan-only-wj513266-a40p",
+      "attributes": {
+        "name": {
+          "was": "f9cd7ee70aa20d7260951fb8e2229c4c474b7afe125bfd9d49b283fb9f01abc8",
+          "set": "Fläkt Woods 50 Maxfan Compac 500mm Long Cased Fan Only – WJ513266"
+        }
+      },
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 130,
+      "slug": "flakt-woods-31jm-315mm-long-cased-axial-flow-extract-fan-1ph-ej321460-tUQp",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 131,
+      "slug": "flakt-woods-ej361460-35jm1645221ph-long-cased-axial-flow-extract-fan-DyHr",
+      "attributes": {
+        "name": {
+          "was": "7f9af7852c23e69c0212e7008e21f31d7b370402502ea71f6a04a420239480b1",
+          "set": "Fläkt Woods EJ361460 – 35JM/16/4/5/22/1Ph Long Cased Axial Flow Extract Fan"
+        }
+      },
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 132,
+      "slug": "flakt-woods-dx571459-560mm-long-cased-axial-flow-extract-fan-1ph-13dX",
+      "attributes": {
+        "name": {
+          "was": "0dcb538bfcf4432d9ce59ed0f9415fd0a7df28a23ad1c69eb91da26a618cf118",
+          "set": "Fläkt Woods DX571459 axial extract fan"
+        },
+        "description": {
+          "was": "3db21d3798ceb0f747596128cf6c7b9aede145c86ed5a2faf3d9b23b85119a12",
+          "set": "<p>For replacement enquiries, provide the original DX571459 nameplate and casing details. The workshop can check whether an alternative item matches your installation.</p>",
+          "qa": {
+            "was": "ed5410a4e0187b7d43a874659808f5b6ee5fa093ac98b70a36df116d0081c091"
+          }
+        }
+      },
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        },
+        "Specification review": {
+          "was": null,
+          "set": "Please confirm the exact casing and any replacement part number against the manufacturer record."
+        }
+      }
+    },
+    {
+      "id": 139,
+      "slug": "pk920190-flakt-woods-inverter-speed-controller-1ph-to-3ph-wj513255-ej513255-TfJN",
+      "attributes": {
+        "name": {
+          "was": "d21e8c24a4f9d7823c355fb9a751d40ff8da115a2e116334c67ef87e5b85c68a",
+          "set": "PK920190 – Fläkt Woods Inverter Speed Controller | 1Ph to 3Ph | WJ513255 & EJ513255"
+        }
+      }
+    },
+    {
+      "id": 141,
+      "slug": "flakt-woods-me13-fan-speed-controller-ea901158-GNFK",
+      "attributes": {
+        "name": {
+          "was": "a7019d8aa5a656b0098bb1de5368ced4abcbdba895b7db67f199712afcdd081f",
+          "set": "Fläkt Woods ME1.3 Fan Speed Controller – EA901158"
+        }
+      },
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 142,
+      "slug": "flakt-woods-me16-electronic-fan-speed-controller-6-amp-ea901159-6PiK",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 143,
+      "slug": "flakt-woods-me110-electronic-fan-speed-controller-10a-ea901160-da410323-wbVd",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 144,
+      "slug": "flakt-woods-me112-electronic-fan-speed-controller-12a-ea901161-sSLO",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 145,
+      "slug": "flakt-woods-me116-electronic-fan-speed-controller-16a-240v-imev",
+      "specifications": {
+        "Manufacturer": {
+          "was": null,
+          "set": "Fläkt Woods"
+        }
+      }
+    },
+    {
+      "id": 59,
+      "slug": "centrifugal-fan-d-7-J3VG",
+      "specifications": {
+        "MPN": {
+          "was": null,
+          "set": "LWDD7-5-EC"
+        }
+      }
+    },
+    {
+      "id": 60,
+      "slug": "flakt-woods-W7wt",
+      "attributes": {
+        "name": {
+          "was": "55a28dff51e5b34623c7847c74ffed40dd65d33248aa2cb33b332a9b860d92cf",
+          "set": "Fläkt Woods WX571459 axial extract fan"
+        },
+        "description": {
+          "was": "4fbfb08bfa46caa178fced5007972b866a0f8093abd516211191a75fdeeafca8",
+          "set": "<p>Send the WX571459 model-plate details and available axial space so the workshop can check the required casing.</p>"
+        }
+      },
+      "specifications": {
+        "Specification review": {
+          "was": null,
+          "set": "Please confirm the casing length against the model plate before ordering."
+        },
+        "Casing": {
+          "was": "Short cylindrical casing",
+          "set": null
+        }
+      }
+    },
+    {
+      "id": 64,
+      "slug": "stainless-steel-sheet-circle-304-09-1UWo",
+      "attributes": {
+        "name": {
+          "was": "714e3acf87ada3d5be12707a52f7df2360aae0ef186a02602582c173610b793a",
+          "set": "Circle-polished stainless steel sheet – ref 64"
+        },
+        "description": {
+          "was": "3d39c57864c761a2b66e68c4f0466598e20e12a24f731ea012c486690208f572",
+          "set": "<p>This circle-polished stainless steel sheet is listed under reference 64. Include the required grade, thickness, overall sheet size and quantity in your enquiry.</p>"
+        }
+      },
+      "specifications": {
+        "Specification review": {
+          "was": null,
+          "set": "Please confirm the grade and nominal thickness for this stock line."
+        },
+        "Material": {
+          "was": "304 stainless steel",
+          "set": "Stainless steel"
+        },
+        "Nominal thickness": {
+          "was": "0.9 mm",
+          "set": null
+        }
+      }
+    },
+    {
+      "id": 65,
+      "slug": "stainless-steel-sheet-circle-430-08-jqpe",
+      "attributes": {
+        "name": {
+          "was": "53582bd023f3bcb76efb12efd49c44000b17b43dc07a70854188948d142da8b9",
+          "set": "Circle-polished stainless steel sheet – ref 65"
+        },
+        "description": {
+          "was": "9d154b147bd54922d169ad0213d4c23bb01ef6c7b5efd95ad083495e64696338",
+          "set": "<p>For circle-finish sheet reference 65, send the required grade and thickness with your panel dimensions. The workshop can verify the stock line against your brief.</p>",
+          "qa": {
+            "was": "afedc6b7bbd5f297dae71fa7f589e940aa6750f39843b0279585092d6fe73ff5"
+          }
+        }
+      },
+      "specifications": {
+        "Specification review": {
+          "was": null,
+          "set": "Please confirm the grade and nominal thickness for this stock line."
+        },
+        "Material": {
+          "was": "430 stainless steel",
+          "set": "Stainless steel"
+        },
+        "Nominal thickness": {
+          "was": "0.8 mm",
+          "set": null
+        }
+      }
+    },
+    {
+      "id": 66,
+      "slug": "stainless-steel-sheet-circle-430-l-2500mm-w-1250mm-thickness-09mm-HEE2",
+      "attributes": {
+        "name": {
+          "was": "0606242f68b7f6c39e441ac73e9d0aa4322d67aa861f658d7aa17ea03a9555be",
+          "set": "430 circle-polished stainless steel sheet – ref 66"
+        },
+        "description": {
+          "was": "c22692e1acd911235a1205303522fea511b67585372d0cec0b775749084d38ea",
+          "set": "<p>This 430 circle-polished sheet is listed in a 2500 × 1250 mm format. Confirm the nominal thickness before ordering or matching an existing panel.</p>",
+          "qa": {
+            "was": "3f7331cf07a9c9af4bf88960b39d8d2422525b8e2a7bba1e88ea0f647024c19c"
+          }
+        }
+      },
+      "specifications": {
+        "Specification review": {
+          "was": null,
+          "set": "Please confirm the nominal sheet thickness for this stock line."
+        },
+        "Nominal thickness": {
+          "was": "0.9 mm",
+          "set": null
+        }
+      }
+    },
+    {
+      "id": 71,
+      "slug": "sink-bowl-stainless-steel-w76T",
+      "attributes": {
+        "name": {
+          "was": "99b28cfde02348bb2ced006119107272fa966133c890ef61b64ed1e37276b6c5",
+          "set": "Stainless steel inset sink bowl – ref 71"
+        },
+        "description": {
+          "was": "242c83a716e8591d6cc43ccf7d282ba6b798ca2c28ccae4b0343e32de2b61a0b",
+          "set": "<p>This stainless steel bowl has rounded internal corners. Send the existing opening dimensions and the supplier drawing when enquiring about reference 71.</p>",
+          "qa": {
+            "was": "36d01d1cb14d4c5f12225ea0933a28737cbd815b5d575909f58f71851db9e81f"
+          }
+        }
+      },
+      "specifications": {
+        "Specification review": {
+          "was": null,
+          "set": "Please confirm the inside, outside and cut-out dimensions against the drawing."
+        }
+      }
+    },
+    {
+      "id": 151,
+      "slug": "stainless-steel-sink-rimless-single-bowl-copy-LUgc",
+      "attributes": {
+        "name": {
+          "was": "627a0315f92766bec1157ce5014661bddcad6cb6dd61ce65c0e99260d5238121",
+          "set": "Rimless stainless steel sink bowl – ref 151"
+        },
+        "description": {
+          "was": "4d2144a03eead5223adf0ae54af7b7e91767fbeee72fccc283aa70fa798a1000",
+          "set": "<p>This rimless stainless steel bowl is listed under reference 151. Send the required internal dimensions, cut-out and depth so the workshop can confirm fit.</p>"
+        }
+      },
+      "specifications": {
+        "Specification review": {
+          "was": null,
+          "set": "Please confirm the bowl width, length, depth and cut-out from the drawing."
+        }
+      }
+    },
+    {
+      "id": 98,
+      "slug": "mesh-filters-R630",
+      "attributes": {
+        "description": {
+          "was": "5a73be1715f7c55a645b9b2049fff0840f82b8618ebeb7ca239fa98d46b9539f",
+          "set": "<p>Stainless steel mesh filters for commercial kitchen extraction. Compare the listed filter dimensions with the existing frame before selecting a size.</p><div class=\"content-section\"><div class=\"layout-block layout-block--image-left\"><div class=\"layout-media\"><img src=\"https://midiametal.com/storage/uploads/1793871052_ZbFw8IMhY9.jpg\" alt=\"\" loading=\"lazy\" style=\"height:auto; max-width:100%;\" /></div><div class=\"layout-copy\"><p></p></div></div></div>",
+          "qa": {
+            "was": "f5ecf482b3635413fe36fd0b337cab1ab6e06dc5cc28dcc2b4d06a844a274112",
+            "set": "<p>Stainless steel mesh filters for commercial kitchen extraction. Compare the listed filter dimensions with the existing frame before selecting a size.</p><div class=\"content-section\"><div class=\"layout-block layout-block--image-left\"><div class=\"layout-media\"><img src=\"/storage/uploads/1793871052_ZbFw8IMhY9.jpg\" alt=\"\" loading=\"lazy\" style=\"height:auto; max-width:100%;\" /></div><div class=\"layout-copy\"><p></p></div></div></div>"
+          }
+        }
+      }
+    },
+    {
+      "id": 113,
+      "slug": "stainless-steel-sink-bowl-9Z8y",
+      "attributes": {
+        "name": {
+          "was": "1e666e1584eab9b081dfaca1e7d97234fb6b10e2897fc803a794239659a951e6",
+          "set": "Stainless steel inset sink bowl with outer lip – ref 113"
+        }
+      }
+    },
+    {
+      "id": 158,
+      "slug": "stainless-steel-sink-bowl-copy-g225",
+      "attributes": {
+        "name": {
+          "was": "1e666e1584eab9b081dfaca1e7d97234fb6b10e2897fc803a794239659a951e6",
+          "set": "Stainless steel inset sink bowl with outer lip – ref 158"
+        }
+      }
+    },
+    {
+      "id": 58,
+      "slug": "baffle-filters-zm0Y",
+      "attributes": {
+        "name": {
+          "was": "60028f13eff39bd170a3abb6332fad9dc492dc2858073de772da557ef6b3a5b1",
+          "set": "Stainless steel baffle filter – ref 58"
+        }
+      }
+    },
+    {
+      "id": 133,
+      "slug": "baffle-filters-copy-czpi",
+      "attributes": {
+        "name": {
+          "was": "b8b9cbf6906b9df8286015e6ff972f42bdbcbd9d1123806add1f86b9907d2a14",
+          "set": "Stainless steel baffle filter – ref 133"
+        }
+      }
+    },
+    {
+      "id": 134,
+      "slug": "baffle-filters-copy-meBa",
+      "attributes": {
+        "name": {
+          "was": "60028f13eff39bd170a3abb6332fad9dc492dc2858073de772da557ef6b3a5b1",
+          "set": "Stainless steel baffle filter – ref 134"
+        }
+      }
+    }
+  ],
+  "categories": [
+    {
+      "id": 14,
+      "slug": "equipment-parts",
+      "attributes": {
+        "name": {
+          "was": "b21a06e11c43ca8f9007b4adc878df489ac07381e11e0ca3da7d0b4c1af7f29e",
+          "set": "Wheels and castor enquiries"
+        },
+        "description": {
+          "was": "25d3ebb01ce82ae1288198f99eda96f4133edf32145f10f40bbee83ff1f7eb47",
+          "set": "For help identifying a replacement, send the wheel dimensions, fixing details and a photograph of the existing part."
+        }
+      }
+    },
+    {
+      "id": 23,
+      "slug": "stainless-steel-sheet-430-grade",
+      "attributes": {
+        "name": {
+          "was": "0f2232c256993951aa128cf0f543ed688b2499a4527a1a6ac15122285f5c14ff",
+          "set": "430 stainless steel sheets and finishes"
+        },
+        "description": {
+          "was": "9322528eec2c9f456395dbded7d839a856f2ec12fd739e3695487441c93b32ee",
+          "set": "Browse brushed and circle-finish sheet options. Check the confirmed grade and nominal thickness on each stock line or send the required specification for a quotation."
+        }
+      }
+    },
+    {
+      "id": 25,
+      "slug": "helios-gbd-63043-630mm-insulated-gigabox-centrifugal-extract-fan-3-phase",
+      "attributes": {
+        "name": {
+          "was": "edf70857a00438e365ed78a2b671a6610d273eeee58d3ea96b7084114f7c755f",
+          "set": "Helios GBD 630 fan enquiries"
+        },
+        "description": {
+          "was": "e6186a5a6c123cc70d3868c9a3cfda9a9ec7cdcfe9fb148cd9ba900dd36d4a0c",
+          "set": "Browse the Helios fan range or send the complete GBD model reference to confirm the exact version."
+        }
+      }
+    },
+    {
+      "id": 26,
+      "slug": "helios-fan",
+      "attributes": {
+        "name": {
+          "was": "3710cce2bd17a23cee45edad1197ef29843c3ebbdfb97642dd536fdc1ddba1e2",
+          "set": "Helios extractor fans"
+        },
+        "description": {
+          "was": "06fa919ac2bfc09e0a5a2a1920348b46388359af7d956a05f29a859ac6d6b61e",
+          "set": "Compare GBD and GBW GigaBox fans by their full model references. Standard and T120 versions have distinct designations."
+        }
+      }
+    },
+    {
+      "id": 28,
+      "slug": "wall-cladding",
+      "attributes": {
+        "name": {
+          "was": "12f85fb9bbcd67e6e1a78081e91ae2239bf24e4bbd002561f6e051e94bf92861",
+          "set": "Stainless steel cladding trims and divider bars"
+        },
+        "description": {
+          "was": "b8c2f0ef6fe31dd99ae75f536cad7bc2363de6a0be70f0e9a78dd8398ecf4b22",
+          "set": "Browse formed divider bars for stainless steel wall panels. For measured panels, corners and fitted returns, visit the wall cladding installation service."
+        }
+      }
+    },
+    {
+      "id": 29,
+      "slug": "heavy-duty-stainless-steel-inset-sink-with-outer-lip",
+      "attributes": {
+        "name": {
+          "was": "e740c821e8617a6aa14b520d86b5b8f5014eddeb4b5cfa00cf1ef436624f0536",
+          "set": "Stainless steel inset sinks with outer lip"
+        },
+        "description": {
+          "was": "b3baad717801745ce77f52982cdc7a3e61b0c12a1c3945515993221de2b94a27",
+          "set": "Compare inset bowls by their rim style and the options listed on each product. Ask for the dimensioned drawing when matching an existing opening."
+        }
+      }
+    },
+    {
+      "id": 33,
+      "slug": "mesh-filters",
+      "attributes": {
+        "name": {
+          "was": "f41d7e42a0211cd7171de2dc34012f6a06f96db69f5ef1bc49423b8e83aedf52",
+          "set": "Mesh filters for kitchen extraction"
+        },
+        "description": {
+          "was": "95cf9899bcf30a9c55ad1cef584e9a00fced17a08c7573866220331bb25f6cd9",
+          "set": "Compare the mesh filter sizes listed for commercial kitchen extraction and check the dimensions against your existing frame."
+        }
+      }
+    },
+    {
+      "id": 16,
+      "slug": "commercial-kitchen-fans",
+      "attributes": {
+        "name": {
+          "was": "3d22da96020c5baebdb1e1156b12af43cf0d4faf07e52940104dfc33f147f91b",
+          "set": "Commercial kitchen fans"
+        },
+        "description": {
+          "was": "c0e66ac972ae0f15deac0619727dd838287b5468861e58b11b804a8fc2df529f",
+          "set": "Browse the Helios and Fläkt Woods fan ranges below, or enquire with a model-plate photograph."
+        }
+      }
+    },
+    {
+      "id": 7,
+      "slug": "kitchen-worktables",
+      "attributes": {
+        "name": {
+          "was": "ceddd694800024c70872e043c2053fa3b42d6baf434a0fe31ac0c3723ede9304",
+          "set": "Made-to-measure stainless steel worktables"
+        },
+        "description": {
+          "was": "27cf002e8ccf8c0f71d9d56d3e27dc90317e69f92dd5c6e2e73014672925e551",
+          "set": "Send the finished worktop dimensions, support layout and any openings for a worktable quotation."
+        }
+      }
+    },
+    {
+      "id": 6,
+      "slug": "stainless-steel-sheets",
+      "attributes": {
+        "name": {
+          "was": "15c219ae9a7e0dbae423fbc6e0223555d7a2223c005b582b04c30200c4d08749",
+          "set": "Stainless steel sheets and 304 grade enquiries"
+        },
+        "description": {
+          "was": "61688e36e697ca5bb65a85d7e7a558d948f1d0276e62fe917391207362d6313d",
+          "set": "Compare the 304 brushed sheet with the other sheet options listed here. Confirm the grade, finish and nominal thickness on the individual product before ordering."
+        }
+      }
+    }
+  ],
+  "articles": [
+    {
+      "id": 7,
+      "slug": "bespoke-metal-fabrication",
+      "attributes": {
+        "content": {
+          "was": "ea924d0bbff90c42faad29df2699efed30ee17071564cd26a7f48e8ebfac0118",
+          "set": "<p>Bespoke fabrication allows stainless steel equipment to be designed around the space and working requirements of a commercial kitchen. Its value lies in resolving the details that a standard size cannot accommodate: a preparation surface between existing appliances, a sink arrangement suited to the workflow, or an extraction canopy aligned with the cooking equipment.</p>\n<p>Midia Metal manufactures and supplies commercial kitchen equipment. Its factory is in London. Its fabrication and installation work covers stainless steel kitchen equipment, ventilation systems, extraction canopies and wall cladding.</p>\n<h2>Define the function before the dimensions</h2>\n<p>The starting point is the work the equipment needs to support. A preparation table requires usable surface area and access from the appropriate sides. A sink unit needs a practical bowl arrangement and room for the items being washed. An extraction canopy belongs within a wider ventilation design.</p>\n<p>Defining these requirements first makes the dimensions meaningful. It also identifies connections to adjacent equipment, water and waste services, walls or ductwork that need to appear in the specification.</p>\n<h2>Record the space accurately</h2>\n<p>Overall length, depth and height should be recorded alongside obstructions and connection points. Pipework, wall projections and nearby appliance doors can reduce the space available even when the main dimensions appear suitable.</p>\n<p>A dimensioned plan establishes where the item sits. An elevation adds working heights and vertical clearances. Photographs provide context, while the drawings identify which dimensions have been checked and which remain provisional.</p>\n<h2>Specify the material and construction</h2>\n<p>A description such as “stainless steel table” leaves several decisions open. The material specification, surface finish, edge details, support arrangement and any openings need to be defined for the intended use.</p>\n<p>Visible surfaces and connections to existing equipment deserve particular attention. A clear drawing can distinguish a finished edge from an edge that meets another unit, or identify where a joint needs to remain accessible after installation.</p>\n<h2>Consider installation during design</h2>\n<p>The completed item must reach its intended position. Doorways, corridors, stairs and turning space should be checked alongside the kitchen layout. An item that fits the room may still require a different assembly arrangement to pass through the building.</p>\n<p>The agreed scope should identify what is being fabricated, what is being installed and which connections form part of the work. This gives everyone involved a consistent reference when preparing the site.</p>\n<h2>Keep one approved specification</h2>\n<p>Drawings, dimensions, material details and quantities should refer to the same revision. Recording changes in one approved specification helps prevent an earlier measurement or layout from being used during production. The resulting document describes the equipment as it is intended to be made and fitted.</p>"
+        }
+      }
+    }
+  ]
+}

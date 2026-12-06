@@ -21,6 +21,7 @@ import '@/index.css';
 import '@/content-sections.css';
 
 interface Props {
+  settings?: Record<string, string>;
   title?: string;
   description?: string;
   image?: string;
@@ -29,8 +30,8 @@ interface Props {
   structuredData?: object[];
 }
 
-const layoutSettings = await fetchSettings();
-const siteName = layoutSettings.site_name || 'Midia M Metal';
+const layoutSettings = Astro.props.settings ?? await fetchSettings();
+const siteName = layoutSettings.site_name || 'Midia Metal';
 const siteLogo = layoutSettings.site_logo || '/logo.png';
 
 const {
@@ -38,12 +39,11 @@ const {
   description = 'Commercial kitchen equipment, stainless steel fabrication, ventilation systems and canopy installation. Our factory is in London.',
   image = siteLogo,
   canonicalPath,
-  noindex = false,
   structuredData = [],
 } = Astro.props;
 
 const siteUrl = import.meta.env.SITE;
-const fullTitle = title.includes(siteName) || title.includes(' | ') ? title : `${title} | ${siteName}`;
+const fullTitle = title.toLowerCase().includes(siteName.toLowerCase()) ? title : `${title} | ${siteName}`;
 const canonicalUrl = canonicalPath ? `${siteUrl}${canonicalPath}` : undefined;
 const safeImage = typeof image === 'string' && image.trim().length > 0 ? image.trim() : '/logo.png';
 const normalizedOgImagePath = safeImage.startsWith('/') ? safeImage : `/${safeImage}`;
@@ -60,7 +60,8 @@ const ogImage = safeImage.startsWith('http') ? safeImage : `${siteUrl}${normaliz
     <meta name="description" content={description} />
     <meta name="author" content={siteName} />
     <meta name="theme-color" content="#10275c" />
-    {noindex && <meta name="robots" content="noindex, nofollow" />}
+    <!-- Keep the public launch out of search until indexing is explicitly enabled. -->
+    <meta name="robots" content="noindex, nofollow" />
     {canonicalUrl && <link rel="canonical" href={canonicalUrl} />}
 
     <!-- Favicon -->
@@ -76,8 +77,6 @@ const ogImage = safeImage.startsWith('http') ? safeImage : `${siteUrl}${normaliz
     <meta property="og:title" content={fullTitle} />
     <meta property="og:description" content={description} />
     <meta property="og:image" content={ogImage} />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
     {canonicalUrl && <meta property="og:url" content={canonicalUrl} />}
 
     <!-- Twitter -->
@@ -113,7 +112,7 @@ const ogImage = safeImage.startsWith('http') ? safeImage : `${siteUrl}${normaliz
 
     <!-- Structured Data -->
     {structuredData.map((data) => (
-      <script is:inline type="application/ld+json" set:html={JSON.stringify(data)} />
+      <script is:inline type="application/ld+json" set:html={JSON.stringify(data).replace(/</g, '\\u003c')} />
     ))}
   </head>
   <body class="bg-background text-foreground font-sans">
