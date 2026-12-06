@@ -30,7 +30,7 @@ before(async () => {
     } else if (path.endsWith('/product-categories') || path.endsWith('/portfolio')) {
       res.end('[]');
     } else if (path.endsWith('/services/fixture-service')) {
-      res.end(JSON.stringify({ slug: 'fixture-service', title: 'Fabrication', content: '<p>Workshop</p>' }));
+      res.end(JSON.stringify({ slug: 'fixture-service', title: 'Fabrication', content: '<p>Workshop</p>', image: 'https://api-test.midiawork.com/storage/uploads/fixture-workshop.jpg' }));
     } else {
       res.end(JSON.stringify(missing || failure ? {} : path.endsWith('/related') || path.endsWith('/settings') || path.endsWith('/services') ? [] : { id: 51, name: 'Fixture product', price: 12.5 }));
     }
@@ -69,7 +69,7 @@ const { title, noindex } = Astro.props;
   await writeFile(join(fixture, 'src', 'service-content.css'), '');
   await writeFile(join(fixture, 'src', 'pages', 'shop', '[slug].astro'), await readFile(join(root, 'src', 'pages', 'shop', '[slug].astro')));
   await writeFile(join(fixture, 'src', 'pages', 'llms.txt.ts'), await readFile(join(root, 'src', 'pages', 'llms.txt.ts')));
-  for (const name of ['api-base.ts', 'public-api.ts', 'pricing.ts', 'variants.ts', 'dimensions.ts', 'seo.ts', 'product-discovery.ts', 'stock.ts', 'settings.ts', 'media.ts', 'contact-map.ts', 'service-content-layout.ts', 'public-html.ts']) {
+  for (const name of ['api-base.ts', 'public-api.ts', 'pricing.ts', 'variants.ts', 'dimensions.ts', 'seo.ts', 'product-discovery.ts', 'stock.ts', 'settings.ts', 'general-settings.ts', 'media.ts', 'contact-map.ts', 'service-content-layout.ts', 'public-html.ts']) {
     await writeFile(join(fixture, 'src', 'lib', name), await readFile(join(root, 'src', 'lib', name)));
   }
   await writeFile(join(fixture, 'src', 'islands', 'ProductDetailIsland.tsx'), `import React from 'react'; export default function ProductDetailIsland({initialProduct}) { return <h1>{initialProduct.name}</h1>; }`);
@@ -169,7 +169,9 @@ test('numeric product aliases redirect directly to the mixed-case slug and prese
 });
 
 test('service detail distinguishes successful, missing and temporarily unavailable records', async () => {
-  assert.equal((await fetch(`${origin}/services/fixture-service`)).status, 200);
+  const service = await fetch(`${origin}/services/fixture-service`);
+  assert.equal(service.status, 200);
+  assert.match(await service.text(), /src="\/storage\/uploads\/fixture-workshop\.jpg"/);
   assert.equal((await fetch(`${origin}/services/missing-service`, { redirect: 'manual' })).status, 404);
   const unavailable = await fetch(`${origin}/services/qa-unavailable`, { redirect: 'manual' });
   assert.equal(unavailable.status, 503);
