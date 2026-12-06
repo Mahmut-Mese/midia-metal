@@ -24,6 +24,7 @@ const content = settings['returns_refunds_content'] || '';
 ---
 
 <BaseLayout
+  settings={settings}
   title={getPageTitle(settings, 'returns_refunds_title', 'Returns & Refunds')}
   description={getPageDescription(settings, undefined, 'Our returns and refunds policy for standard and custom fabricated products.')}
   canonicalPath="/returns-policy"

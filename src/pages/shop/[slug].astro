@@ -11,8 +11,10 @@ export const prerender = false;
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import ProductDetailIsland from '@/islands/ProductDetailIsland';
 import { getApiBase } from '@/lib/api-base';
-import { fetchPublicJson, PublicApiError } from '@/lib/public-api';
-import { getStandardizedDisplayPrice, parseMoneyValue } from '@/lib/pricing';
+import { fetchPublicJson, fetchPublicRecord, PublicApiError } from '@/lib/public-api';
+import { initialProductSelection, selectedOffer, selectedProductUrl } from '@/lib/product-discovery';
+import { fetchSettings } from '@/lib/settings';
+import { normalizeMediaUrl } from '@/lib/media';
 import { stripHtml, truncateText, buildBreadcrumbJsonLd, buildProductJsonLd } from '@/lib/seo';
 
 const siteUrl = import.meta.env.SITE;
@@ -24,13 +26,13 @@ let product: any = null;
 let related: any[] = [];
 let productUnavailable = false;
 
-const [productResult, relatedResult] = await Promise.allSettled([
-  fetchPublicJson<any>(`${API}/products/${slug}`),
-  fetchPublicJson<any[]>(`${API}/products/${slug}/related`),
+const [productResult, relatedResult, settingsResult] = await Promise.allSettled([
+  fetchPublicRecord(`${API}/products/${encodeURIComponent(slug!)}`),
+  fetchPublicJson<any[]>(`${API}/products/${encodeURIComponent(slug!)}/related`),
+  fetchSettings(),
 ]);
 if (productResult.status === 'fulfilled') {
-  if (productResult.value && typeof productResult.value === 'object' && !Array.isArray(productResult.value)) product = productResult.value;
-  else productUnavailable = true;
+  product = productResult.value;
 } else if (!(productResult.reason instanceof PublicApiError && productResult.reason.status === 404)) {
   productUnavailable = true;
   console.error('[shop/slug] Product data is temporarily unavailable.');
@@ -39,7 +41,7 @@ if (relatedResult.status === 'fulfilled' && Array.isArray(relatedResult.value)) 
 
 // 404 if product not found
 if (!product && !productUnavailable) {
-  return Astro.redirect('/404');
+  return Astro.rewrite('/404');
 }
 if (productUnavailable) {
   Astro.response.status = 503;
@@ -47,31 +49,32 @@ if (productUnavailable) {
   Astro.response.headers.set('Retry-After', '30');
 }
 
-// Dynamic SEO from product data
+const canonicalSegment = String(product?.slug || product?.id || slug);
+const productPath = `/shop/${encodeURIComponent(canonicalSegment)}`;
+if (product?.slug && slug !== canonicalSegment) return Astro.redirect(productPath + Astro.url.search, 301);
+const siteName = settingsResult.status === 'fulfilled' && settingsResult.value.site_name || 'Midia Metal';
 const productName = product?.name || 'Product';
-const productPrice = product ? getStandardizedDisplayPrice(product) : '';
-const pageTitle = productPrice ? `${productName} - ${productPrice}` : productName;
+const pageTitle = productName;
 const rawDescription = product?.description || '';
-const pageDescription = rawDescription
-  ? truncateText(stripHtml(rawDescription), 155)
-  : `View ${productName} details from Midia M Metal.`;
-
-// Product JSON-LD for rich snippets in Google Search
-const productUrl = `${siteUrl}/shop/${slug}`;
-const numericPrice = product?.price_on_request ? null : parseMoneyValue(productPrice);
+const pageDescription = truncateText(stripHtml(rawDescription) || `View details for ${productName} from ${siteName}.`, 155);
+const productUrl = new URL(productPath, siteUrl).href;
+const selection = initialProductSelection(product, Astro.url.search);
+const facts = product?.specifications || {};
+const ratings = (product?.reviews || []).map((row: { rating: number }) => Number(row.rating))
+  .filter((rating: number) => Number.isInteger(rating) && rating >= 1 && rating <= 5);
 const productJsonLd = buildProductJsonLd({
   name: productName,
-  description: rawDescription,
-  image: product?.image,
-  sku: product?.product_code || product?.sku || String(product?.id || ''),
-  brand: product?.specifications?.Manufacturer || product?.specifications?.Brand || 'Midia M Metal',
+  description: facts['Specification review'] ? pageDescription : rawDescription || pageDescription,
+  image: product?.image ? new URL(normalizeMediaUrl(product.image), siteUrl).href : undefined,
+  sku: facts['Merchant SKU'] || undefined,
+  mpn: facts.MPN || undefined,
+  brand: facts.Manufacturer || facts.Brand || undefined,
+  sellerName: siteName,
   url: productUrl,
-  price: numericPrice,
-  availability: product?.stock > 0 || product?.in_stock !== false
-    ? 'https://schema.org/InStock'
-    : 'https://schema.org/OutOfStock',
-  ratingValue: product?.average_rating,
-  reviewCount: product?.review_count,
+  offerUrl: selectedProductUrl(productUrl, selection),
+  ...selectedOffer(product || {}, selection),
+  ratingValue: ratings.length ? ratings.reduce((sum: number, rating: number) => sum + rating, 0) / ratings.length : undefined,
+  reviewCount: ratings.length,
 });
 
 const breadcrumbJsonLd = buildBreadcrumbJsonLd([
@@ -83,10 +86,11 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
 ---
 
 <BaseLayout
+  settings={settingsResult.status === 'fulfilled' ? settingsResult.value : undefined}
   title={productUnavailable ? 'Product temporarily unavailable' : pageTitle}
   description={pageDescription}
   image={product?.image}
-  canonicalPath={`/shop/${slug}`}
+  canonicalPath={productUnavailable ? undefined : productPath}
   noindex={productUnavailable}
   structuredData={productUnavailable ? [] : [productJsonLd, breadcrumbJsonLd]}
 >
@@ -103,6 +107,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
     ) : <ProductDetailIsland
       id={slug!}
       initialProduct={product}
+      selectionQuery={Astro.url.search}
       initialRelated={related}
       client:load
     />}

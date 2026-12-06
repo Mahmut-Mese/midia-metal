@@ -25,8 +25,9 @@ const content = settings['cookies_page_content'] || '';
 ---
 
 <BaseLayout
+  settings={settings}
   title={title}
-  description={getPageDescription(settings, undefined, 'Learn about how Midia M Metal uses cookies on our website.')}
+  description={getPageDescription(settings, undefined, 'Learn about how Midia Metal uses cookies on our website.')}
   canonicalPath="/cookies"
   structuredData={[
     buildBreadcrumbJsonLd([

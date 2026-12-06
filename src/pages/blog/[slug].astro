@@ -9,10 +9,13 @@ export const prerender = false;
  * SEO: BlogPosting JSON-LD + breadcrumbs for rich results.
  */
 import { Image } from 'astro:assets';
+import { fetchPublicPage, fetchPublicList, fetchPublicRecord, PublicApiError, temporarilyUnavailable } from '@/lib/public-api';
+import { sectionHeadings } from '@/lib/public-html';
+import RelatedPages from '@/components/RelatedPages.astro';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import ContentVideos from '@/components/ContentVideos';
 import { getApiBase } from '@/lib/api-base';
-import { buildBreadcrumbJsonLd, buildBlogPostingJsonLd } from '@/lib/seo';
+import { buildBreadcrumbJsonLd, buildBlogPostingJsonLd, publicByline } from '@/lib/seo';
 import { fetchSettings } from '@/lib/settings';
 
 const siteUrl = import.meta.env.SITE;
@@ -24,35 +27,26 @@ const { slug } = Astro.params;
 // Cache headers: CDN caches for 10 min (blog content changes less often)
 Astro.response.headers.set('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=3600');
 
-// Fetch post detail + sidebar data in parallel at request time
-let post: any = null;
-let allPosts: any[] = [];
-let categories: any[] = [];
-let recentPosts: any[] = [];
-
+let post;
+let postsPage;
+let categories;
+let recentPosts;
 try {
-  const [postRes, postsRes, categoriesRes, recentRes] = await Promise.all([
-    fetch(`${API}/blog/${slug}`).then(r => r.ok ? r.json() : null),
-    fetch(`${API}/blog`).then(r => r.ok ? r.json() : { data: [] }),
-    fetch(`${API}/blog/categories`).then(r => r.ok ? r.json() : []),
-    fetch(`${API}/blog/recent`).then(r => r.ok ? r.json() : []),
+  [post, postsPage, categories, recentPosts] = await Promise.all([
+    fetchPublicRecord(`${API}/blog/${encodeURIComponent(slug!)}`),
+    fetchPublicPage(`${API}/blog`).catch(() => ({ data: [] })),
+    fetchPublicList(`${API}/blog/categories`).catch(() => []),
+    fetchPublicList(`${API}/blog/recent`).catch(() => []),
   ]);
-  post = postRes;
-  allPosts = postsRes.data || postsRes || [];
-  categories = categoriesRes || [];
-  recentPosts = recentRes || [];
-} catch (e) {
-  console.error('Failed to fetch blog data:', e);
+} catch (error) {
+  if (error instanceof PublicApiError && error.status === 404) return Astro.rewrite('/404');
+  return temporarilyUnavailable();
 }
-
-// 404 if post not found
-if (!post) {
-  return Astro.redirect('/404');
-}
-
+if (post.slug && post.slug !== slug) return Astro.redirect(`/blog/${encodeURIComponent(post.slug)}` + Astro.url.search, 301);
+const allPosts = postsPage.data;
 // Handle missing post
 const pageTitle = post?.title || 'Blog Post';
-const pageDescription = post?.excerpt || `${pageTitle} - Read this article from Midia M Metal's blog.`;
+const pageDescription = post?.excerpt || `${pageTitle} - Read this article from Midia Metal's blog.`;
 
 // Compute prev/next navigation
 const currentIndex = allPosts.findIndex((item: any) => item.slug === post?.slug || String(item.id) === String(post?.id));
@@ -62,20 +56,23 @@ const publishedDate = post?.published_at || post?.created_at;
 
 // BlogPosting JSON-LD for rich results
 const postUrl = `${siteUrl}/blog/${slug}`;
+const publisherName = settings.site_name || 'Midia Metal';
+const byline = publicByline(post.author, publisherName).name;
 const blogPostingJsonLd = buildBlogPostingJsonLd({
   headline: pageTitle,
   description: post?.excerpt,
   image: post?.image,
   datePublished: publishedDate,
   dateModified: post?.updated_at || publishedDate,
-  authorName: post?.author || 'Admin',
+  authorName: byline,
   url: postUrl,
-  publisherName: settings.site_name || 'Midia M Metal',
+  publisherName,
   publisherLogo: new URL(settings.site_logo || '/logo.png', siteUrl).href,
 });
 ---
 
 <BaseLayout
+  settings={settings}
   title={pageTitle}
   description={pageDescription}
   image={post?.image}
@@ -174,7 +171,7 @@ const blogPostingJsonLd = buildBlogPostingJsonLd({
             <span class="inline-flex items-center gap-2">
               <!-- User icon -->
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-[#2f9cea]"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-              {post?.author || 'Admin'}
+              {byline}
             </span>
           </div>
 
@@ -189,7 +186,7 @@ const blogPostingJsonLd = buildBlogPostingJsonLd({
           {post?.content && (
             <div
               class="prose prose-slate max-w-none text-[15px] leading-8 prose-headings:text-[#10275c] prose-a:text-orange prose-a:no-underline hover:prose-a:underline prose-blockquote:border-orange prose-strong:text-[#10275c] prose-ul:list-disc prose-ol:list-decimal prose-li:my-1"
-              set:html={post.content}
+              set:html={sectionHeadings(post.content || '')}
             />
           )}
 
@@ -308,4 +305,5 @@ const blogPostingJsonLd = buildBlogPostingJsonLd({
       </div>
     </section>
   </div>
+  <RelatedPages path={`/blog/${slug}`} />
 </BaseLayout>

@@ -24,8 +24,9 @@ const content = settings['terms_conditions_content'] || '';
 ---
 
 <BaseLayout
+  settings={settings}
   title={getPageTitle(settings, 'terms_conditions_title', 'Terms & Conditions')}
-  description={getPageDescription(settings, undefined, 'Terms and conditions for using the Midia M Metal website and services.')}
+  description={getPageDescription(settings, undefined, 'Terms and conditions for using the Midia Metal website and services.')}
   canonicalPath="/terms-of-service"
   structuredData={[
     buildBreadcrumbJsonLd([

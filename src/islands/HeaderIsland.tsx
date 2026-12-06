@@ -98,7 +98,7 @@ export default function HeaderIsland({ initialSettings }: HeaderIslandProps) {
         <a href="/" className="flex items-center">
           <img
             src={t('site_logo', '/logo.png')}
-            alt={`${t('site_name', 'Midia M Metal')} Logo`}
+            alt={`${t('site_name', 'Midia Metal')} Logo`}
             width="147"
             height="56"
             className="h-14 w-auto object-contain"
@@ -215,7 +215,7 @@ export default function HeaderIsland({ initialSettings }: HeaderIslandProps) {
           />
           <aside className="absolute right-0 top-0 h-full w-[420px] max-w-full bg-[#f3f5f8] border-l border-[#d7dfeb] p-10 overflow-y-auto">
             <div className="flex items-center justify-between mb-16">
-              <img src={t('site_logo', '/logo.png')} alt={`${t('site_name', 'Midia M Metal')} Logo`} width="147" height="56" className="h-14 w-auto object-contain mix-blend-multiply" />
+              <img src={t('site_logo', '/logo.png')} alt={`${t('site_name', 'Midia Metal')} Logo`} width="147" height="56" className="h-14 w-auto object-contain mix-blend-multiply" />
               <button
                 onClick={() => setIsInfoSidebarOpen(false)}
                 className="w-14 h-14 rounded-full bg-[#e1e8f0] text-primary hover:bg-[#d6deea] transition-colors grid place-items-center"

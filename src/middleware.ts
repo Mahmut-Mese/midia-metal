@@ -15,6 +15,9 @@ import { defineMiddleware } from 'astro:middleware';
 export const onRequest = defineMiddleware(async (context, next) => {
   const response = await next();
 
+  // The website is public, but search indexing has not been enabled for launch.
+  response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+
   if (/^\/shop(?:\/|$)/.test(context.url.pathname)) {
     response.headers.set('Cache-Control', 'no-store');
   } else if (!response.headers.has('Cache-Control')) {

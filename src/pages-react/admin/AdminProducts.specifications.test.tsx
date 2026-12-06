@@ -82,11 +82,11 @@ it.each(['Specification 1 name', 'Specification 1 value'])('keeps an incomplete 
 it('saves a pending new row without the plus button and preserves it after a failed request', async () => {
   await edit(fixture.specifications, true);
   fireEvent.change(screen.getByRole('textbox', { name: 'Specification 1 value' }), { target: { value: 'black' } });
-  fireEvent.change(screen.getByRole('textbox', { name: 'New specification name' }), { target: { value: 'weight' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'New specification name' }), { target: { value: 'weight' } });
   fireEvent.change(screen.getByRole('textbox', { name: 'New specification value' }), { target: { value: '5 kg' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save Product' }));
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Connection interrupted'));
-  expect(screen.getByRole('textbox', { name: 'New specification name' })).toHaveValue('weight');
+  expect(screen.getByRole('combobox', { name: 'New specification name' })).toHaveValue('weight');
   expect(screen.getByRole('textbox', { name: 'New specification value' })).toHaveValue('5 kg');
   expect(screen.getByRole('textbox', { name: 'Specification 1 value' })).toHaveValue('black');
   fireEvent.click(screen.getByRole('button', { name: 'Save Product' }));
@@ -96,7 +96,7 @@ it('saves a pending new row without the plus button and preserves it after a fai
 
 it('adds, edits and removes rows while preserving the remaining row identities', async () => {
   await edit();
-  fireEvent.change(screen.getByRole('textbox', { name: 'New specification name' }), { target: { value: 'weight' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'New specification name' }), { target: { value: 'weight' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save Product' }));
   expect(saves()).toHaveLength(0);
   expect(screen.getByRole('alert')).toHaveTextContent('Enter both a name and a value');
@@ -114,14 +114,14 @@ it('adds, edits and removes rows while preserving the remaining row identities',
 it('discards specification drafts and validation errors when editing is cancelled', async () => {
   await edit();
   fireEvent.change(screen.getByRole('textbox', { name: 'Specification 1 value' }), { target: { value: 'changed' } });
-  fireEvent.change(screen.getByRole('textbox', { name: 'New specification name' }), { target: { value: 'unfinished' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'New specification name' }), { target: { value: 'unfinished' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save Product' }));
   expect(screen.getByRole('alert')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   const row = screen.getByText(fixture.name).closest('tr')!;
   fireEvent.click(within(row).getAllByRole('button')[0]);
   expect(screen.getByRole('textbox', { name: 'Specification 1 value' })).toHaveValue('silver');
-  expect(screen.getByRole('textbox', { name: 'New specification name' })).toHaveValue('');
+  expect(screen.getByRole('combobox', { name: 'New specification name' })).toHaveValue('');
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(saves()).toHaveLength(0);
 });

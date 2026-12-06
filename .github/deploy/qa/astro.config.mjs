@@ -16,6 +16,7 @@ export default defineConfig({
   integrations: [
     ...baseConfig.integrations.map(integration => integration.name === '@astrojs/sitemap'
       ? sitemap({
+          serialize: entry => ({ ...entry, url: new URL(entry.url).pathname === '/' ? entry.url : entry.url.replace(/\/$/, '') }),
           customSitemaps: [`${qaOrigin}/sitemap-content.xml`],
           filter: page => !/\/(?:admin|login|register|forgot-password|reset-password|account|cart|checkout|payment|thank-you)(?:\/|$)/.test(new URL(page).pathname)
             && !page.includes('/sitemap-content.xml'),

@@ -24,8 +24,9 @@ const content = settings['privacy_policy_content'] || '';
 ---
 
 <BaseLayout
+  settings={settings}
   title={getPageTitle(settings, 'privacy_policy_title', 'Privacy Policy')}
-  description={getPageDescription(settings, undefined, 'Read about how Midia M Metal collects, uses and protects your personal data.')}
+  description={getPageDescription(settings, undefined, 'Read about how Midia Metal collects, uses and protects your personal data.')}
   canonicalPath="/privacy-policy"
   structuredData={[
     buildBreadcrumbJsonLd([

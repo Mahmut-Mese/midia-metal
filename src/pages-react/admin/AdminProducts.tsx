@@ -1664,6 +1664,9 @@ export default function AdminProducts() {
                                     </div>
                                     <div className="col-span-2">
                                         <p id="specifications-label" className="block text-sm font-medium text-gray-700 mb-2">Specifications</p>
+                                        <datalist id="product-fact-names">
+                                            {["Manufacturer", "Merchant SKU", "MPN", "Manufacturer reference", "Specification review", "Measurement reference", "Nominal thickness"].map(key => <option key={key} value={key} />)}
+                                        </datalist>
                                         <div role="group" aria-labelledby="specifications-label" aria-describedby={specificationError ? "specifications-error" : undefined} className="space-y-3">
                                             {specificationRows.map((row, index) => (
                                                 <div key={row.id} className="flex items-center gap-2">
@@ -1706,6 +1709,7 @@ export default function AdminProducts() {
                                                     placeholder="e.g. Color"
                                                     id="new_spec_key"
                                                     aria-label="New specification name"
+                                                    list="product-fact-names"
                                                     value={newSpecification.name}
                                                     onChange={(event) => {
                                                         setNewSpecification((draft) => ({ ...draft, name: event.target.value }));

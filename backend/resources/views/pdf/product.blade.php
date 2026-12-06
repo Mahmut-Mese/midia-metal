@@ -47,13 +47,14 @@
     </style>
 </head>
 <body>
-    <footer>Midia M Metal · Product information · {{ \Illuminate\Support\Str::limit($product->product_code ?: $product->name, 55) }}</footer>
+    @php($publicCode = empty(($product->specifications ?? [])['Specification review']) ? $product->product_code : null)
+    <footer>Midia Metal · Product information · {{ \Illuminate\Support\Str::limit($publicCode ?: $product->name, 55) }}</footer>
     <table class="document-header"><tbody><tr>
         <td>
-            <div class="brand">MIDIA M METAL / PRODUCT INFORMATION</div>
+            <div class="brand">MIDIA METAL / PRODUCT INFORMATION</div>
             <h1>{{ $product->name }}</h1>
             <div class="meta">
-                @if($product->product_code)<strong>Product code:</strong> {{ $product->product_code }}<br>@endif
+                @if($publicCode)<strong>Product code:</strong> {{ $publicCode }}<br>@endif
                 @if($product->category)<strong>Category:</strong> {{ $product->category->name }}<br>@endif
                 Generated {{ $generatedAt }}
             </div>

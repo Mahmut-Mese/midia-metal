@@ -1,4 +1,16 @@
-export const DEFAULT_SITE_NAME = "Midia M Metal";
+export const DEFAULT_SITE_NAME = "Midia Metal";
+
+export function organisationId(url: string) {
+  return new URL("/#organization", url).href;
+}
+
+export function publicByline(name: string | undefined, publisher: string) {
+  const value = name?.trim();
+  if (!value || /^(admin|midia (?:m )?metal)$/i.test(value) || value.toLowerCase() === publisher.toLowerCase()) {
+    return { "@type": "Organization", name: publisher };
+  }
+  return { "@type": "Person", name: value };
+}
 
 export function stripHtml(input: string = ""): string {
   return input
@@ -61,6 +73,7 @@ export function buildOrganizationJsonLd({
   logo,
   email,
   telephone,
+  address,
   sameAs = [],
 }: {
   name?: string;
@@ -68,11 +81,14 @@ export function buildOrganizationJsonLd({
   logo?: string;
   email?: string;
   telephone?: string;
+  address?: string;
   sameAs?: string[];
 }) {
   return {
     "@context": "https://schema.org",
     "@type": "Organization",
+    "@id": organisationId(url),
+    ...(address ? { location: { "@type": "Place", name: "Workshop", address } } : {}),
     name,
     url,
     ...(logo ? { logo } : {}),
@@ -91,7 +107,7 @@ export function priceToNumber(price: string | number | null | undefined): number
     return null;
   }
 
-  const numeric = parseFloat(price.replace(/[^\d.]/g, ""));
+  const numeric = parseFloat(price.replace(/[^\d.-]/g, ""));
   return Number.isFinite(numeric) ? numeric : null;
 }
 
@@ -109,8 +125,11 @@ export function buildProductJsonLd({
   url,
   price,
   priceCurrency = "GBP",
-  availability = "https://schema.org/InStock",
-  brand = "Midia M Metal",
+  availability,
+  brand,
+  mpn,
+  offerUrl = url,
+  sellerName = DEFAULT_SITE_NAME,
   ratingValue,
   reviewCount,
 }: {
@@ -123,6 +142,9 @@ export function buildProductJsonLd({
   priceCurrency?: string;
   availability?: string;
   brand?: string;
+  mpn?: string;
+  offerUrl?: string;
+  sellerName?: string;
   ratingValue?: number;
   reviewCount?: number;
 }) {
@@ -130,18 +152,21 @@ export function buildProductJsonLd({
   const jsonLd: Record<string, any> = {
     "@context": "https://schema.org",
     "@type": "Product",
+    "@id": url + "#product",
+    url,
     name,
     ...(description ? { description: truncateText(stripHtml(description), 5000) } : {}),
     ...(image ? { image } : {}),
     ...(sku ? { sku } : {}),
-    brand: { "@type": "Brand", name: brand },
-    ...(numericPrice !== null ? { offers: {
+    ...(brand?.trim() ? { brand: { "@type": "Brand", name: brand.trim() } } : {}),
+    ...(mpn?.trim() ? { mpn: mpn.trim() } : {}),
+    ...(numericPrice !== null && numericPrice >= 0 ? { offers: {
       "@type": "Offer",
-      url,
+      url: offerUrl,
       priceCurrency,
       price: numericPrice.toFixed(2),
-      availability,
-      seller: { "@type": "Organization", name: DEFAULT_SITE_NAME },
+      ...(availability ? { availability } : {}),
+      seller: { "@type": "Organization", "@id": organisationId(url), name: sellerName },
     } } : {}),
   };
 
@@ -166,7 +191,7 @@ export function buildBlogPostingJsonLd({
   image,
   datePublished,
   dateModified,
-  authorName = "Admin",
+  authorName,
   url,
   publisherName = DEFAULT_SITE_NAME,
   publisherLogo,
@@ -181,6 +206,7 @@ export function buildBlogPostingJsonLd({
   publisherName?: string;
   publisherLogo?: string;
 }) {
+  const author = publicByline(authorName, publisherName);
   return {
     "@context": "https://schema.org",
     "@type": "BlogPosting",
@@ -189,10 +215,11 @@ export function buildBlogPostingJsonLd({
     ...(image ? { image } : {}),
     ...(datePublished ? { datePublished } : {}),
     ...(dateModified ? { dateModified } : { ...(datePublished ? { dateModified: datePublished } : {}) }),
-    author: { "@type": "Person", name: authorName },
+    author: author["@type"] === "Organization" ? { ...author, "@id": organisationId(url) } : author,
     url,
     publisher: {
       "@type": "Organization",
+      "@id": organisationId(url),
       name: publisherName,
       ...(publisherLogo ? { logo: { "@type": "ImageObject", url: publisherLogo } } : {}),
     },
@@ -234,7 +261,7 @@ export function buildItemListJsonLd({
 
 /**
  * Build FAQPage JSON-LD schema for FAQ pages.
- * Enables FAQ rich results in Google Search.
+ * Keep the machine-readable questions aligned with the visible answers.
  */
 export function buildFaqPageJsonLd(faqs: Array<{ question: string; answer: string }>) {
   return {
@@ -274,6 +301,6 @@ export function buildServiceJsonLd({
     ...(description ? { description: truncateText(stripHtml(description), 300) } : {}),
     ...(image ? { image } : {}),
     url,
-    provider: { "@type": "Organization", name: providerName },
+    provider: { "@type": "Organization", "@id": organisationId(url), name: providerName },
   };
 }

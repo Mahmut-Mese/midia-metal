@@ -11,6 +11,8 @@
  *   6. Use `class` instead of `className`
  */
 import BaseLayout from '@/layouts/BaseLayout.astro';
+import { resolveServiceSlug } from '@/lib/service-destination';
+import { fetchPublicJson } from '@/lib/public-api';
 import HeroCarousel from '@/islands/HeroCarousel';
 import { getApiBase } from '@/lib/api-base';
 import { buildOrganizationJsonLd, buildBreadcrumbJsonLd, stripHtml, truncateText } from '@/lib/seo';
@@ -25,7 +27,10 @@ let heroSlides: any[] = [];
 let categories: any[] = [];
 let trendingItems: any[] = [];
 
-const settings = await fetchSettings({ bypassCache: true });
+const [settings, services] = await Promise.all([
+  fetchSettings({ bypassCache: true }),
+  fetchPublicJson<Array<{ slug: string; title: string }>>(`${API_BASE}/v1/services`).catch(() => []),
+]);
 
 try {
   const [slidesRes, categoriesRes, trendingRes] = await Promise.all([
@@ -34,7 +39,7 @@ try {
     fetch(`${API_BASE}/v1/products/featured`).then(r => r.ok ? r.json() : []),
   ]);
   heroSlides = slidesRes || [];
-  categories = categoriesRes || [];
+  categories = (categoriesRes || []).filter((category: any) => Number(category.products_count) > 0);
   trendingItems = trendingRes || [];
 } catch (err) {
   console.error('[index.astro] Failed to load homepage data:', err);
@@ -44,11 +49,11 @@ const t = (key: string, def: string) => settings[key] || def;
 
 const weldingPrimaryImage = t("home_welding_image", "/images/welding.jpg");
 const weldingSecondaryImage = t("home_welding_secondary_image", "/images/workshop.jpg");
-const weldingServiceSlug = (t("home_welding_service_slug", "custom-fabrication") || "custom-fabrication").trim();
-const weldingServicePath = `/services/${encodeURIComponent(weldingServiceSlug || "custom-fabrication")}`;
+const weldingServiceSlug = resolveServiceSlug(t("home_welding_service_slug", "custom-fabrication"), services);
+const weldingServicePath = weldingServiceSlug ? `/services/${encodeURIComponent(weldingServiceSlug)}` : '/services';
 const kitchenSystemsCtaLabel = t("home_learn_more_label", "Browse Products");
 
-const title = getPageTitle(settings, 'meta_title', "Midia M Metal | Commercial Kitchen Equipment & Welding");
+const title = getPageTitle(settings, 'meta_title', "Midia Metal | Commercial Kitchen Equipment & Welding");
 const description = getPageDescription(settings, 'meta_description', "Commercial kitchen equipment, stainless steel fabrication, ventilation systems and canopy installation. Our factory is in London.");
 const image = settings.site_logo || '/logo.png';
 const normalizeImage = (value: unknown, fallback = '/logo.png') => {
@@ -62,10 +67,11 @@ const normalizeImage = (value: unknown, fallback = '/logo.png') => {
 
 const contactPhone = settings['contact_phone'] || '';
 const organizationJsonLd = buildOrganizationJsonLd({
-  name: settings.site_name || 'Midia M Metal',
+  name: settings.site_name || 'Midia Metal',
   url: `${siteUrl}/`,
   logo: new URL(image, siteUrl).href,
   email: settings['contact_email'] || '',
+  address: settings.contact_address,
   ...(contactPhone ? { telephone: contactPhone } : {}),
   sameAs: [],
 });
@@ -73,7 +79,9 @@ const organizationJsonLd = buildOrganizationJsonLd({
 const websiteJsonLd = {
   '@context': 'https://schema.org',
   '@type': 'WebSite',
-  name: settings.site_name || 'Midia M Metal',
+  '@id': new URL('/#website', siteUrl).href,
+  publisher: { '@id': organizationJsonLd['@id'] },
+  name: settings.site_name || 'Midia Metal',
   url: `${siteUrl}/`,
   description: truncateText(stripHtml(description)),
 };
@@ -84,6 +92,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
 ---
 
 <BaseLayout
+  settings={settings}
   title={title}
   description={description}
   image={image}

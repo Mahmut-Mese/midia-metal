@@ -34,10 +34,14 @@ const contactMapSearchUrl = getGoogleMapsSearchUrl(contactAddress);
 ---
 
 <BaseLayout
-  title={getPageTitle(settings, 'contact_meta_title', 'Contact Midia M Metal | Kitchen Equipment & Fabrication')}
-  description={getPageDescription(settings, 'contact_meta_description', 'Contact Midia M Metal for kitchen equipment, bespoke fabrication, ventilation systems, canopies and wall cladding. Our factory is in London.')}
+  settings={settings}
+  title={getPageTitle(settings, 'contact_meta_title', 'Contact Midia Metal | Kitchen Equipment & Fabrication')}
+  description={getPageDescription(settings, 'contact_meta_description', 'Contact Midia Metal for kitchen equipment, bespoke fabrication, ventilation systems, canopies and wall cladding. Our factory is in London.')}
   canonicalPath="/contact"
-  structuredData={[buildBreadcrumbJsonLd([
+  structuredData={[{
+    '@context': 'https://schema.org', '@type': 'ContactPage', url: new URL('/contact', siteUrl).href,
+    mainEntity: { '@id': new URL('/#organization', siteUrl).href },
+  }, buildBreadcrumbJsonLd([
     { name: 'Home', url: `${siteUrl}/` },
     { name: 'Contact', url: `${siteUrl}/contact` },
   ])]}
@@ -47,12 +51,12 @@ const contactMapSearchUrl = getGoogleMapsSearchUrl(contactAddress);
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-12 md:gap-16">
         <!-- Static Contact Info -->
         <div>
-          <p class="text-[10px] font-bold uppercase tracking-[0.22em] text-[#10275c] mb-5">{t("contact_hero_label", "Contact Midia M Metal")}</p>
+          <p class="text-[10px] font-bold uppercase tracking-[0.22em] text-[#10275c] mb-5">{t("contact_hero_label", "Contact Midia Metal")}</p>
           <h1 class="font-sans text-[38px] md:text-[52px] leading-[1.05] font-semibold text-[#10275c] mb-6 whitespace-pre-line">
             {t("contact_hero_title", "Product and project enquiries.")}
           </h1>
           <p class="text-[#58657f] text-[16px] leading-8 max-w-[560px] mb-6 whitespace-pre-line">
-            {t("contact_welcome", "Contact Midia M Metal for enquiries about commercial kitchen equipment, fabrication and installation.")}
+            {t("contact_welcome", "Contact Midia Metal for enquiries about commercial kitchen equipment, fabrication and installation.")}
           </p>
           <div class="flex flex-wrap gap-3 mb-10">
             {contactPhone && (

@@ -1,0 +1,24 @@
+# Only midiametal.com and its www alias. Replace @LIVE_ROOT@ with the private
+# /home/<account>/domains/midiametal.com/.midia-live directory before installation.
+Options -Indexes
+RewriteEngine On
+
+<IfModule mod_headers.c>
+    Header always set X-Robots-Tag "noindex, nofollow"
+</IfModule>
+
+RewriteCond %{HTTP_HOST} !^(www\.)?midiametal\.com$ [NC]
+RewriteRule ^ - [R=404,L]
+# Hostinger already redirects HTTP to HTTPS at its edge. Only canonicalize www
+# here; repeating TLS detection behind the CDN can create a redirect loop.
+RewriteCond %{HTTP_HOST} ^www\.midiametal\.com$ [NC]
+RewriteRule ^ https://midiametal.com%{REQUEST_URI} [R=301,L,NE]
+
+RewriteRule ^(?:api|sanctum)(?:/|$) __live_laravel__/index.php [L,QSA]
+
+PassengerAppRoot @LIVE_ROOT@/current/frontend
+PassengerAppType node
+PassengerNodejs /opt/alt/alt-nodejs22/root/bin/node
+PassengerStartupFile server.mjs
+PassengerBaseURI /
+PassengerRestartDir @LIVE_ROOT@/current/frontend/tmp
