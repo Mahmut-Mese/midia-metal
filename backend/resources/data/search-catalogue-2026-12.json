@@ -50,7 +50,10 @@
         },
         "description": {
           "was": "d1bb253f86449097d62f5f189dcf2ca05412ce69f1511e7962f1b145e10d3f08",
-          "set": "<p>Send the complete GBD 630/4/3 nameplate reference for confirmation of the required fan version and operating rating.</p>"
+          "set": "<p>Send the complete GBD 630/4/3 nameplate reference for confirmation of the required fan version and operating rating.</p>",
+          "qa": {
+            "was": "a6d47a1d8fe87db9aff8be444747a0c2a6eb71936734fb2633649a92d148fde9"
+          }
         }
       },
       "specifications": {
@@ -280,7 +283,10 @@
         },
         "description": {
           "was": "8448c9aefbc7e106ae3ce8e48afbc94ce7332c2de3574497e6d1d7be4f2987ed",
-          "set": "<p>Use the complete Woods type-plate number to confirm the exact MaXfan Compac configuration required.</p>"
+          "set": "<p>Use the complete Woods type-plate number to confirm the exact MaXfan Compac configuration required.</p>",
+          "qa": {
+            "was": "34c500532324a34bf12358aa6239f09dce68769328256b35ae856a758070df8e"
+          }
         }
       },
       "specifications": {
@@ -346,7 +352,10 @@
         },
         "description": {
           "was": "3db21d3798ceb0f747596128cf6c7b9aede145c86ed5a2faf3d9b23b85119a12",
-          "set": "<p>For replacement enquiries, provide the original DX571459 nameplate and casing details. The workshop can check whether an alternative item matches your installation.</p>"
+          "set": "<p>For replacement enquiries, provide the original DX571459 nameplate and casing details. The workshop can check whether an alternative item matches your installation.</p>",
+          "qa": {
+            "was": "ed5410a4e0187b7d43a874659808f5b6ee5fa093ac98b70a36df116d0081c091"
+          }
         }
       },
       "specifications": {
@@ -498,7 +507,10 @@
         },
         "description": {
           "was": "9d154b147bd54922d169ad0213d4c23bb01ef6c7b5efd95ad083495e64696338",
-          "set": "<p>For circle-finish sheet reference 65, send the required grade and thickness with your panel dimensions. The workshop can verify the stock line against your brief.</p>"
+          "set": "<p>For circle-finish sheet reference 65, send the required grade and thickness with your panel dimensions. The workshop can verify the stock line against your brief.</p>",
+          "qa": {
+            "was": "afedc6b7bbd5f297dae71fa7f589e940aa6750f39843b0279585092d6fe73ff5"
+          }
         }
       },
       "specifications": {
@@ -526,7 +538,10 @@
         },
         "description": {
           "was": "c22692e1acd911235a1205303522fea511b67585372d0cec0b775749084d38ea",
-          "set": "<p>This 430 circle-polished sheet is listed in a 2500 × 1250 mm format. Confirm the nominal thickness before ordering or matching an existing panel.</p>"
+          "set": "<p>This 430 circle-polished sheet is listed in a 2500 × 1250 mm format. Confirm the nominal thickness before ordering or matching an existing panel.</p>",
+          "qa": {
+            "was": "3f7331cf07a9c9af4bf88960b39d8d2422525b8e2a7bba1e88ea0f647024c19c"
+          }
         }
       },
       "specifications": {
@@ -550,7 +565,10 @@
         },
         "description": {
           "was": "242c83a716e8591d6cc43ccf7d282ba6b798ca2c28ccae4b0343e32de2b61a0b",
-          "set": "<p>This stainless steel bowl has rounded internal corners. Send the existing opening dimensions and the supplier drawing when enquiring about reference 71.</p>"
+          "set": "<p>This stainless steel bowl has rounded internal corners. Send the existing opening dimensions and the supplier drawing when enquiring about reference 71.</p>",
+          "qa": {
+            "was": "36d01d1cb14d4c5f12225ea0933a28737cbd815b5d575909f58f71851db9e81f"
+          }
         }
       },
       "specifications": {
@@ -586,7 +604,11 @@
       "attributes": {
         "description": {
           "was": "5a73be1715f7c55a645b9b2049fff0840f82b8618ebeb7ca239fa98d46b9539f",
-          "set": "<p>Stainless steel mesh filters for commercial kitchen extraction. Compare the listed filter dimensions with the existing frame before selecting a size.</p><div class=\"content-section\"><div class=\"layout-block layout-block--image-left\"><div class=\"layout-media\"><img src=\"https://midiametal.com/storage/uploads/1793871052_ZbFw8IMhY9.jpg\" alt=\"\" loading=\"lazy\" style=\"height:auto; max-width:100%;\" /></div><div class=\"layout-copy\"><p></p></div></div></div>"
+          "set": "<p>Stainless steel mesh filters for commercial kitchen extraction. Compare the listed filter dimensions with the existing frame before selecting a size.</p><div class=\"content-section\"><div class=\"layout-block layout-block--image-left\"><div class=\"layout-media\"><img src=\"https://midiametal.com/storage/uploads/1793871052_ZbFw8IMhY9.jpg\" alt=\"\" loading=\"lazy\" style=\"height:auto; max-width:100%;\" /></div><div class=\"layout-copy\"><p></p></div></div></div>",
+          "qa": {
+            "was": "f5ecf482b3635413fe36fd0b337cab1ab6e06dc5cc28dcc2b4d06a844a274112",
+            "set": "<p>Stainless steel mesh filters for commercial kitchen extraction. Compare the listed filter dimensions with the existing frame before selecting a size.</p><div class=\"content-section\"><div class=\"layout-block layout-block--image-left\"><div class=\"layout-media\"><img src=\"/storage/uploads/1793871052_ZbFw8IMhY9.jpg\" alt=\"\" loading=\"lazy\" style=\"height:auto; max-width:100%;\" /></div><div class=\"layout-copy\"><p></p></div></div></div>"
+          }
         }
       }
     },

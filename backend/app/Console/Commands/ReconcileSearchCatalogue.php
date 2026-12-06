@@ -9,6 +9,7 @@ use App\Models\SiteSetting;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 
 class ReconcileSearchCatalogue extends Command
 {
@@ -18,7 +19,7 @@ class ReconcileSearchCatalogue extends Command
 
     public function handle(): int
     {
-        $manifest = json_decode(file_get_contents(resource_path('data/search-catalogue-2026-12.json')), true, flags: JSON_THROW_ON_ERROR);
+        $manifest = File::json(resource_path('data/search-catalogue-2026-12.json'), JSON_THROW_ON_ERROR);
         $apply = (bool) $this->option('apply');
         $changed = 0;
         $conflicts = 0;
@@ -108,13 +109,15 @@ class ReconcileSearchCatalogue extends Command
     {
         foreach ($entry['attributes'] ?? [] as $key => $change) {
             $current = $record->getAttribute($key);
-            if ($current === $change['set']) {
+            // The live import rewrote media hostnames in some reviewed QA descriptions.
+            $review = app()->environment('qa') ? array_replace($change, $change['qa'] ?? []) : $change;
+            if ($current === $review['set']) {
                 continue;
             }
-            if (hash('sha256', (string) $current) !== $change['was']) {
+            if ($current !== $change['set'] && ! in_array(hash('sha256', (string) $current), [$change['was'], $review['was']], true)) {
                 return false;
             }
-            $record->setAttribute($key, $change['set']);
+            $record->setAttribute($key, $review['set']);
         }
         if (isset($entry['specifications'])) {
             $specs = $record->specifications ?? [];
