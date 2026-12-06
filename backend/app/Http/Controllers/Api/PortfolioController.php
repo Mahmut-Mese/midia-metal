@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\PublicCatalogueRecord;
 use App\Models\PortfolioCategory;
 use App\Models\PortfolioProject;
 use App\Support\PortfolioDescription;
@@ -22,9 +23,7 @@ class PortfolioController extends Controller
 
     public function show($slug)
     {
-        $project = PortfolioProject::with('portfolioCategory')->where('active', true)
-            ->where(fn ($q) => $q->where('slug', $slug)->orWhere('id', $slug))
-            ->firstOrFail();
+        $project = PublicCatalogueRecord::find(PortfolioProject::with('portfolioCategory'), (string) $slug);
 
         // Re-sanitize on read so older rows never become trusted markup merely
         // because the frontend now supports section-based descriptions.

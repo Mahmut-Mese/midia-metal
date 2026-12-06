@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\PublicCatalogueRecord;
 use App\Models\HeroSlide;
 use App\Models\Product;
 use App\Models\ProductCategory;
@@ -57,9 +58,7 @@ class ProductController extends Controller
 
     public function show($id)
     {
-        $product = Product::with(['category', 'reviews.customer:id,name'])->where('active', true)
-            ->where(fn ($q) => $q->where('id', $id)->orWhere('slug', $id))
-            ->firstOrFail();
+        $product = PublicCatalogueRecord::find(Product::with(['category', 'reviews.customer:id,name']), (string) $id);
 
         $configuredFrontendUrl = rtrim((string) config('app.frontend_url'), '/');
         $frontendUrl = $configuredFrontendUrl !== '' && ! preg_match('/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i', $configuredFrontendUrl)
@@ -67,7 +66,7 @@ class ProductController extends Controller
             : rtrim((string) request()->getSchemeAndHttpHost(), '/');
         $productPath = '/shop/'.($product->slug ?: $product->id);
         $shareUrl = $frontendUrl.$productPath;
-        $shareText = $product->name.' | Midia M Metal';
+        $shareText = $product->name.' | Midia Metal';
 
         $instagramUrl = trim((string) SiteSetting::where('key', 'social_instagram')->value('value'));
         if ($instagramUrl !== '' && ! preg_match('/^https?:\/\//i', $instagramUrl)) {
@@ -87,7 +86,7 @@ class ProductController extends Controller
 
     public function related($id)
     {
-        $product = Product::where('id', $id)->orWhere('slug', $id)->firstOrFail();
+        $product = PublicCatalogueRecord::find(Product::query(), (string) $id);
 
         $related = Product::with('category')
             ->where('active', true)

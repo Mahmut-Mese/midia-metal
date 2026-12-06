@@ -9,7 +9,7 @@ export const GET: APIRoute = async ({ site }) => {
     const response = await fetch(`${getApiBase()}/v1/sitemap`, { signal: AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error(`Sitemap API: ${response.status}`);
     const entries: Array<{ path: string; lastmod?: string }> = await response.json();
-    const origin = (site || new URL('https://midiammetal.com')).origin;
+    const origin = (site || new URL('https://midiametal.com')).origin;
     const urls = entries.map(entry => {
       if (!/^\/(shop|blog|services|portfolio)\//.test(entry.path)) throw new Error('Invalid sitemap path');
       const lastmod = entry.lastmod && !Number.isNaN(Date.parse(entry.lastmod)) ? `<lastmod>${xml(entry.lastmod)}</lastmod>` : '';

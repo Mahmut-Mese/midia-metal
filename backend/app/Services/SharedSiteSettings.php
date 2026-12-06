@@ -57,7 +57,7 @@ class SharedSiteSettings
     {
         $replacements = [];
         foreach (self::TOKENS as $key) {
-            $value = (string) ($values[$key] ?? ($key === 'site_name' ? 'Midia M Metal' : ''));
+            $value = (string) ($values[$key] ?? ($key === 'site_name' ? 'Midia Metal' : ''));
             $replacements['{{'.$key.'}}'] = $html ? htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') : $value;
         }
 

@@ -1,3 +1,5 @@
+import { sectionHeadings } from "@/lib/public-html";
+import { initialProductSelection, selectedProductUrl } from "@/lib/product-discovery";
 import {
   Heart,
   ShoppingCart,
@@ -201,7 +203,7 @@ const normalizeVariantTableColumns = (value: unknown): VariantTableColumns => {
   };
 };
 
-function ProductDetailIsland({ id, initialProduct, initialRelated }: { id: string; initialProduct?: any; initialRelated?: any[] }) {
+function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuery = "" }: { id: string; initialProduct?: any; initialRelated?: any[]; selectionQuery?: string }) {
   const wishlist = useStore($wishlist);
   const customer = useStore($customer);
   
@@ -217,43 +219,7 @@ function ProductDetailIsland({ id, initialProduct, initialRelated }: { id: strin
   const [product, setProduct] = useState<any>(initialProduct || null);
   const [related, setRelated] = useState<any[]>(initialRelated || []);
   const [loading, setLoading] = useState(!initialProduct);
-  const [selectedVariants, setSelectedVariants] = useState<Record<string, any>>(() => {
-    // Pre-compute initial variant selection from initialProduct if available
-    if (!initialProduct?.variants?.length) return {};
-    const prodRes = initialProduct;
-    const variants: Record<string, any> = {};
-    if (getProductVariantMode(prodRes) === "combination") {
-      const productOptionNames = getVariantOptionNames(prodRes);
-      productOptionNames.forEach((optionName) => {
-        const values = getVariantOptionValues(prodRes, optionName, {});
-        if (values.length === 1) {
-          variants[optionName] = { option: optionName, value: values[0] };
-        }
-      });
-    } else {
-      const validVariants = prodRes.variants.filter((v: any) => v.price !== null && v.price !== undefined && String(v.price).trim() !== "");
-      if (validVariants.length > 0) {
-        const cheapest = validVariants.reduce((min: any, curr: any) => {
-          const currPrice = parseFloat(String(curr.price).replace(/[^\d.-]/g, "")) || 0;
-          const minPrice = parseFloat(String(min.price).replace(/[^\d.-]/g, "")) || 0;
-          return currPrice < minPrice ? curr : min;
-        }, validVariants[0]);
-        variants[cheapest.option] = cheapest;
-        const otherOptions = Array.from(new Set(prodRes.variants.map((v: any) => v.option))).filter(o => o !== cheapest.option);
-        otherOptions.forEach(opt => {
-          const firstMatch = prodRes.variants.find((v: any) => v.option === opt);
-          if (firstMatch) variants[opt as string] = firstMatch;
-        });
-      } else {
-        const allOptions = Array.from(new Set(prodRes.variants.map((v: any) => v.option)));
-        allOptions.forEach(opt => {
-          const firstMatch = prodRes.variants.find((v: any) => v.option === opt);
-          if (firstMatch) variants[opt as string] = firstMatch;
-        });
-      }
-    }
-    return variants;
-  });
+  const [selectedVariants, setSelectedVariants] = useState<Record<string, any>>(() => initialProductSelection(initialProduct, selectionQuery));
 
   const [reviewRating, setReviewRating] = useState<number>(5);
   const [reviewComment, setReviewComment] = useState("");
@@ -354,22 +320,21 @@ function ProductDetailIsland({ id, initialProduct, initialRelated }: { id: strin
     : variantOptions.length > 0 && !hasCompleteSelection
     ? "Stock: Select options"
     : availableStock === null
-    ? "Stock: Available"
+    ? "Available to order"
     : isOutOfStock
       ? "Stock: Not available"
       : `Stock: ${availableStock}`;
 
   const getProductStockLabel = (item: any): string => {
-    if (!item?.track_stock) return "Stock: Available";
+    if (!item?.track_stock) return "Available to order";
 
     const quantity = Number(item.stock_quantity ?? 0);
     return quantity > 0 ? `Stock: ${quantity}` : "Stock: Out of stock";
   };
-  const shareUrl = isHydrated && typeof window !== "undefined"
-    ? new URL(window.location.pathname, window.location.origin).href
-    : new URL(`/shop/${product?.slug || id}`, import.meta.env.SITE || 'https://midiammetal.com').href;
-  const shareText = encodeURIComponent(`${product?.name || "Product"} | Midia M Metal`);
-  const description = (product?.description || "").trim();
+  const shareOrigin = isHydrated ? window.location.origin : import.meta.env.SITE || 'https://midiametal.com';
+  const shareUrl = selectedProductUrl(new URL(`/shop/${encodeURIComponent(product?.slug || id)}`, shareOrigin).href, selectedVariants);
+  const shareText = encodeURIComponent(`${product?.name || "Product"} | Midia Metal`);
+  const description = useMemo(() => sectionHeadings((product?.description || "").trim()), [product?.description]);
   const descriptionHasHtml = /<\/?[a-z][\s\S]*>/i.test(description);
   const descriptionHasTable = /<table[\s>]/i.test(description);
   const hasEditorial = hasProductEditorial(description);
@@ -547,7 +512,10 @@ function ProductDetailIsland({ id, initialProduct, initialRelated }: { id: strin
 
     return entries;
   });
-  const productSpecEntries = normalizeProductSpecEntries(product?.specifications);
+  const allProductSpecs = normalizeProductSpecEntries(product?.specifications);
+  const reviewNote = allProductSpecs.find(([name]) => name === "Specification review")?.[1];
+  const manufacturerReference = allProductSpecs.find(([name]) => name === "Manufacturer reference")?.[1];
+  const productSpecEntries = allProductSpecs.filter(([key]) => key !== "Specification review" && key !== "Manufacturer reference");
   const shouldShowVariantSpecifications = Boolean(selectedShippingVariant)
     || selectedGeneralVariants.length > 0
     || selectedVariantSpecEntries.length > 0;
@@ -574,71 +542,29 @@ function ProductDetailIsland({ id, initialProduct, initialRelated }: { id: strin
   };
 
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        setLoading(true);
-        const [prodRes, relRes] = await Promise.all([
-          apiFetch<Product>(`/v1/products/${id}`),
-          apiFetch<Product[]>(`/v1/products/${id}/related`)
-        ]);
-
-        const initialVariants: Record<string, { option: string; value: string; price?: string | null }> = {};
-        if (prodRes.variants && prodRes.variants.length > 0) {
-          if (getProductVariantMode(prodRes) === "combination") {
-            const productOptionNames = getVariantOptionNames(prodRes);
-            productOptionNames.forEach((optionName) => {
-              const values = getVariantOptionValues(prodRes, optionName, {});
-              if (values.length === 1) {
-                initialVariants[optionName] = {
-                  option: optionName,
-                  value: values[0],
-                };
-              }
-            });
-          } else {
-            const validVariants = prodRes.variants.filter((v) => 'price' in v && v.price !== null && v.price !== undefined && String(v.price).trim() !== "");
-            if (validVariants.length > 0) {
-              const cheapest = validVariants.reduce((min, curr) => {
-                const currPrice = parseFloat(String(curr.price).replace(/[^\d.-]/g, "")) || 0;
-                const minPrice = parseFloat(String(min.price).replace(/[^\d.-]/g, "")) || 0;
-                return currPrice < minPrice ? curr : min;
-              }, validVariants[0]);
-
-              const cheapestLegacy = cheapest as { option: string; value: string; price?: string | null };
-              initialVariants[cheapestLegacy.option] = cheapestLegacy;
-
-              const otherOptions = Array.from(new Set(prodRes.variants.map((v) => 'option' in v ? v.option : ''))).filter(o => o !== cheapestLegacy.option);
-              otherOptions.forEach(opt => {
-                const firstMatch = prodRes.variants!.find((v) => 'option' in v && v.option === opt);
-                if (firstMatch && 'option' in firstMatch) initialVariants[opt as string] = firstMatch as { option: string; value: string; price?: string | null };
-              });
-            } else {
-              const allOptions = Array.from(new Set(prodRes.variants.map((v) => 'option' in v ? v.option : '')));
-              allOptions.forEach(opt => {
-                const firstMatch = prodRes.variants!.find((v) => 'option' in v && v.option === opt);
-                if (firstMatch && 'option' in firstMatch) initialVariants[opt as string] = firstMatch as { option: string; value: string; price?: string | null };
-              });
-            }
-          }
-          setSelectedVariants(initialVariants);
-        } else {
-          setSelectedVariants({});
-        }
-
-        setProduct(prodRes);
-        setRelated(relRes.slice(0, 3));
-      } catch (err) {
-        console.error("Failed to load product", err);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    if (id) {
-      setMainImageIndex(0);
-      fetchData();
+    let current = true;
+    setMainImageIndex(0);
+    if (initialProduct) {
+      setProduct(initialProduct);
+      setRelated(initialRelated || []);
+      setSelectedVariants(initialProductSelection(initialProduct, selectionQuery));
+      setLoading(false);
+      return undefined;
     }
-  }, [id]);
+    if (!id) return undefined;
+    setLoading(true);
+    Promise.all([
+      apiFetch<Product>(`/v1/products/${encodeURIComponent(id)}`),
+      apiFetch<Product[]>(`/v1/products/${encodeURIComponent(id)}/related`).catch(() => []),
+    ]).then(([item, neighbours]) => {
+      if (!current) return;
+      setProduct(item);
+      setRelated(neighbours.slice(0, 3));
+      setSelectedVariants(initialProductSelection(item, selectionQuery));
+    }).catch(error => console.error("Failed to load product", error))
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [id, initialProduct, initialRelated, selectionQuery]);
 
   useEffect(() => {
     const cap = availableStock !== null
@@ -867,6 +793,12 @@ function ProductDetailIsland({ id, initialProduct, initialRelated }: { id: strin
                 <Heart className={`w-5 h-5 ${isInWishlist(product.id) ? 'fill-orange' : ''}`} />
               </button>
             </div>
+            {reviewNote && <p className="my-4 text-sm text-primary" role="note">
+              {reviewNote} <a className="underline" href={getProductQuoteUrl(product, selectedVariants)}>Confirm this specification</a>
+            </p>}
+            {manufacturerReference && /^https?:\/\//i.test(manufacturerReference) &&
+              <a className="my-2 inline-block text-sm text-primary underline" href={manufacturerReference}>Manufacturer’s technical reference</a>}
+
             <div className="flex items-baseline gap-3 mt-3 mb-3">
               <p className="text-orange text-[28px] md:text-[34px] leading-none font-medium">
                 {product.price_on_request ? PRICE_ON_REQUEST_LABEL : formatMoneyValue(displayedTotalPrice)}
@@ -983,7 +915,7 @@ function ProductDetailIsland({ id, initialProduct, initialRelated }: { id: strin
                   <span className="font-semibold text-primary">SKU:</span>{" "}
                   <span className="text-[#6e7a92]">{product.id}</span>
                 </p>
-                {product.product_code && (
+                {product.product_code && !reviewNote && (
                   <p>
                     <span className="font-semibold text-primary">Product Code:</span>{" "}
                     <span className="text-[#6e7a92]">{product.product_code}</span>

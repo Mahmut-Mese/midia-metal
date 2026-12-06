@@ -6,6 +6,8 @@ export const prerender = false;
  * Server-rendered: fetches fresh category + products data on every request.
  * This ensures new products appear immediately after being added in admin.
  */
+import { fetchPublicRecord, fetchPublicPage, PublicApiError, temporarilyUnavailable } from '@/lib/public-api';
+import RelatedPages from '@/components/RelatedPages.astro';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { getApiBase } from '@/lib/api-base';
 import { getStandardizedDisplayPrice, getStandardizedDisplayTitle } from '@/lib/pricing';
@@ -23,35 +25,24 @@ const categoryPath = `/shop/category/${encodeURIComponent(slug || '')}`;
 const categoryPageUrl = (value: number) => value > 1 ? `${categoryPath}?page=${value}` : categoryPath;
 const productParams = new URLSearchParams({ category: slug || '', page: String(page) });
 
-// Fetch category info + products in parallel at request time
-let category: any = null;
-let products: any[] = [];
-let lastPage = 1;
-let total = 0;
-
+let category;
+let productsPage;
 try {
-  const [catRes, prodRes] = await Promise.all([
-    fetch(`${API}/product-categories`, { cache: 'no-store' }).then(r => r.ok ? r.json() : []),
-    fetch(`${API}/products?${productParams}`, { cache: 'no-store' }).then(r => r.ok ? r.json() : { data: [] }),
+  [category, productsPage] = await Promise.all([
+    fetchPublicRecord(`${API}/product-categories/${encodeURIComponent(slug!)}`),
+    fetchPublicPage(`${API}/products?${productParams}`).catch(() => { throw new Error("Category products temporarily unavailable"); }),
   ]);
-  
-  const allCategories = Array.isArray(catRes) ? catRes : catRes.data || [];
-  category = allCategories.find((c: any) => c.slug === slug) || null;
-  products = prodRes.data || [];
-  lastPage = prodRes.last_page || 1;
-  total = prodRes.total || 0;
-} catch (e) {
-  console.error('Failed to fetch category data:', e);
+} catch (error) {
+  if (error instanceof PublicApiError && error.status === 404) return Astro.rewrite('/404');
+  return temporarilyUnavailable();
 }
-
-// 404 if category not found
-if (!category) {
-  return Astro.redirect('/404');
-}
+const products = productsPage.data;
+const lastPage = Math.max(1, productsPage.last_page || 1);
+const total = productsPage.total || 0;
 if (page > lastPage) return Astro.redirect(categoryPageUrl(lastPage));
 
 const pageTitle = category?.name || 'Category';
-const pageDescription = category?.description || `Browse ${pageTitle} products from Midia M Metal.`;
+const pageDescription = category?.description || `Browse ${pageTitle} products from Midia Metal.`;
 const categoryImage = normalizeMediaUrl(category?.image, '/logo.png');
 
 // CollectionPage + ItemList JSON-LD
@@ -76,7 +67,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
 ---
 
 <BaseLayout
-  title={pageTitle}
+  title={page > 1 ? `${pageTitle} – Page ${page}` : pageTitle}
   description={pageDescription}
   image={categoryImage}
   canonicalPath={categoryPageUrl(page)}
@@ -118,7 +109,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
 
     <!-- Products grid -->
     <section id="category-products" class="container mx-auto px-4 lg:px-8 pb-20 md:pb-24">
-      <h3 class="font-sans text-[34px] md:text-[46px] leading-none font-semibold text-[#10275c] mb-8">Products</h3>
+      <h2 class="font-sans text-[34px] md:text-[46px] leading-none font-semibold text-[#10275c] mb-8">Products</h2>
 
       {products.length > 0 ? (
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 md:gap-x-8 gap-y-10">
@@ -136,9 +127,9 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
                   loading="lazy"
                 />
               </div>
-              <h4 class="font-sans text-[18px] md:text-[20px] leading-tight font-semibold text-primary group-hover:text-orange transition-colors">
+              <h3 class="font-sans text-[18px] md:text-[20px] leading-tight font-semibold text-primary group-hover:text-orange transition-colors">
                 {getStandardizedDisplayTitle(product)}
-              </h4>
+              </h3>
               <p class="text-[16px] md:text-[20px] text-[#5e6e8c] mt-2">
                 {getStandardizedDisplayPrice(product)}
               </p>
@@ -147,7 +138,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
         </div>
       ) : (
         <div class="py-12 px-6 border border-[#cfd8e6] bg-[#f4f5f7] text-[#6f7c95]">
-          No products found for this category.
+          There are currently no products listed in this category. <a href="/get-a-quote" class="underline">Ask about availability</a>.
         </div>
       )}
       {lastPage > 1 && (
@@ -161,4 +152,5 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
       )}
     </section>
   </div>
+  <RelatedPages path={`/shop/category/${slug}`} />
 </BaseLayout>

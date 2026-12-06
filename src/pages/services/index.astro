@@ -18,6 +18,7 @@
  * Converted: Pure Astro (0 client-side JS for this page content)
  */
 import { Image } from 'astro:assets';
+import { fetchPublicList, temporarilyUnavailable } from '@/lib/public-api';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { getApiBase } from '@/lib/api-base';
 import { buildBreadcrumbJsonLd, buildItemListJsonLd } from '@/lib/seo';
@@ -32,10 +33,10 @@ const settings = await fetchSettings({ bypassCache: true });
 let services: any[] = [];
 
 try {
-  const servicesRes = await fetch(`${API_BASE}/v1/services`).then(r => r.ok ? r.json() : []);
+  const servicesRes = await fetchPublicList(`${API_BASE}/v1/services`);
   services = servicesRes || [];
 } catch (err) {
-  console.error('Failed to load services data:', err);
+  return temporarilyUnavailable();
 }
 
 // Helper: get setting
@@ -62,7 +63,8 @@ const itemListJsonLd = services.length > 0
 ---
 
 <BaseLayout
-  title={getPageTitle(settings, 'services_meta_title', "Commercial Kitchen Services | Midia M Metal")}
+  settings={settings}
+  title={getPageTitle(settings, 'services_meta_title', "Commercial Kitchen Services | Midia Metal")}
   description={getPageDescription(settings, 'services_meta_description', "Commercial kitchen fabrication, ventilation systems, canopy installation and stainless steel wall cladding. Our factory is in London.")}
   canonicalPath="/services"
   structuredData={[
@@ -84,7 +86,7 @@ const itemListJsonLd = services.length > 0
             {t("services_hero_tagline", "Stainless steel fabrication, welding and ventilation.")}
           </p>
           <p class="text-[#79849d] text-sm leading-7 mb-8 max-w-lg">
-            {t("services_hero_desc", "Midia M Metal manufactures and installs stainless steel equipment for commercial kitchens. Our services include ventilation systems, extraction canopy installation, wall cladding and bespoke fabrication.")}
+            {t("services_hero_desc", "Midia Metal manufactures and installs stainless steel equipment for commercial kitchens. Our services include ventilation systems, extraction canopy installation, wall cladding and bespoke fabrication.")}
           </p>
           <div class="flex items-center gap-4 flex-wrap">
             {contactActions.map((action) => (

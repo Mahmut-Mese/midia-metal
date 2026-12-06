@@ -7,7 +7,7 @@ import node from '@astrojs/node';
 // https://astro.build/config
 export default defineConfig({
   // Canonical site URL — sets import.meta.env.SITE globally
-  site: 'https://midiammetal.com',
+  site: 'https://midiametal.com',
 
   server: {
     host: true,
@@ -29,10 +29,10 @@ export default defineConfig({
 
   // Image optimization: allow remote images from the backend
   image: {
-    domains: ['127.0.0.1', 'localhost', 'midiammetal.com', 'staging-api.midiawork.com'],
+    domains: ['127.0.0.1', 'localhost', 'midiametal.com', 'staging-api.midiawork.com'],
     remotePatterns: [
       { protocol: 'http', hostname: '127.0.0.1', port: '8000' },
-      { protocol: 'https', hostname: 'midiammetal.com' },
+      { protocol: 'https', hostname: 'midiametal.com' },
       { protocol: 'https', hostname: 'staging-api.midiawork.com' },
     ],
   },
@@ -60,7 +60,8 @@ export default defineConfig({
       applyBaseStyles: false,
     }),
     sitemap({
-      customSitemaps: ['https://midiammetal.com/sitemap-content.xml'],
+      serialize: entry => ({ ...entry, url: new URL(entry.url).pathname === '/' ? entry.url : entry.url.replace(/\/$/, '') }),
+      customSitemaps: ['https://midiametal.com/sitemap-content.xml'],
       filter: (page) =>
         // Exclude admin, auth, and utility pages from sitemap
         !page.includes('/admin/') &&

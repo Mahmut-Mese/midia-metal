@@ -7,6 +7,7 @@ export const prerender = true;
  * Converted from React island: src/islands/FaqIsland.tsx
  * Uses native <details>/<summary> for accordion — zero client-side JS.
  */
+import { fetchPublicList, temporarilyUnavailable } from '@/lib/public-api';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { getApiBase } from '@/lib/api-base';
 import { buildBreadcrumbJsonLd, buildFaqPageJsonLd } from '@/lib/seo';
@@ -14,7 +15,7 @@ import { fetchSettings, getPageTitle, getPageDescription } from '@/lib/settings'
 
 const settings = await fetchSettings();
 const pageTitle = getPageTitle(settings, 'faq_page_title', 'Frequently Asked Questions');
-const pageDescription = getPageDescription(settings, undefined, 'Frequently Asked Questions about Midia M Metal\'s products, services, delivery, and returns.');
+const pageDescription = getPageDescription(settings, undefined, 'Frequently Asked Questions about Midia Metal\'s products, services, delivery, and returns.');
 
 const siteUrl = import.meta.env.SITE;
 const API_BASE = getApiBase();
@@ -23,14 +24,14 @@ const API_BASE = getApiBase();
 let faqs: any[] = [];
 
 try {
-  const res = await fetch(`${API_BASE}/v1/faqs`);
-  faqs = res.ok ? await res.json() : [];
+  faqs = await fetchPublicList(`${API_BASE}/v1/faqs`);
 } catch (err) {
-  console.error('Failed to load FAQs at build time:', err);
+  return temporarilyUnavailable();
 }
 ---
 
 <BaseLayout
+  settings={settings}
   title={pageTitle}
   description={pageDescription}
   canonicalPath="/faq"

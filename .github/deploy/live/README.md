@@ -1,0 +1,96 @@
+# Main-domain deployment with indexing disabled
+
+These files deploy `https://midiametal.com` using Astro/Node 22 and Laravel/PHP
+8.3 on the same Hostinger website. They do not change the existing QA pipeline.
+Public requests remain marked `X-Robots-Tag: noindex, nofollow`, including errors,
+API responses, redirects and static files. The site is publicly accessible;
+`noindex` is a search-engine instruction, not access control.
+
+## Build and check
+
+```sh
+node --test .github/deploy/live/runtime.test.mjs
+npm run check -- --config .github/deploy/live/astro.config.mjs
+API_BACKEND_URL=https://midiametal.com npm run build -- --config .github/deploy/live/astro.config.mjs
+bash .github/deploy/live/validate-build.sh
+```
+
+Browser requests use `/api`. The server accepts only the explicitly configured
+`API_BACKEND_URL=https://midiametal.com`; it never falls back to QA. Public pages
+render at request time, so building does not require the live API to be ready.
+`BUILD_TEST_MODE=true` permits loopback HTTP build fixtures only and is rejected
+by the deployed runtime. Use `DIST_DIR` when validating a custom build directory.
+
+## Manual deployment
+
+1. Inspect and back up the main domain's current document root and configuration.
+   Prepare a dedicated live database/user and persistent uploads, or explicitly
+   resolve the intended data arrangement before activation. Do not silently
+   share QA's database, credentials, storage or runtime. These files do not
+   provision a database or copy content.
+2. Create a private `.midia-live` directory next to `public_html`, containing
+   `releases`, `shared` and `backups`. Stage each release under
+   `releases/live-YYYYMMDDHHMMSS`; never overwrite an existing release.
+   Hostinger's static file worker must be able to traverse the parents of the
+   public storage symlink. Use mode `751` for `.midia-live` and `711` for
+   `shared`; keep `.env`, `mysql.cnf` and database backups at `600`, and private
+   backup directories at `700`. Public uploads retain readable file permissions.
+3. Place the validated `dist`, package manifests and this directory's `server.mjs`
+   in the release's `frontend` directory. Install locked production Node
+   dependencies there and check `sharp` on the server. Create `frontend/tmp`.
+   Place Laravel source and locked production Composer dependencies in `backend`.
+   Link backend `.env` and `storage` to private live-specific shared paths; clear
+   copied Laravel configuration caches and rebuild them with the live environment.
+   Review and back up the selected database before any required migrations.
+4. Write `release.json` at the release root with the exact repository, domain,
+   release name and source commit (40 lowercase hexadecimal characters):
+
+   ```json
+   {"repository":"Mahmut-Mese/midia-metal","domain":"midiametal.com","release":"live-20261205220000","source_commit":"<40-character Git SHA>"}
+   ```
+
+   Also record the deployed source changes and artifact checksum when the build
+   includes uncommitted changes; the source SHA alone does not describe them.
+5. Write a private `frontend/.env` containing the variables below. Install
+   `php-entry.php` as `public_html/__live_laravel__/index.php` with `php.htaccess`
+   alongside it as `.htaccess`. Render `web.htaccess.template` into the public
+   root, replacing `@LIVE_ROOT@` with the absolute private live root. Link public
+   `storage` to the live public uploads and put `storage.htaccess` in that uploads
+   directory as `.htaccess`. Do not leave the old placeholder index active.
+6. Atomically point `.midia-live/current` to the prepared release and touch its
+   `frontend/tmp/restart.txt`. Keep the previous release and document-root backup.
+   Check the public health endpoint for the expected release. If Hostinger still
+   serves the previous release, gracefully restart its old Node worker after
+   verifying its owner, Node executable and physical release directory.
+   If activation fails, restore only this deployment's previous routing/link;
+   database migration rollback requires a separate reviewed decision.
+7. Verify HTTPS and www redirects, `/_live/health`, homepage, shop, product,
+   sitemap, API, login/CSRF, uploaded image and product PDF. Confirm main-domain
+   canonical URLs and `noindex` headers, and verify QA remains operational.
+
+## Environment
+
+Frontend (private `frontend/.env`):
+
+```env
+API_BACKEND_URL=https://midiametal.com
+NODE_ENV=production
+MIDIA_RUNTIME_AUTOSTART=enabled
+MIDIA_RELEASE=live-20261205220000
+MIDIA_COMMIT=<40-character Git SHA>
+HOST=127.0.0.1
+```
+
+Laravel requires its own app key, reviewed database credentials and storage.
+On this host, the live MySQL connection uses the local socket at
+`/var/lib/mysql/mysql.sock`. Verify the active database name when caching a
+release configuration.
+Set `APP_URL` and `FRONTEND_URL` to `https://midiametal.com`,
+`SANCTUM_STATEFUL_DOMAINS=midiametal.com`, `SESSION_DOMAIN=null`,
+`SESSION_SECURE_COOKIE=true`, a live-specific session cookie name, `APP_DEBUG=false`
+and `FRONTEND_DEPLOY_TRIGGER_ENABLED=false`. Check copied absolute content/media
+URLs against the final domain. Preserve existing payment, email and shipping
+behavior unless separately configured; publishing does not enable those services.
+
+No automated main-domain deployment or database provisioning is installed by
+these templates. Keep indexing disabled until explicitly requested otherwise.

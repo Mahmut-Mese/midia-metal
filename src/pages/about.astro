@@ -18,7 +18,7 @@ const siteUrl = import.meta.env.SITE;
 const settings = await fetchSettings({ bypassCache: true });
 
 // SEO — title/description from API with hardcoded fallbacks
-const pageTitle = getPageTitle(settings, 'about_meta_title', "About Midia M Metal | Stainless Steel Fabrication");
+const pageTitle = getPageTitle(settings, 'about_meta_title', "About Midia Metal | Stainless Steel Fabrication");
 const pageDescription = getPageDescription(settings, 'about_meta_description', "Stainless steel kitchen equipment, bespoke fabrication, ventilation systems, canopy installation and wall cladding. Our factory is in London.");
 
 // Helper: get setting
@@ -46,6 +46,7 @@ const values = [
 ---
 
 <BaseLayout
+  settings={settings}
   title={pageTitle}
   description={pageDescription}
   image="/images/workshop.jpg"
@@ -56,10 +57,11 @@ const values = [
       { name: 'About Us', url: `${siteUrl}/about` },
     ]),
     buildOrganizationJsonLd({
-      name: t('site_name', 'Midia M Metal'),
+      name: t('site_name', 'Midia Metal'),
       url: `${siteUrl}/`,
       logo: new URL(t('site_logo', '/logo.png'), siteUrl).href,
       email: t('contact_email'),
+      address: t('contact_address'),
       ...(contactPhone ? { telephone: contactPhone } : {}),
     }),
   ]}
@@ -70,13 +72,13 @@ const values = [
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-12 md:gap-14 items-center">
         <div>
           <p class="text-[10px] font-bold uppercase tracking-[0.24em] text-[#10275c] mb-4">
-            {t('about_who_label', "About Midia M Metal")}
+            {t('about_who_label', "About Midia Metal")}
           </p>
           <h1 class="font-sans text-[38px] sm:text-[46px] md:text-[56px] leading-[1.05] font-semibold text-[#10275c] mb-6 whitespace-pre-wrap">
             {t('about_title', "Stainless steel fabrication for commercial kitchens.")}
           </h1>
           <p class="text-[#58657f] text-[15px] leading-8 mb-5 whitespace-pre-wrap">
-            {t('about_content_1', "Midia M Metal manufactures and supplies stainless steel equipment for commercial kitchens. Our factory is in London.")}
+            {t('about_content_1', "Midia Metal manufactures and supplies stainless steel equipment for commercial kitchens. Our factory is in London.")}
           </p>
           <p class="text-[#58657f] text-[15px] leading-8 mb-8 whitespace-pre-wrap">
             {t('about_content_2', "Our in-house team carries out bespoke fabrication and on-site installation. We work from drawings and measurements to produce equipment suited to the available space and its intended use.")}

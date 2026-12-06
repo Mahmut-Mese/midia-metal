@@ -1,3 +1,4 @@
+import { resolveServiceSlug, type ServiceDestination } from "@/lib/service-destination";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
@@ -240,6 +241,7 @@ const normalizeSettingsForDisplay = (settings: SettingRecord[]) => {
 
 export default function AdminSettings() {
     const [settings, setSettings] = useState<SettingRecord[]>([]);
+    const [services, setServices] = useState<ServiceDestination[]>([]);
     const [heroSlides, setHeroSlides] = useState<HeroSlideRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [activeTab, setActiveTab] = useState("general");
@@ -250,13 +252,15 @@ export default function AdminSettings() {
     useEffect(() => {
         const loadData = async () => {
             try {
-                const [settingsRes, slidesRes] = await Promise.all([
+                const [settingsRes, slidesRes, serviceRows] = await Promise.all([
                     apiFetch<SiteSetting[]>("/admin/settings"),
                     apiFetch<HeroSlide[]>("/admin/hero-slides"),
+                    apiFetch<ServiceDestination[]>("/v1/services").catch(() => []),
                 ]);
                 setSettings(settingsRes.filter((setting) => setting.key !== "bank_transfer_accounts"));
                 savedValues.current = Object.fromEntries(settingsRes.map(s => [s.key, s.value]));
                 setHeroSlides(slidesRes);
+                setServices(Array.isArray(serviceRows) ? serviceRows : []);
             } catch {
                 toast.error("Failed to load settings");
             } finally {
@@ -404,7 +408,14 @@ export default function AdminSettings() {
                     || setting.key.replace(/_/g, " ").replace(activeTab, "").trim()
                     || setting.key}
             </label>
-            {setting.type === "richtext" ? (
+            {setting.key === "home_welding_service_slug" && services.length > 0 ? (
+                <select id={`setting-${setting.key}`} value={resolveServiceSlug(setting.value || "", services)}
+                    onChange={(event) => updateSetting(setting.key, event.target.value)}
+                    className="block w-full rounded-md border p-3">
+                    <option value="" disabled>Select a service</option>
+                    {services.map(service => <option key={service.slug} value={service.slug}>{service.title}</option>)}
+                </select>
+            ) : setting.type === "richtext" ? (
                 <SectionTemplateEditor
                     templateKind="page"
                     layoutOnly

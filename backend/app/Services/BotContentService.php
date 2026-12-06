@@ -417,7 +417,7 @@ class BotContentService
             ->get();
         $services = Service::where('active', true)->limit(4)->get();
 
-        $siteName = $meta['siteName'] ?? 'Midia M Metal';
+        $siteName = $meta['siteName'] ?? 'Midia Metal';
         $html = '<main>';
         $html .= '<h1>'.$e($siteName).'</h1>';
         $html .= '<p>Commercial kitchen ventilation, stainless steel fabrication, canopy systems, grease filters and custom metalwork. Our factory is in London.</p>';

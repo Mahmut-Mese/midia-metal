@@ -84,7 +84,7 @@ class SeoMetaService
         $settings = Schema::hasTable('site_settings')
             ? SharedSiteSettings::published()->pluck('value', 'key')
             : collect();
-        $siteName = $settings->get('site_name', 'Midia M Metal');
+        $siteName = $settings->get('site_name', 'Midia Metal');
         $defaultImage = $this->absoluteUrl($baseUrl, $settings->get('site_logo') ?: '/logo.png');
         $contactPhone = $settings->get('contact_phone');
         $contactEmail = $settings->get('contact_email');
@@ -100,7 +100,8 @@ class SeoMetaService
             'canonical' => $path === '' ? $baseUrl.'/' : $this->absoluteUrl($baseUrl, $path),
             'type' => 'website',
             'image' => $defaultImage,
-            'robots' => $status === 404 ? 'noindex, nofollow' : 'index, follow',
+            // Match the Astro frontend: public launch does not enable search indexing.
+            'robots' => 'noindex, nofollow',
             'siteName' => $siteName,
             'twitterSite' => $twitterHandle !== '' ? $twitterHandle : '@midiametal',
             'jsonLd' => [$this->breadcrumbJsonLd([
@@ -256,7 +257,7 @@ class SeoMetaService
             '<meta property="og:type" content="'.$escape($meta['type']).'">',
             '<meta property="og:url" content="'.$escape($meta['canonical']).'">',
             '<meta property="og:image" content="'.$escape($meta['image']).'">',
-            '<meta property="og:site_name" content="'.$escape($meta['siteName'] ?? 'Midia M Metal').'">',
+            '<meta property="og:site_name" content="'.$escape($meta['siteName'] ?? 'Midia Metal').'">',
             '<meta name="twitter:card" content="summary_large_image">',
             '<meta name="twitter:site" content="'.$escape($meta['twitterSite'] ?? '@midiametal').'">',
             '<meta name="twitter:title" content="'.$escape($meta['title']).'">',
@@ -318,7 +319,7 @@ class SeoMetaService
             ],
             'contact' => [
                 'title' => 'Contact | '.$siteName,
-                'description' => $this->normalizeText($settings->get('contact_welcome', 'Get in touch with Midia M Metal for custom metal fabrication and ventilation enquiries.')),
+                'description' => $this->normalizeText($settings->get('contact_welcome', 'Get in touch with Midia Metal for custom metal fabrication and ventilation enquiries.')),
             ],
             'shop' => [
                 'title' => 'Shop | '.$siteName,
