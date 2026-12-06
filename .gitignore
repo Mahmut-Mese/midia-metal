@@ -67,3 +67,6 @@ bun.lockb
 
 # Python deployment helper caches
 __pycache__/
+
+# Local hosting target metadata (no credentials).
+/.hostinger/site.json
