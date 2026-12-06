@@ -15,7 +15,8 @@ import { resolveServiceSlug } from '@/lib/service-destination';
 import { fetchPublicJson } from '@/lib/public-api';
 import HeroCarousel from '@/islands/HeroCarousel';
 import { getApiBase } from '@/lib/api-base';
-import { buildOrganizationJsonLd, buildBreadcrumbJsonLd, stripHtml, truncateText } from '@/lib/seo';
+import { buildBusinessJsonLdFromSettings, buildBreadcrumbJsonLd, stripHtml, truncateText } from '@/lib/seo';
+import { normalizeMediaUrl } from '@/lib/media';
 import { getStandardizedDisplayPrice, getStandardizedDisplayTitle, shouldShowOldPrice } from '@/lib/pricing';
 import { fetchSettings, getPageTitle, getPageDescription } from '@/lib/settings';
 
@@ -38,7 +39,8 @@ try {
     fetch(`${API_BASE}/v1/product-categories`).then(r => r.ok ? r.json() : []),
     fetch(`${API_BASE}/v1/products/featured`).then(r => r.ok ? r.json() : []),
   ]);
-  heroSlides = slidesRes || [];
+  heroSlides = (Array.isArray(slidesRes) ? slidesRes : []).map((slide: any) => ({ ...slide, image: normalizeMediaUrl(slide?.image, '') }))
+    .filter((slide: any) => slide.image);
   categories = (categoriesRes || []).filter((category: any) => Number(category.products_count) > 0);
   trendingItems = trendingRes || [];
 } catch (err) {
@@ -66,15 +68,7 @@ const normalizeImage = (value: unknown, fallback = '/logo.png') => {
 };
 
 const contactPhone = settings['contact_phone'] || '';
-const organizationJsonLd = buildOrganizationJsonLd({
-  name: settings.site_name || 'Midia Metal',
-  url: `${siteUrl}/`,
-  logo: new URL(image, siteUrl).href,
-  email: settings['contact_email'] || '',
-  address: settings.contact_address,
-  ...(contactPhone ? { telephone: contactPhone } : {}),
-  sameAs: [],
-});
+const organizationJsonLd = buildBusinessJsonLdFromSettings(settings, siteUrl);
 
 const websiteJsonLd = {
   '@context': 'https://schema.org',

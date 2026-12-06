@@ -10,7 +10,7 @@
  */
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import ContactForm from '@/islands/ContactForm';
-import { buildBreadcrumbJsonLd } from '@/lib/seo';
+import { buildBreadcrumbJsonLd, buildBusinessJsonLdFromSettings } from '@/lib/seo';
 import { fetchSettings, getPageTitle, getPageDescription } from '@/lib/settings';
 import { getGoogleMapsEmbedUrl, getGoogleMapsSearchUrl } from '@/lib/contact-map';
 
@@ -41,7 +41,7 @@ const contactMapSearchUrl = getGoogleMapsSearchUrl(contactAddress);
   structuredData={[{
     '@context': 'https://schema.org', '@type': 'ContactPage', url: new URL('/contact', siteUrl).href,
     mainEntity: { '@id': new URL('/#organization', siteUrl).href },
-  }, buildBreadcrumbJsonLd([
+  }, buildBusinessJsonLdFromSettings(settings, siteUrl), buildBreadcrumbJsonLd([
     { name: 'Home', url: `${siteUrl}/` },
     { name: 'Contact', url: `${siteUrl}/contact` },
   ])]}

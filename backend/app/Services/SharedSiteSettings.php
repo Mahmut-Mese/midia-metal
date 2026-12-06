@@ -22,6 +22,11 @@ class SharedSiteSettings
     // Optional settings can be missing after importing a database from an older release.
     public const OPTIONAL_DEFAULTS = [
         'contact_mobile' => ['value' => '', 'type' => 'text', 'group' => 'general'],
+        'business_legal_name' => ['value' => '', 'type' => 'text', 'group' => 'general'],
+        'business_alternate_names' => ['value' => '', 'type' => 'text', 'group' => 'general'],
+        'business_company_number' => ['value' => '', 'type' => 'text', 'group' => 'general'],
+        'business_area_served' => ['value' => '', 'type' => 'text', 'group' => 'general'],
+        'business_profile_urls' => ['value' => '', 'type' => 'textarea', 'group' => 'general'],
     ];
 
     public static function managed(): Collection

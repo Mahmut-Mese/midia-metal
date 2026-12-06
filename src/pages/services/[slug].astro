@@ -15,6 +15,7 @@ import ContentVideos from '@/components/ContentVideos';
 import { fetchSettings } from '@/lib/settings';
 import { getApiBase } from '@/lib/api-base';
 import { buildBreadcrumbJsonLd, buildServiceJsonLd } from '@/lib/seo';
+import { normalizeMediaUrl } from '@/lib/media';
 import { serviceContentLayout } from '@/lib/service-content-layout';
 
 const siteUrl = import.meta.env.SITE;
@@ -53,8 +54,9 @@ const serviceJsonLd = buildServiceJsonLd({
   name: pageTitle,
   providerName: settings.site_name || 'Midia Metal',
   description: service?.excerpt || service?.content,
-  image: service?.image,
+  image: service?.image ? normalizeMediaUrl(service.image) : undefined,
   url: serviceUrl,
+  areaServed: settings.business_area_served,
 });
 ---
 
