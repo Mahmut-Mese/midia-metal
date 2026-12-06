@@ -42,7 +42,7 @@ export default function HeroCarousel({ slides = [] }: { slides: Slide[] }) {
           <img
             src={getOptimizedImageSrc(slide.image).src}
             alt={slide.alt || ""}
-            fetchPriority={index === 0 ? "high" : undefined}
+            {...(index === 0 ? { fetchpriority: "high" } : {})}
             width="1367"
             height="599"
             loading={index === 0 ? "eager" : "lazy"}
