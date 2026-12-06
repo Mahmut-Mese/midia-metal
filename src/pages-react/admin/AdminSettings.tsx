@@ -401,7 +401,7 @@ export default function AdminSettings() {
     if (loading) return <div>Loading...</div>;
 
     const renderSettingField = (setting: SettingRecord) => (
-        <div key={setting.id} className="space-y-2">
+        <div key={setting.key} className="space-y-2">
             <label htmlFor={`setting-${setting.key}`} className="block text-sm font-bold text-[#10275c]">
                 {GENERAL_LABELS[setting.key] || FREIGHT_SURCHARGE_LABELS[setting.key]
                     || LABEL_OVERRIDES[setting.key]

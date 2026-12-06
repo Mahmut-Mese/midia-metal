@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AdminSettings from './AdminSettings';
 import { apiFetch } from '@/lib/api';
+import type { SiteSetting } from '@/types/settings';
 import { toast } from 'sonner';
 
 vi.mock('@/lib/api', () => ({ apiFetch: vi.fn() }));
@@ -9,7 +10,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.f
 vi.mock('@/components/admin/ImageUpload', () => ({ default: () => <button type="button">Upload image</button> }));
 vi.mock('@/components/admin/RichTextEditor', () => ({ default: () => <div>Rich text editor</div> }));
 
-const rows = [
+const rows: SiteSetting[] = [
   ['site_name', 'Midia M Metal', 'header'], ['site_logo', '', 'header'],
   ['company_email', 'old@example.com', 'general'], ['contact_email', 'info@midia-metal.com', 'footer'],
   ['contact_phone', '07545888522', 'footer'], ['contact_address', 'London factory address', 'footer'],
@@ -24,6 +25,10 @@ const rows = [
   ['vat_enabled', '1', 'shipping-tax'], ['tax_enabled', '1', 'shipping-tax'],
   ['shipping_rate', '6.50', 'shipping-tax'], ['freight_surcharge_highlands', '7.00', 'shipping-freight'],
 ].map(([key, value, group], id) => ({ id, key, value, group, type: key === 'site_logo' ? 'image' : key.startsWith('social_') ? 'url' : 'text' }));
+rows.push(
+  { key: 'business_legal_name', value: '', group: 'general', type: 'text' },
+  { key: 'business_company_number', value: '', group: 'general', type: 'text' },
+);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -36,6 +41,17 @@ afterEach(cleanup);
 const open = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
 describe('General settings management', () => {
+  it('saves an optional business field independently before it has a database ID', async () => {
+    render(<AdminSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Business identity for search and AI answers' }));
+    fireEvent.change(screen.getByLabelText('Companies House company number'), { target: { value: '01234567' } });
+    expect(screen.getByLabelText(/Legal company name/)).toHaveValue('');
+    open('Save General Settings');
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    const put = vi.mocked(apiFetch).mock.calls.find(([, options]) => options?.method === 'PUT');
+    expect(JSON.parse(put![1]!.body as string)).toEqual({ settings: { business_company_number: '01234567' } });
+  });
+
   it('edits landline and mobile independently and saves both in General', async () => {
     render(<AdminSettings />);
     await screen.findByRole('button', { name: 'Company & contact details' });
@@ -71,7 +87,7 @@ describe('General settings management', () => {
     expect(screen.queryByRole('button', { name: 'shipping tax' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'shipping freight' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/^(vat|tax) (rate|enabled)$/i)).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { expanded: false })).toHaveLength(7);
+    expect(screen.getAllByRole('button', { expanded: false })).toHaveLength(8);
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     open('Company & contact details');
     expect(screen.getByLabelText('Contact email')).toHaveValue('info@midia-metal.com');
