@@ -23,4 +23,21 @@ describe('server-rendered shared settings recovery', () => {
     const { fetchSettings } = await import('./settings');
     expect(await fetchSettings()).toEqual({});
   });
+
+  it('renders managed CMS images on the current site and preserves other setting values', async () => {
+    const legacy = 'https://api-test.midiawork.com/storage/uploads/catalogue.jpg';
+    const cdn = 'https://example.com/photos/workshop.jpg';
+    request.mockResolvedValue({ data: [
+      { key: 'home_comfort_image', value: legacy, type: 'image' },
+      { key: 'site_logo', value: 'https://midiametal.com/storage/logo.png', type: 'image' },
+      { key: 'about_image_1', value: cdn, type: 'image' },
+      { key: 'about_image_2', value: null, type: 'image' },
+      { key: 'contact_map_url', value: legacy, type: 'url' },
+    ] });
+    const { fetchSettings } = await import('./settings');
+    expect(await fetchSettings()).toEqual({
+      home_comfort_image: '/storage/uploads/catalogue.jpg', site_logo: '/storage/logo.png',
+      about_image_1: cdn, about_image_2: '', contact_map_url: legacy,
+    });
+  });
 });

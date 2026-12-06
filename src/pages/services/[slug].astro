@@ -164,7 +164,7 @@ const serviceJsonLd = buildServiceJsonLd({
       ) : (
         <div class="max-w-[1248px] mx-auto px-6 py-14 grid md:grid-cols-2 gap-10 items-start">
           <div class="prose prose-slate max-w-none prose-headings:text-primary" set:html={preparePublicHtml(service.content || '')} />
-          {service.image && <img src={service.image} alt={service.title} width="800" height="600" class="w-full h-auto max-h-[540px] object-contain" />}
+          {service.image && <img src={normalizeMediaUrl(service.image)} alt={service.title} width="800" height="600" class="w-full h-auto max-h-[540px] object-contain" />}
         </div>
       )}
     </article>

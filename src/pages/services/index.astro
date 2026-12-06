@@ -21,6 +21,7 @@ import { Image } from 'astro:assets';
 import { fetchPublicList, temporarilyUnavailable } from '@/lib/public-api';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { getApiBase } from '@/lib/api-base';
+import { normalizeMediaUrl } from '@/lib/media';
 import { buildBreadcrumbJsonLd, buildItemListJsonLd } from '@/lib/seo';
 import { fetchSettings, getPageTitle, getPageDescription } from '@/lib/settings';
 
@@ -121,7 +122,7 @@ const itemListJsonLd = services.length > 0
               <a href={`/services/${s.slug}`} class="block">
                 <div class="w-44 h-44 mx-auto rounded-full overflow-hidden mb-7 border-8 border-[#eaf0f3] shadow-sm">
                   {typeof s.image === 'string' && s.image.trim() ? (
-                    <Image src={s.image} alt={s.title} width={200} height={200} loading="lazy" decoding="async" class="w-full h-full object-cover" />
+                    <Image src={normalizeMediaUrl(s.image)} alt={s.title} width={200} height={200} loading="lazy" decoding="async" class="w-full h-full object-cover" />
                   ) : (
                     <img src="/placeholder.svg" alt="" width="200" height="200" loading="lazy" class="w-full h-full object-cover" />
                   )}

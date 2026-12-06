@@ -1,4 +1,18 @@
 import type { SettingsSection, SiteSetting } from '@/types/settings';
+import { normalizeMediaUrl } from './media';
+
+export type PublicSetting = { key?: string; value?: unknown; type?: string };
+
+/** Resolve uploaded images on the current site for both server rendering and client refreshes. */
+export function publicSettingValues(rows: PublicSetting[]): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const { key, value, type } of rows) {
+    if (key && value !== undefined) {
+      values[key] = type === 'image' ? normalizeMediaUrl(value, '') : String(value ?? '');
+    }
+  }
+  return values;
+}
 
 export const LEGACY_GENERAL_KEYS = new Set(['company_name', 'company_email', 'company_phone', 'company_address', 'services_hero_phone', 'nav_faq']);
 

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
+import { publicSettingValues, type PublicSetting } from './general-settings';
 
 let pendingSettings: Promise<Record<string, string>> | null = null;
 function refreshSettings() {
   if (!pendingSettings) {
-    pendingSettings = apiFetch<Array<{ key: string; value: string }>>('/v1/settings')
-      .then(items => Object.fromEntries(items.map(({ key, value }) => [key, String(value ?? '')])))
+    pendingSettings = apiFetch<PublicSetting[]>('/v1/settings')
+      .then(publicSettingValues)
       .finally(() => { pendingSettings = null; });
   }
   return pendingSettings;

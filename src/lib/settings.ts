@@ -12,12 +12,12 @@
 
 import { getApiBase } from '@/lib/api-base';
 import { fetchPublicJson } from '@/lib/public-api';
+import { publicSettingValues, type PublicSetting } from './general-settings';
 
 const API_BASE = getApiBase();
 
 /** Last successful response is used only if the settings API is unavailable. */
 let cachedSettings: Record<string, string> | null = null;
-type SettingItem = { key?: string; value?: unknown };
 
 /**
  * Fetch settings from the API and return as a key-value map.
@@ -25,14 +25,9 @@ type SettingItem = { key?: string; value?: unknown };
  */
 export async function fetchSettings(_options: { bypassCache?: boolean } = {}): Promise<Record<string, string>> {
   try {
-    const data = await fetchPublicJson<SettingItem[] | { data?: SettingItem[] } | null>(`${API_BASE}/v1/settings`);
+    const data = await fetchPublicJson<PublicSetting[] | { data?: PublicSetting[] } | null>(`${API_BASE}/v1/settings`);
     const items = Array.isArray(data) ? data : data?.data || [];
-    const map: Record<string, string> = {};
-    for (const item of items) {
-      if (item.key && item.value !== undefined) {
-        map[item.key] = String(item.value);
-      }
-    }
+    const map = publicSettingValues(items);
     cachedSettings = map;
     return map;
   } catch {
