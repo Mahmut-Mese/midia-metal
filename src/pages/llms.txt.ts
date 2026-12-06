@@ -1,10 +1,11 @@
 import type { APIRoute } from 'astro';
 import { getApiBase } from '@/lib/api-base';
+import { fetchPublicList, fetchPublicPage } from '@/lib/public-api';
 import { DEFAULT_SITE_NAME, stripHtml, truncateText } from '@/lib/seo';
 
 export const prerender = false;
 
-type Entry = { title?: string; name?: string; slug?: string; excerpt?: string; description?: string; category?: { name?: string } | null };
+type Entry = { id: number; title?: string; name?: string; slug?: string | null; excerpt?: string; description?: string; category?: { name?: string } | null };
 
 /** One line of Markdown text: no line breaks, no link syntax that could break the list. */
 const line = (value: unknown, max = 160) => truncateText(
@@ -17,16 +18,16 @@ const line = (value: unknown, max = 160) => truncateText(
   max,
 );
 
-async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(`${getApiBase()}${path}`, { signal: AbortSignal.timeout(15000), headers: { Accept: 'application/json' } });
-  if (!response.ok) throw new Error(`${path}: ${response.status}`);
-  return response.json() as Promise<T>;
+async function allPages(endpoint: string): Promise<Entry[]> {
+  const url = new URL(endpoint);
+  const first = await fetchPublicPage<Entry>(url.href);
+  const rows = [...first.data];
+  for (let page = 2; page <= first.last_page; page++) {
+    url.searchParams.set('page', String(page));
+    rows.push(...(await fetchPublicPage<Entry>(url.href)).data);
+  }
+  return rows;
 }
-
-const list = (value: unknown): Entry[] => {
-  const rows = Array.isArray(value) ? value : (value as { data?: unknown })?.data;
-  return Array.isArray(rows) ? rows.filter((row): row is Entry => Boolean(row && typeof row === 'object' && (row as Entry).slug)) : [];
-};
 
 /**
  * llms.txt: a plain Markdown map of the site for AI assistants and agents (https://llmstxt.org).
@@ -35,15 +36,16 @@ const list = (value: unknown): Entry[] => {
 export const GET: APIRoute = async ({ site }) => {
   try {
     const origin = (site || new URL('https://midiametal.com')).origin;
+    const api = `${getApiBase()}/v1`;
     const [settingsRows, services, categories, products, posts, projects] = await Promise.all([
-      getJson<Array<{ key: string; value: string | null }>>('/v1/settings'),
-      getJson<unknown>('/v1/services'),
-      getJson<unknown>('/v1/product-categories'),
-      getJson<unknown>('/v1/products?per_page=500'),
-      getJson<unknown>('/v1/blog?per_page=100'),
-      getJson<unknown>('/v1/portfolio'),
+      fetchPublicList<{ key: string; value: string | null }>(`${api}/settings`),
+      fetchPublicList<Entry>(`${api}/services`),
+      fetchPublicList<Entry>(`${api}/product-categories`),
+      allPages(`${api}/products?per_page=500`),
+      allPages(`${api}/blog`),
+      fetchPublicList<Entry>(`${api}/portfolio`),
     ]);
-    const settings = Object.fromEntries((Array.isArray(settingsRows) ? settingsRows : []).map(row => [row.key, row.value ?? '']));
+    const settings = Object.fromEntries(settingsRows.map(row => [row.key, row.value ?? '']));
     const value = (key: string) => String(settings[key] || '').trim();
     const name = value('site_name') || DEFAULT_SITE_NAME;
     const summary = line(value('meta_description') || 'Commercial kitchen equipment, stainless steel fabrication, ventilation systems and canopy installation from a London workshop.', 400);
@@ -52,6 +54,7 @@ export const GET: APIRoute = async ({ site }) => {
       return `- [${line(title, 120)}](${origin}${path})${text ? `: ${text}` : ''}`;
     };
     const section = (heading: string, rows: string[]) => (rows.length ? [`## ${heading}`, '', ...rows, ''] : []);
+    const segment = (row: Entry) => encodeURIComponent(String(row.slug || row.id)).replace(/[()]/g, c => c === '(' ? '%28' : '%29');
 
     const contact = [
       value('contact_address') && `- Workshop: ${line(value('contact_address'), 200)}`,
@@ -67,11 +70,11 @@ export const GET: APIRoute = async ({ site }) => {
       '',
       `> ${summary}`,
       '',
-      ...section('Services', list(services).map(row => link(row.title, `/services/${encodeURIComponent(row.slug!)}`, row.excerpt))),
-      ...section('Shop categories', list(categories).map(row => link(row.name, `/shop/category/${encodeURIComponent(row.slug!)}`, row.description))),
-      ...section('Products', list(products).map(row => link(row.name, `/shop/${encodeURIComponent(row.slug!)}`, row.category?.name))),
-      ...section('Guides', list(posts).map(row => link(row.title, `/blog/${encodeURIComponent(row.slug!)}`, row.excerpt))),
-      ...section('Projects', list(projects).map(row => link(row.title, `/portfolio/${encodeURIComponent(row.slug!)}`, row.description))),
+      ...section('Services', services.map(row => link(row.title, `/services/${segment(row)}`, row.excerpt))),
+      ...section('Shop categories', categories.filter(row => row.slug).map(row => link(row.name, `/shop/category/${segment(row)}`, row.description))),
+      ...section('Products', products.map(row => link(row.name, `/shop/${segment(row)}`, row.category?.name))),
+      ...section('Guides', posts.map(row => link(row.title, `/blog/${segment(row)}`, row.excerpt))),
+      ...section('Projects', projects.map(row => link(row.title, `/portfolio/${segment(row)}`, row.description))),
       ...section('Contact', contact),
       ...section('Optional', [
         `- [Frequently asked questions](${origin}/faq)`,

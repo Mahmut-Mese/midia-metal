@@ -8,7 +8,7 @@ export const prerender = false;
  */
 import '@/service-content.css';
 import { fetchPublicList, fetchPublicRecord, PublicApiError, temporarilyUnavailable } from '@/lib/public-api';
-import { sectionHeadings } from '@/lib/public-html';
+import { preparePublicHtml } from '@/lib/public-html';
 import RelatedPages from '@/components/RelatedPages.astro';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import ContentVideos from '@/components/ContentVideos';
@@ -160,10 +160,10 @@ const serviceJsonLd = buildServiceJsonLd({
 
     <article aria-label={pageTitle} data-service-content-layout={contentLayout}>
       {contentLayout !== 'legacy' ? (
-        <div class:list={['service-rich-content', contentLayout === 'sections' && 'max-w-[1248px] mx-auto px-6 py-14']} set:html={sectionHeadings(service.content || '')} />
+        <div class:list={['service-rich-content', contentLayout === 'sections' && 'max-w-[1248px] mx-auto px-6 py-14']} set:html={preparePublicHtml(service.content || '')} />
       ) : (
         <div class="max-w-[1248px] mx-auto px-6 py-14 grid md:grid-cols-2 gap-10 items-start">
-          <div class="prose prose-slate max-w-none prose-headings:text-primary" set:html={sectionHeadings(service.content || '')} />
+          <div class="prose prose-slate max-w-none prose-headings:text-primary" set:html={preparePublicHtml(service.content || '')} />
           {service.image && <img src={service.image} alt={service.title} width="800" height="600" class="w-full h-auto max-h-[540px] object-contain" />}
         </div>
       )}

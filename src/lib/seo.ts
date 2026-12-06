@@ -127,8 +127,8 @@ export function parseUkPostalAddress(address: string | undefined | null) {
 const DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 function dayIndex(token: string): number {
-  const value = token.trim().slice(0, 3).toLowerCase();
-  return DAY_ORDER.findIndex((day) => day.slice(0, 3).toLowerCase() === value);
+  const value = token.trim().toLowerCase();
+  return value.length < 3 ? -1 : DAY_ORDER.findIndex((day) => day.toLowerCase().startsWith(value) || (day === "Wednesday" && value === "weds"));
 }
 
 function to24h(token: string): string | null {
@@ -137,9 +137,10 @@ function to24h(token: string): string | null {
   let hours = Number(match[1]);
   const minutes = match[2] ? Number(match[2]) : 0;
   const meridiem = match[3]?.toLowerCase();
+  if (meridiem && (hours < 1 || hours > 12)) return null;
   if (meridiem === "pm" && hours < 12) hours += 12;
   if (meridiem === "am" && hours === 12) hours = 0;
-  if (hours > 24 || minutes > 59) return null;
+  if (hours > 24 || minutes > 59 || (hours === 24 && minutes !== 0)) return null;
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 }
 
@@ -150,7 +151,7 @@ function to24h(token: string): string | null {
 export function parseOpeningHours(text: string | undefined | null) {
   const specs: Array<Record<string, unknown>> = [];
   for (const line of (text || "").split(/\n|;/)) {
-    const match = line.match(/^\s*([A-Za-z]+)(?:\s*[-–—to]+\s*([A-Za-z]+))?\s*:\s*(.+)$/);
+    const match = line.match(/^\s*([A-Za-z]+)(?:\s*(?:[-–—]|\bto\b)\s*([A-Za-z]+))?\s*:\s*(.+)$/i);
     if (!match) continue;
     const start = dayIndex(match[1]);
     const end = match[2] ? dayIndex(match[2]) : start;
@@ -379,13 +380,16 @@ export function buildProductJsonLd({
   };
 
   if (visibleReviews.length > 0) {
-    jsonLd.review = visibleReviews.map((review) => ({
-      "@type": "Review",
-      reviewRating: { "@type": "Rating", ratingValue: review.rating, bestRating: 5, worstRating: 1 },
-      author: { "@type": "Person", name: review.author?.trim() || "Verified customer" },
-      ...(review.body?.trim() ? { reviewBody: truncateText(stripHtml(review.body), 1000) } : {}),
-      ...(review.datePublished ? { datePublished: review.datePublished } : {}),
-    }));
+    const namedReviews = visibleReviews.filter((review) => review.author?.trim());
+    if (namedReviews.length) {
+      jsonLd.review = namedReviews.map((review) => ({
+        "@type": "Review",
+        reviewRating: { "@type": "Rating", ratingValue: review.rating, bestRating: 5, worstRating: 1 },
+        author: { "@type": "Person", name: review.author!.trim() },
+        ...(review.body?.trim() ? { reviewBody: truncateText(stripHtml(review.body), 1000) } : {}),
+        ...(review.datePublished ? { datePublished: review.datePublished } : {}),
+      }));
+    }
     const average = visibleReviews.reduce((sum, review) => sum + review.rating, 0) / visibleReviews.length;
     jsonLd.aggregateRating = {
       "@type": "AggregateRating",

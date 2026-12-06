@@ -7,7 +7,7 @@ export const prerender = false;
  * No getStaticPaths — the slug comes from the URL at request time.
  */
 import { fetchPublicList, fetchPublicRecord, PublicApiError, temporarilyUnavailable } from '@/lib/public-api';
-import { sectionHeadings } from '@/lib/public-html';
+import { preparePublicHtml } from '@/lib/public-html';
 import RelatedPages from '@/components/RelatedPages.astro';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import ContentVideos from '@/components/ContentVideos';
@@ -136,7 +136,7 @@ const hasStructuredDescription = typeof project.description_html === 'string' &&
           </div>
 
           {hasStructuredDescription && <div class="mt-8 md:mt-12 min-w-0" data-portfolio-content="structured">
-            <div class="section-content service-rich-content prose prose-slate max-w-none" set:html={sectionHeadings(project.description_html || '')} />
+            <div class="section-content service-rich-content prose prose-slate max-w-none" set:html={preparePublicHtml(project.description_html || '')} />
             {project.gallery && project.gallery.length > 0 && (
               <div class={`mt-8 grid grid-cols-1 ${project.gallery.length >= 2 ? 'md:grid-cols-2' : ''} gap-4`} data-portfolio-gallery="structured">
                 {project.gallery.map((imgUrl: string, index: number) => (

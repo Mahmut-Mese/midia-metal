@@ -38,6 +38,7 @@ describe("local business entity", () => {
       { "@type": "OpeningHoursSpecification", dayOfWeek: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"].map((d) => `https://schema.org/${d}`), opens: "09:00", closes: "18:00" },
       { "@type": "OpeningHoursSpecification", dayOfWeek: ["https://schema.org/Saturday"], opens: "09:00", closes: "16:00" },
     ]);
+    expect(parseOpeningHours("Monday: 13pm - 2pm\nThursday: 9:00 - 24:30\nMonsoon: 9am - 6pm")).toEqual([]);
   });
 
   it("builds one LocalBusiness from settings and leaves out empty or placeholder values", () => {
@@ -94,6 +95,12 @@ describe("product offers", () => {
     const product = buildProductJsonLd({ name: "Bespoke", url, price: null, quantityPrices: [{ minQuantity: 5, price: 1 }] });
     expect(product.offers).toBeUndefined();
   });
+
+  it("counts an anonymous rating without inventing an individual reviewer", () => {
+    const product = buildProductJsonLd({ name: "Fan", url, price: 10, reviews: [{ rating: 4 }] });
+    expect(product.aggregateRating).toMatchObject({ ratingValue: 4, reviewCount: 1 });
+    expect(product).not.toHaveProperty("review");
+  });
 });
 
 describe("articles and services", () => {
@@ -109,6 +116,11 @@ describe("media hosts", () => {
   it("serves uploads saved on test hosts from the current site", () => {
     expect(normalizeMediaUrl("https://api-test.midiawork.com/storage/uploads/hero.jpeg")).toBe("/storage/uploads/hero.jpeg");
     expect(normalizeMediaUrl("https://test.midiametal.com/storage/uploads/logo.png")).toBe("/storage/uploads/logo.png");
+    for (const origin of ["https://test.midiametal.com", "https://midiametal.com"]) {
+      const image = normalizeMediaUrl("https://midiametal.com/storage/uploads/fan.jpg?v=2");
+      expect(new URL(image, origin).href).toBe(origin + "/storage/uploads/fan.jpg?v=2");
+    }
+    expect(normalizeMediaUrl("https://[", "")).toBe("");
     expect(normalizeMediaUrl("https://cdn.example.com/storage/uploads/x.png")).toBe("https://cdn.example.com/storage/uploads/x.png");
     expect(normalizeMediaUrl("https://api-test.midiawork.com/other/x.png")).toBe("https://api-test.midiawork.com/other/x.png");
   });

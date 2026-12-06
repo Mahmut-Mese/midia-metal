@@ -10,7 +10,7 @@ export const prerender = false;
  */
 import { Image } from 'astro:assets';
 import { fetchPublicPage, fetchPublicList, fetchPublicRecord, PublicApiError, temporarilyUnavailable } from '@/lib/public-api';
-import { sectionHeadings } from '@/lib/public-html';
+import { preparePublicHtml } from '@/lib/public-html';
 import RelatedPages from '@/components/RelatedPages.astro';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import ContentVideos from '@/components/ContentVideos';
@@ -190,7 +190,7 @@ const blogPostingJsonLd = buildBlogPostingJsonLd({
           {post?.content && (
             <div
               class="prose prose-slate max-w-none text-[15px] leading-8 prose-headings:text-[#10275c] prose-a:text-orange prose-a:no-underline hover:prose-a:underline prose-blockquote:border-orange prose-strong:text-[#10275c] prose-ul:list-disc prose-ol:list-decimal prose-li:my-1"
-              set:html={sectionHeadings(post.content || '')}
+              set:html={preparePublicHtml(post.content || '')}
             />
           )}
 
