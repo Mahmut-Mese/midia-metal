@@ -1,3 +1,4 @@
+import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
@@ -25,6 +26,11 @@ export default defineConfig({
     {
       name: 'qa-public-pages-render-at-request-time',
       hooks: {
+        'astro:build:done': async ({ dir }) => {
+          const file = new URL('robots.txt', dir);
+          const rules = await readFile(file, 'utf8');
+          await writeFile(file, rules.replace(/^Sitemap: .+$/m, `Sitemap: ${qaOrigin}/sitemap-index.xml`));
+        },
         'astro:route:setup': ({ route }) => {
           // Public layouts read settings, even on otherwise static pages. Only the
           // independent admin shell is prerendered; builds need no deployed API.
