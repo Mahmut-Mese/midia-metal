@@ -3,10 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Support\PublicCatalogueRecord;
 use App\Models\PortfolioCategory;
 use App\Models\PortfolioProject;
 use App\Support\PortfolioDescription;
+use App\Support\PublicCatalogueRecord;
 use Illuminate\Http\Request;
 
 class PortfolioController extends Controller

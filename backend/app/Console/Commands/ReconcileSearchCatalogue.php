@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\DB;
 class ReconcileSearchCatalogue extends Command
 {
     protected $signature = 'catalogue:reconcile-search {--apply : Save reviewed changes}';
+
     protected $description = 'Preview or apply reviewed catalogue identities and public search settings';
 
     public function handle(): int
@@ -33,6 +34,7 @@ class ReconcileSearchCatalogue extends Command
                     if (! $this->stage($record, $entry)) {
                         $this->warn("Review required: {$group} {$entry['id']} has newer source data.");
                         $conflicts++;
+
                         continue;
                     }
                     if ($record->isDirty()) {
@@ -46,6 +48,7 @@ class ReconcileSearchCatalogue extends Command
             if ($apply && $conflicts) {
                 $this->warn('The catalogue changed since review. No updates were saved.');
                 $changed = 0;
+
                 return;
             }
             if ($apply) {
@@ -97,6 +100,7 @@ class ReconcileSearchCatalogue extends Command
         });
 
         $this->info(($apply ? 'Applied' : 'Preview').": {$changed} changes, {$conflicts} conflicts.");
+
         return $conflicts ? self::FAILURE : self::SUCCESS;
     }
 
@@ -132,6 +136,7 @@ class ReconcileSearchCatalogue extends Command
                 $record->specifications = $specs;
             }
         }
+
         return true;
     }
 }

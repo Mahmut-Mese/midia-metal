@@ -3,8 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Support\PublicCatalogueRecord;
 use App\Models\BlogPost;
+use App\Support\PublicCatalogueRecord;
 use Illuminate\Http\Request;
 
 class BlogController extends Controller

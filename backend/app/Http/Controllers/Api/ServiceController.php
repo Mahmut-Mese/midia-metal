@@ -3,8 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Support\PublicCatalogueRecord;
 use App\Models\Service;
+use App\Support\PublicCatalogueRecord;
 
 class ServiceController extends Controller
 {

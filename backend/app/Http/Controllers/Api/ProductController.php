@@ -3,11 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Support\PublicCatalogueRecord;
 use App\Models\HeroSlide;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\SiteSetting;
+use App\Support\PublicCatalogueRecord;
 use Illuminate\Http\Request;
 
 class ProductController extends Controller
