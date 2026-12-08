@@ -3,6 +3,7 @@
 namespace App\Shipping;
 
 use App\Models\Order;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -75,7 +76,7 @@ class FedExGateway implements ShippingGateway
             }
         }
         if ($options === []) {
-            throw new RuntimeException('FedEx returned no GBP account rates for these divider bars and this address.');
+            throw new ShippingQuoteException('fedex_rates_unavailable', 'FedEx returned no GBP account rates for these divider bars and this address. Please contact us for a delivery quote.', 'fedex');
         }
 
         usort($options, fn ($a, $b) => $a['rate'] <=> $b['rate']);
@@ -237,12 +238,25 @@ class FedExGateway implements ShippingGateway
 
     private function request(string $method, string $path, array $payload): array
     {
-        $response = Http::acceptJson()->withToken($this->token())->connectTimeout(10)->timeout(45)
-            ->send(strtoupper($method), $this->baseUrl().$path, ['json' => $payload]);
+        try {
+            $response = Http::acceptJson()->withToken($this->token())->connectTimeout(10)->timeout(45)
+                ->send(strtoupper($method), $this->baseUrl().$path, ['json' => $payload]);
+        } catch (ConnectionException) {
+            // Transport errors can contain credentials, request URLs or account details.
+            throw new ShippingQuoteException('fedex_connection_failed', 'FedEx could not be reached. Please try again later or contact us for a delivery quote.', 'fedex');
+        }
         // Never automatically retry bookings: a timeout does not prove that no booking was created.
-        if (! $response->successful() || ! is_array($response->json()) || $response->json('errors')) {
-            $code = preg_replace('/[^A-Z0-9_.-]/i', '', (string) $response->json('errors.0.code', ''));
-            throw new RuntimeException('FedEx request failed (HTTP '.$response->status().($code ? ', '.$code : '').').');
+        if (in_array($response->status(), [401, 403], true)) {
+            throw new ShippingQuoteException('fedex_authentication_failed', 'FedEx could not authorise the delivery account. Please contact us for delivery assistance.', 'fedex');
+        }
+        if ($response->serverError() || $response->status() === 429) {
+            throw new ShippingQuoteException('fedex_service_unavailable', 'FedEx is temporarily unable to process the delivery request. Please try again later or contact us for a delivery quote.', 'fedex');
+        }
+        if (! $response->successful() || $response->json('errors')) {
+            throw new ShippingQuoteException('fedex_request_rejected', 'FedEx rejected the delivery request for this basket and address. Please contact us for a delivery quote.', 'fedex');
+        }
+        if (! is_array($response->json())) {
+            throw new ShippingQuoteException('fedex_invalid_response', 'FedEx returned an unreadable delivery response. Please try again later or contact us for a delivery quote.', 'fedex');
         }
 
         return $response->json();
@@ -252,7 +266,7 @@ class FedExGateway implements ShippingGateway
     {
         foreach (['client_id', 'client_secret', 'account_number'] as $key) {
             if ($this->setting($key) === '') {
-                throw new RuntimeException('FedEx account API credentials are not configured.');
+                throw new ShippingQuoteException('fedex_credentials_missing', 'The FedEx delivery account is not configured. Please contact us for a delivery quote or choose click & collect.', 'fedex');
             }
         }
         $key = 'shipping:fedex:oauth:'.hash('sha256', $this->baseUrl().'|'.$this->setting('client_id').'|'.$this->setting('client_secret').'|'.$this->setting('account_number'));
@@ -260,13 +274,20 @@ class FedExGateway implements ShippingGateway
         if (is_string($cached) && $cached !== '') {
             return $cached;
         }
-        $response = Http::asForm()->acceptJson()->connectTimeout(10)->timeout(20)->post($this->baseUrl().'/oauth/token', [
-            'grant_type' => 'client_credentials', 'client_id' => $this->setting('client_id'), 'client_secret' => $this->setting('client_secret'),
-        ]);
+        try {
+            $response = Http::asForm()->acceptJson()->connectTimeout(10)->timeout(20)->post($this->baseUrl().'/oauth/token', [
+                'grant_type' => 'client_credentials', 'client_id' => $this->setting('client_id'), 'client_secret' => $this->setting('client_secret'),
+            ]);
+        } catch (ConnectionException) {
+            throw new ShippingQuoteException('fedex_connection_failed', 'FedEx could not be reached. Please try again later or contact us for a delivery quote.', 'fedex');
+        }
+        if ($response->serverError() || $response->status() === 429) {
+            throw new ShippingQuoteException('fedex_service_unavailable', 'FedEx is temporarily unable to authorise the delivery account. Please try again later or contact us for a delivery quote.', 'fedex');
+        }
         $token = $response->json('access_token');
         $expiry = (int) $response->json('expires_in', 0);
         if (! $response->successful() || ! is_string($token) || $token === '' || $expiry <= 0) {
-            throw new RuntimeException('FedEx account authentication failed. Check the configured API credentials.');
+            throw new ShippingQuoteException('fedex_authentication_failed', 'FedEx could not authorise the delivery account. Please contact us for delivery assistance.', 'fedex');
         }
         Cache::put($key, $token, max(1, $expiry - 60));
 
@@ -277,7 +298,7 @@ class FedExGateway implements ShippingGateway
     {
         $url = rtrim($this->setting('base_url', 'https://apis-sandbox.fedex.com'), '/');
         if (! in_array($url, ['https://apis-sandbox.fedex.com', 'https://apis.fedex.com'], true)) {
-            throw new RuntimeException('FedEx API URL must be an official FedEx sandbox or production endpoint.');
+            throw new ShippingQuoteException('fedex_configuration_invalid', 'The FedEx delivery connection is incorrectly configured. Please contact us for delivery assistance.', 'fedex');
         }
 
         return $url;
@@ -292,19 +313,19 @@ class FedExGateway implements ShippingGateway
     {
         $parcels = $context['parcels'] ?? [];
         if (! is_array($parcels) || $parcels === []) {
-            throw new RuntimeException('FedEx requires the packaged divider-bar dimensions and weights.');
+            throw new ShippingQuoteException('fedex_measurements_missing', 'FedEx requires the packaged divider-bar dimensions and weights. Please contact us for a delivery quote.', 'fedex');
         }
         // The synchronous Ship API returns labels for at most 40 packages. Do not quote an unbookable group.
         if (count($parcels) > 40) {
-            throw new RuntimeException('FedEx label creation supports at most 40 packages per shipment. Split this shipment first.');
+            throw new ShippingQuoteException('fedex_package_limit_exceeded', 'FedEx delivery supports at most 40 packages per shipment. Please reduce the basket quantity or contact us for a delivery quote.', 'fedex');
         }
         foreach ($parcels as $index => &$parcel) {
             if (isset($parcel['carrier']) && strtolower((string) $parcel['carrier']) !== 'fedex') {
-                throw new RuntimeException('FedEx can only process parcels routed to FedEx.');
+                throw new ShippingQuoteException('fedex_parcel_assignment_invalid', 'A parcel in this basket cannot be sent with FedEx. Please contact us for delivery assistance.', 'fedex');
             }
             foreach (['length', 'width', 'height', 'weight'] as $field) {
                 if (! is_numeric($parcel[$field] ?? null) || (float) $parcel[$field] <= 0 || ! is_finite((float) $parcel[$field])) {
-                    throw new RuntimeException('FedEx requires positive packaged dimensions and weights.');
+                    throw new ShippingQuoteException('fedex_measurements_invalid', 'The packaged dimensions or weight of a divider bar are invalid for FedEx. Please contact us for a delivery quote.', 'fedex');
                 }
             }
             // Check the measurements sent to FedEx, where dimensions are whole centimetres.
@@ -315,7 +336,7 @@ class FedExGateway implements ShippingGateway
             }
             $ratedParcel['weight'] = ceil((float) $parcel['weight'] * 1000) / 1000;
             if (! app(CarrierRoutingPolicy::class)->accepts('fedex', $ratedParcel)) {
-                throw new RuntimeException('A divider bar exceeds the FedEx parcel limits after rounding its packaged measurements. Please contact us for a delivery quote.');
+                throw new ShippingQuoteException('fedex_parcel_limits_exceeded', 'A divider bar exceeds the FedEx parcel limits after rounding its packaged measurements. Please contact us for a delivery quote.', 'fedex');
             }
             $parcel['reference'] ??= 'parcel_'.($index + 1);
         }
@@ -345,7 +366,7 @@ class FedExGateway implements ShippingGateway
         $country = strtoupper(trim((string) ($address['country'] ?? 'GB')));
         $country = in_array($country, ['', 'UK', 'UNITED KINGDOM', 'GREAT BRITAIN'], true) ? 'GB' : $country;
         if (! preg_match('/^[A-Z]{2}$/', $country)) {
-            throw new RuntimeException('FedEx requires a two-letter destination country code.');
+            throw new ShippingQuoteException('fedex_country_invalid', 'FedEx could not recognise the delivery country. Please check the address or contact us for a delivery quote.', 'fedex');
         }
 
         return [
@@ -372,7 +393,7 @@ class FedExGateway implements ShippingGateway
     {
         if (($address['countryCode'] ?? '') !== 'GB'
             || str_starts_with(strtoupper(trim((string) ($address['postalCode'] ?? ''))), 'BT')) {
-            throw new RuntimeException('FedEx checkout currently supports Great Britain domestic shipments only. Customs shipment details are required for other destinations.');
+            throw new ShippingQuoteException('fedex_destination_unsupported', 'FedEx checkout currently supports Great Britain domestic shipments only. Please contact us for a delivery quote to other destinations.', 'fedex');
         }
     }
 

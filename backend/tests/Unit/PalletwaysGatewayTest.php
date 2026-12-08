@@ -4,6 +4,7 @@ namespace Tests\Unit;
 
 use App\Models\Order;
 use App\Shipping\PalletwaysGateway;
+use App\Shipping\ShippingQuoteException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -32,8 +33,9 @@ class PalletwaysGatewayTest extends TestCase
                 'parcels' => [$this->pallet()], 'freight_plan' => ['flat_rate' => 25, 'rate_available' => true],
             ]);
             $this->fail('Account pricing is required.');
-        } catch (RuntimeException $e) {
-            $this->assertStringContainsString('pricebook is not enabled', $e->getMessage());
+        } catch (ShippingQuoteException $e) {
+            $this->assertSame('palletways_pricebook_disabled', $e->reason);
+            $this->assertStringContainsString('delivery pricing has not been enabled', $e->getMessage());
         }
         Http::assertNothingSent();
     }
@@ -83,6 +85,34 @@ class PalletwaysGatewayTest extends TestCase
         $this->assertArrayNotHasKey('rate', $services);
         Http::assertSent(fn (Request $request) => parse_url($request->url(), PHP_URL_PATH) === '/availableServices/D/GB/IG6%203UG/GB/SW1A%201AA'
             && $request['apikey'] === 'private-test-key' && $request['outputformat'] === 'json');
+    }
+
+    #[DataProvider('serviceFailures')]
+    public function test_service_failures_identify_the_problem_without_exposing_carrier_data(int $status, string $body, string $reason): void
+    {
+        Http::fake(['api.palletways.com/*' => Http::response($body, $status)]);
+        try {
+            (new PalletwaysGateway)->availableServices(['country' => 'GB', 'postcode' => 'SW1A 1AA']);
+            $this->fail('An unsuccessful service response cannot supply availability.');
+        } catch (ShippingQuoteException $e) {
+            $this->assertSame($reason, $e->reason);
+            $this->assertSame('palletways', $e->carrier);
+            $this->assertStringNotContainsString('private-test-key', $e->getMessage());
+            $this->assertStringNotContainsString('private-carrier-details', $e->getMessage());
+        }
+    }
+
+    public static function serviceFailures(): array
+    {
+        return [
+            'unauthorised account' => [401, 'private-carrier-details', 'palletways_authentication_failed'],
+            'forbidden account' => [403, 'private-carrier-details', 'palletways_authentication_failed'],
+            'rate limited' => [429, 'private-carrier-details', 'palletways_service_unreachable'],
+            'carrier outage' => [503, 'private-carrier-details', 'palletways_service_unreachable'],
+            'request rejected' => [400, 'private-carrier-details', 'palletways_request_rejected'],
+            'malformed response' => [200, 'private-carrier-details', 'palletways_response_invalid'],
+            'carrier rejected data' => [200, '{"Status":{"Code":"ERROR","Description":"private-carrier-details"}}', 'palletways_request_rejected'],
+        ];
     }
 
     public function test_tracking_keeps_raw_carrier_notes_without_guessing_a_delivered_status(): void

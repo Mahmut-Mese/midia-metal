@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Shipping\ShippingManager;
+use App\Shipping\ShippingQuoteException;
 use App\Shipping\ShippingQuoteStore;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 class ShippingController extends Controller
@@ -40,7 +42,11 @@ class ShippingController extends Controller
         }
 
         if (! in_array(strtolower(trim($validated['shipping_country'] ?? 'GB')), ['gb', 'uk', 'united kingdom'], true)) {
-            return response()->json(['message' => 'Online delivery quotes are currently available for UK addresses only.'], 422);
+            return response()->json([
+                'message' => 'Online delivery quotes are currently available for UK addresses only.',
+                'code' => 'shipping_country_unsupported',
+                'carrier' => null,
+            ], 422);
         }
 
         try {
@@ -52,16 +58,40 @@ class ShippingController extends Controller
                 'county' => $validated['shipping_county'] ?? '',
                 'country' => 'GB',
             ], $validated['items']);
-        } catch (Throwable $e) {
+
+            $issued = collect($options)
+                ->map(fn (array $option) => $this->shippingQuoteStore->issue($option))
+                ->values()
+                ->all();
+        } catch (ShippingQuoteException $e) {
+            Log::warning('Delivery quote unavailable.', [
+                'reason' => $e->reason,
+                'carrier' => $e->carrier,
+                'product_ids' => array_column($validated['items'], 'product_id'),
+            ]);
+
             return response()->json([
-                'message' => 'Delivery is currently unavailable for this basket. Please contact us for a delivery quote or choose click & collect.',
+                'message' => $e->getMessage(),
+                'code' => $e->reason,
+                'carrier' => $e->carrier,
+            ], 422);
+        } catch (Throwable $e) {
+            // Provider exceptions can contain credentials, URLs or addresses.
+            // Keep those out of both the public response and diagnostic log.
+            Log::error('Unexpected delivery quote failure.', [
+                'reason' => 'shipping_quote_failed',
+                'exception_class' => $e::class,
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+                'product_ids' => array_column($validated['items'], 'product_id'),
+            ]);
+
+            return response()->json([
+                'message' => 'An unexpected error prevented us from calculating delivery. Please try again or contact us for a delivery quote.',
+                'code' => 'shipping_quote_failed',
+                'carrier' => null,
             ], 422);
         }
-
-        $issued = collect($options)
-            ->map(fn (array $option) => $this->shippingQuoteStore->issue($option))
-            ->values()
-            ->all();
 
         return response()->json([
             'fulfilment_method' => 'delivery',

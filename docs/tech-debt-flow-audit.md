@@ -62,4 +62,4 @@
 2.  **Verify Admin Dashboard**: Align the Astro routing with the `AdminApp.tsx` router to resolve the "Coming Soon" fallback for the dashboard.
 3.  **End-to-End Checkout Test**: Replace session seeding in tests with a full E2E flow to validate `checkoutForm` and `Payment` handoffs.
 4.  **Persisted Thank-You Data**: Update the `thank-you` page to fetch order details from the backend via an order ID rather than relying solely on `sessionStorage`.
-5.  **Complete Carrier Acceptance**: Obtain DPD/Palletways pricing API contracts and run carrier account acceptance checks described in [carrier API integration](carrier-api-integration.md).
+5.  **Complete Carrier Acceptance**: Verify the approved DPD/Palletways tariffs and run carrier account acceptance checks described in [carrier API integration](carrier-api-integration.md).

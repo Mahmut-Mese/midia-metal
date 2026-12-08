@@ -1,6 +1,6 @@
 # Palletways checkout tariff
 
-The owner confirmed on **4 December 2026** that the recently supplied V4 D72 D11 J25 prices remain current and approved using the pricebook. Palletways has explicitly confirmed that its API supplies no prices. FedEx and DPD retain their API-price requirement.
+The owner confirmed on **4 December 2026** that the recently supplied V4 D72 D11 J25 prices remain current and approved using the pricebook. Palletways has explicitly confirmed that its API supplies no prices. FedEx retains its API-price requirement. The owner separately approved the [DPD pricebook](dpd-pricebook.md) on 8 December 2026.
 
 `backend/resources/shipping/palletways/v4-j25.json` contains all 432 prices (36 zones × 6 pallet classes × 2 services) and 234 postcode rules extracted from the supplied tariff and zone PDFs. Source filenames and SHA-256 hashes identify the exact documents. Values are integer pence excluding VAT; the private backend resource is not a frontend asset.
 

@@ -18,13 +18,18 @@ class DirectCarrierGateway implements ShippingGateway
         if (! $this->matchesAccountEnvironment($option)) {
             return false;
         }
-        $palletOption = $option['carrier_options']['palletways'] ?? null;
-
-        if ($this->isMock() || $palletOption === null) {
+        if ($this->isMock()) {
             return true;
         }
         try {
-            return hash_equals(app(PalletwaysPricebook::class)->fingerprint(), $palletOption['pricing_fingerprint'] ?? '');
+            foreach (['dpd' => DpdPricebook::class, 'palletways' => PalletwaysPricebook::class] as $carrier => $pricebook) {
+                if (isset($option['carrier_options'][$carrier])
+                    && ! hash_equals(app($pricebook)->fingerprint(), $option['carrier_options'][$carrier]['pricing_fingerprint'] ?? '')) {
+                    return false;
+                }
+            }
+
+            return true;
         } catch (RuntimeException) {
             // Expired/unconfirmed fuel terms invalidate payment quotes cleanly.
             return false;
@@ -49,7 +54,8 @@ class DirectCarrierGateway implements ShippingGateway
                 && is_numeric($option['rate']) && is_finite((float) $option['rate'])
                 && (float) $option['rate'] >= 0 && ($option['currency'] ?? '') === 'GBP'));
             if ($options === []) {
-                throw new RuntimeException('No delivery price is available for '.ucfirst($carrier).'. Please contact us for delivery assistance.');
+                $name = ['dpd' => 'DPD', 'fedex' => 'FedEx', 'palletways' => 'Palletways'][$carrier];
+                throw new ShippingQuoteException($carrier.'_rates_unavailable', 'No delivery price is available from '.$name.' for this basket and address. Please contact us for a delivery quote.', $carrier);
             }
             usort($options, static fn ($a, $b) => $a['rate'] <=> $b['rate']);
             $choices[$carrier] = $options;

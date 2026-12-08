@@ -28,7 +28,7 @@ class PalletwaysGateway implements ShippingGateway
         $services = $this->serviceRecords($this->availableServices($toAddress));
         $options = array_values(array_filter($options, fn ($option) => isset($services[$option['service_code'].':'.$option['surcharge_code']])));
         if ($options === []) {
-            throw new RuntimeException('No standard Palletways service is available for this address. Please contact us for a delivery quote.');
+            throw new ShippingQuoteException('palletways_service_unavailable', 'No standard Palletways service is available for this address. Please contact us for a delivery quote.', 'palletways');
         }
 
         return $options;
@@ -235,8 +235,11 @@ class PalletwaysGateway implements ShippingGateway
         $toCountry = strtoupper((string) ($toAddress['country'] ?? 'GB'));
         $fromPostcode = trim((string) config('services.shipping.from_postcode', ''));
         $toPostcode = trim((string) ($toAddress['postcode'] ?? ''));
-        if (! preg_match('/^[A-Z]{2}$/', $fromCountry) || ! preg_match('/^[A-Z]{2}$/', $toCountry) || $fromPostcode === '' || $toPostcode === '') {
-            throw new RuntimeException('Origin and destination country codes and postcodes are required for Palletways services.');
+        if (! preg_match('/^[A-Z]{2}$/', $fromCountry) || $fromPostcode === '') {
+            throw new ShippingQuoteException('palletways_origin_missing', 'The Palletways collection address is not fully configured. Please contact us for a delivery quote.', 'palletways');
+        }
+        if (! preg_match('/^[A-Z]{2}$/', $toCountry) || $toPostcode === '') {
+            throw new ShippingQuoteException('palletways_destination_invalid', 'Palletways needs a valid destination country and postcode. Please check your delivery address.', 'palletways');
         }
 
         return $this->json('availableServices/'.implode('/', array_map('rawurlencode', [$type, $fromCountry, $fromPostcode, $toCountry, $toPostcode])));
@@ -379,14 +382,14 @@ class PalletwaysGateway implements ShippingGateway
         try {
             $data = json_decode($response->body(), true, 512, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
         } catch (JsonException) {
-            throw new RuntimeException('Palletways returned an invalid response.');
+            throw new ShippingQuoteException('palletways_response_invalid', 'Palletways returned an invalid response. Please try again or contact us for a delivery quote.', 'palletways');
         }
         if (! is_array($data) || $data === []) {
-            throw new RuntimeException('Palletways returned an invalid response.');
+            throw new ShippingQuoteException('palletways_response_invalid', 'Palletways returned an invalid response. Please try again or contact us for a delivery quote.', 'palletways');
         }
         $code = data_get($data, 'Status.Code', data_get($data, 'Response.Status.Code'));
         if (($code !== null && strtoupper((string) $code) !== 'OK') || isset($data['Error']) || isset($data['error'])) {
-            throw new RuntimeException('Palletways rejected the request. Check the account access and consignment details.');
+            throw new ShippingQuoteException('palletways_request_rejected', 'Palletways rejected the delivery request. Please contact us to check the carrier account and delivery details.', 'palletways');
         }
 
         return $data;
@@ -396,12 +399,12 @@ class PalletwaysGateway implements ShippingGateway
     {
         $apiKey = trim((string) config('services.shipping.carriers.palletways.api_key', ''));
         if ($apiKey === '') {
-            throw new RuntimeException('The Palletways account API key is not configured.');
+            throw new ShippingQuoteException('palletways_credentials_missing', 'The Palletways carrier account connection is not configured. Please contact us for a delivery quote.', 'palletways');
         }
         $base = rtrim((string) config('services.shipping.carriers.palletways.base_url', 'https://api.palletways.com'), '/');
         $url = parse_url($base);
         if (! is_array($url) || ($url['scheme'] ?? '') !== 'https' || empty($url['host']) || isset($url['query']) || isset($url['fragment']) || isset($url['user']) || isset($url['pass'])) {
-            throw new RuntimeException('Palletways requires a valid HTTPS API base URL.');
+            throw new ShippingQuoteException('palletways_connection_invalid', 'The Palletways carrier connection settings need correcting. Please contact us for a delivery quote.', 'palletways');
         }
         try {
             $params = [
@@ -414,10 +417,16 @@ class PalletwaysGateway implements ShippingGateway
         } catch (Throwable) {
             // The API key is a query parameter. Never propagate a request URL or
             // chained transport exception into application logs or user errors.
-            throw new RuntimeException('Palletways could not be reached. Please try again later.');
+            throw new ShippingQuoteException('palletways_connection_failed', 'Palletways could not be reached. Please try again later or contact us for a delivery quote.', 'palletways');
+        }
+        if (in_array($response->status(), [401, 403], true)) {
+            throw new ShippingQuoteException('palletways_authentication_failed', 'Palletways could not authorise the carrier account. Please contact us for a delivery quote.', 'palletways');
+        }
+        if ($response->status() === 429 || $response->serverError()) {
+            throw new ShippingQuoteException('palletways_service_unreachable', 'Palletways is temporarily unable to check delivery availability. Please try again later or contact us for a delivery quote.', 'palletways');
         }
         if (! $response->successful()) {
-            throw new RuntimeException('Palletways rejected the request (HTTP '.$response->status().').');
+            throw new ShippingQuoteException('palletways_request_rejected', 'Palletways rejected the delivery request. Please contact us to check the carrier account and delivery details.', 'palletways');
         }
 
         return $response;

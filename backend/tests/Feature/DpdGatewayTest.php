@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Order;
 use App\Shipping\BookingNotCreated;
 use App\Shipping\DpdGateway;
+use App\Shipping\ShippingQuoteException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -29,6 +30,9 @@ class DpdGatewayTest extends TestCase
             'services.shipping.carriers.dpd.key' => 'test-key',
             'services.shipping.carriers.dpd.secret' => 'test-secret',
             'services.shipping.carriers.dpd.service_code' => '',
+            'services.shipping.carriers.dpd.saturday_service_code' => '',
+            'services.shipping.carriers.dpd.pricebook_enabled' => true,
+            'services.shipping.carriers.dpd.fuel_percent' => null,
             'services.shipping.carriers.dpd.limits' => [
                 'max_weight_kg' => 30, 'max_length_cm' => 100, 'max_dimensions_cm' => [100, 70, 60],
             ],
@@ -72,17 +76,172 @@ class DpdGatewayTest extends TestCase
         ]];
     }
 
-    public function test_quotes_never_invent_rates_from_service_availability_or_a_tariff(): void
+    private function standardService(string $code = '1^12'): array
     {
-        Http::fake();
-        config(['services.shipping.carriers.dpd.tariff' => ['base_rate_ex_vat' => 6.08]]);
+        return ['networkKey' => $code, 'networkDesc' => 'DPD NEXT DAY',
+            'product' => ['productDesc' => 'Parcel'], 'service' => ['serviceDesc' => 'Dpd Next Day'],
+            'networkDetails' => ['shipToPickup' => 'N'], 'proforma' => 'N'];
+    }
+
+    public function test_quotes_the_agreed_tariff_only_after_the_api_confirms_the_standard_parcel_service(): void
+    {
+        Http::fake([
+            self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/reference/outboundservices' => Http::response(['data' => [$this->standardService('account-network')]]),
+        ]);
+        $options = app(DpdGateway::class)->quote(['postcode' => 'IG6 3UG', 'country' => 'GB'], [], $this->context());
+        $this->assertCount(1, $options);
+        $this->assertEquals(7.24, $options[0]['rate']);
+        $this->assertEquals(6.03, $options[0]['net_rate']);
+        $this->assertSame('account-network', $options[0]['service_code']);
+        $this->assertSame('approved_pricebook', $options[0]['price_source']);
+        Http::assertSentCount(2);
+        Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/shipments/'));
+    }
+
+    #[DataProvider('unpricedServices')]
+    public function test_other_services_cannot_receive_the_standard_parcel_price(array $overrides): void
+    {
+        Http::fake([
+            self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/reference/outboundservices' => Http::response(['data' => [array_replace_recursive($this->standardService(), $overrides)]]),
+        ]);
         try {
-            app(DpdGateway::class)->quote(['postcode' => 'SW1A 1AA'], [], $this->context());
-            $this->fail('A price must not be calculated without a documented rate API.');
-        } catch (RuntimeException $exception) {
-            $this->assertStringContainsString('documented account pricing API', $exception->getMessage());
+            app(DpdGateway::class)->quote(['postcode' => 'IG6 3UG'], [], $this->context());
+            $this->fail('Only an eligible agreed parcel service may receive a price.');
+        } catch (ShippingQuoteException $exception) {
+            $this->assertSame('dpd_service_unavailable', $exception->reason);
         }
-        Http::assertNothingSent();
+        Http::assertSentCount(2);
+    }
+
+    public static function unpricedServices(): array
+    {
+        return [
+            'timed' => [['networkDesc' => 'DPD 12:00']],
+            'weekday network with Saturday service description' => [['service' => ['serviceDesc' => 'Saturday']]],
+            'bag' => [['product' => ['productDesc' => 'Expresspak']]],
+            'pickup' => [['networkDetails' => ['shipToPickup' => 'Y']]],
+            'customs' => [['proforma' => 'M']],
+            'missing identity' => [['product' => ['productDesc' => null]]],
+        ];
+    }
+
+    public function test_actual_dpd_local_service_names_select_only_untimed_weekday_and_saturday_parcels(): void
+    {
+        // Account service names observed on 8 Dec 2026, with additional ineligible examples.
+        $services = array_map(fn (array $row) => ['networkKey' => $row[0], 'networkDesc' => $row[1],
+            'product' => ['productDesc' => $row[2]], 'service' => ['serviceDesc' => $row[3]],
+            'networkDetails' => ['shipToPickup' => 'N'], 'proforma' => 'N'], [
+                ['2^08', 'Parcel By 1030', 'Parcel', 'By 10:30'],
+                ['example-sat-1030', 'Parcel Sat By 1030', 'Parcel', 'Saturday By 10:30'],
+                ['example-sat-12', 'Parcel Sat By 12', 'Parcel', 'Saturday By 12'],
+                ['2^12', 'Parcel Next Day', 'Parcel', 'Next Day'],
+                ['2^32', 'Expak 5 Next Day', 'Expresspak 5', 'Next Day'],
+                ['2^71', 'Parcel Saturday', 'Parcel', 'Saturday'],
+                ['example-sat-expak', 'Expak 5 Saturday', 'Expresspak 5', 'Saturday'],
+                ['example-sat-freight', 'Freight Saturday', 'Freight', 'Saturday'],
+                ['example-sunday', 'Parcel Sunday', 'Parcel', 'Sunday'],
+                ['2^82', 'Freight Next Day', 'Freight', 'Next Day'],
+            ]);
+        Http::fake([
+            self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/reference/outboundservices' => Http::response(['data' => $services]),
+        ]);
+        $options = app(DpdGateway::class)->quote(['postcode' => 'IG6 3UG'], [], $this->context());
+        $this->assertCount(2, $options);
+        $this->assertEquals(['2^12' => 7.24, '2^71' => 14.22], array_column($options, 'rate', 'service_code'));
+        Http::assertSentCount(2);
+    }
+
+    public function test_account_can_offer_the_saturday_service_on_its_own(): void
+    {
+        Http::fake([
+            self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/reference/outboundservices' => Http::response(['data' => [[
+                'networkKey' => '2^71', 'networkDesc' => 'Parcel Saturday',
+                'product' => ['productDesc' => 'Parcel'], 'service' => ['serviceDesc' => 'Saturday'],
+                'networkDetails' => ['shipToPickup' => 'N'], 'proforma' => 'N',
+            ]]]),
+        ]);
+        $options = app(DpdGateway::class)->quote(['postcode' => 'IG6 3UG'], [], $this->context());
+        $this->assertCount(1, $options);
+        $this->assertSame('2^71', $options[0]['service_code']);
+        $this->assertEquals(14.22, $options[0]['rate']);
+    }
+
+    public function test_multiple_standard_services_require_an_explicit_account_code(): void
+    {
+        Http::fake([
+            self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/reference/outboundservices' => Http::response(['data' => [$this->standardService(), $this->standardService('1^99')]]),
+        ]);
+        try {
+            app(DpdGateway::class)->quote(['postcode' => 'IG6 3UG'], [], $this->context());
+            $this->fail('Ambiguous network selection must be configured.');
+        } catch (ShippingQuoteException $exception) {
+            $this->assertSame('dpd_service_ambiguous', $exception->reason);
+        }
+        config(['services.shipping.carriers.dpd.service_code' => '1^99']);
+        $this->assertSame('1^99', app(DpdGateway::class)->quote(['postcode' => 'IG6 3UG'], [], $this->context())[0]['service_code']);
+        config(['services.shipping.carriers.dpd.service_code' => 'missing-network']);
+        $this->expectException(ShippingQuoteException::class);
+        app(DpdGateway::class)->quote(['postcode' => 'IG6 3UG'], [], $this->context());
+    }
+
+    public function test_ambiguous_saturday_network_leaves_weekday_available_and_accepts_a_separate_override(): void
+    {
+        $saturday = array_replace($this->standardService('2^71'), [
+            'networkDesc' => 'Parcel Saturday', 'service' => ['serviceDesc' => 'Saturday'],
+        ]);
+        Http::fake([
+            self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/reference/outboundservices' => Http::response(['data' => [
+                $this->standardService('2^12'), $saturday, array_replace($saturday, ['networkKey' => 'other-saturday']),
+            ]]),
+        ]);
+        $gateway = app(DpdGateway::class);
+        $destination = ['postcode' => 'IG6 3UG'];
+        config(['services.shipping.carriers.dpd.service_code' => '2^12']);
+        $weekday = $gateway->quote($destination, [], $this->context());
+        $this->assertSame(['2^12'], array_column($weekday, 'service_code'));
+
+        config(['services.shipping.carriers.dpd.saturday_service_code' => 'other-saturday']);
+        $options = $gateway->quote($destination, [], $this->context());
+        $this->assertEquals(['2^12' => 7.24, 'other-saturday' => 14.22], array_column($options, 'rate', 'service_code'));
+    }
+
+    #[DataProvider('changedPricedServices')]
+    public function test_a_priced_service_that_changes_type_is_rejected_before_booking(?string $quotedTariff, string $networkDesc, string $serviceDesc): void
+    {
+        $replacement = array_replace($this->standardService(), ['networkDesc' => $networkDesc, 'service' => ['serviceDesc' => $serviceDesc]]);
+        Http::fake([
+            self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/reference/outboundservices' => Http::response(['data' => [$replacement]]),
+        ]);
+        $context = $this->context();
+        $context['selected_delivery_option']['price_source'] = 'approved_pricebook';
+        if ($quotedTariff !== null) {
+            $context['selected_delivery_option']['dpd_tariff_service'] = $quotedTariff;
+        }
+        $order = $this->order();
+        try {
+            app(DpdGateway::class)->createLabel($order, $context);
+            $this->fail('The quoted network now identifies a different service.');
+        } catch (BookingNotCreated) {
+            $this->assertNull(data_get($order->refresh()->shipping_metadata, 'dpd_booking_attempt'));
+        }
+        Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/shipments/'));
+    }
+
+    public static function changedPricedServices(): array
+    {
+        return [
+            'legacy weekday quote cannot book Saturday' => [null, 'Parcel Saturday', 'Saturday'],
+            'weekday quote cannot book Saturday' => ['weekday', 'Parcel Saturday', 'Saturday'],
+            'Saturday quote cannot book weekday' => ['saturday', 'Parcel Next Day', 'Next Day'],
+            'Saturday quote cannot book a timed upgrade' => ['saturday', 'Parcel Sat By 12', 'Saturday By 12'],
+        ];
     }
 
     public function test_books_all_dpd_parcels_once_with_official_authentication_and_stores_private_labels(): void
@@ -308,7 +467,7 @@ class DpdGatewayTest extends TestCase
             app(DpdGateway::class)->createLabel($order, $this->context());
             $this->fail('Credentials must be required.');
         } catch (RuntimeException $exception) {
-            $this->assertStringContainsString('credentials', $exception->getMessage());
+            $this->assertStringContainsString('account is not configured', $exception->getMessage());
         }
         $context = $this->context();
         $context['parcels'][0]['carrier'] = 'fedex';

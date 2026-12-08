@@ -140,10 +140,17 @@ class PalletwaysCheckoutTest extends TestCase
 
     public function test_invalid_postcode_and_overweight_baskets_fail_before_requesting_carrier_services(): void
     {
-        foreach ([['CB2 1AA', []], ['HS1 1AA', []], ['IG6 3UG', ['shipping_weight_kg' => 730]], ['IG6 3UG', ['shipping_length_cm' => 0]]] as [$postcode, $extra]) {
+        foreach ([
+            ['CB2 1AA', [], 'palletways_postcode_manual_quote'],
+            ['HS1 1AA', [], 'palletways_postcode_manual_quote'],
+            ['IG6', [], 'palletways_postcode_invalid'],
+            ['IG6 3UG', ['shipping_weight_kg' => 730], 'palletways_pallet_weight_exceeded'],
+            ['IG6 3UG', ['shipping_length_cm' => 150], 'palletways_dimensions_exceeded'],
+            ['IG6 3UG', ['shipping_length_cm' => 0], 'shipping_measurements_missing'],
+        ] as [$postcode, $extra, $reason]) {
             $this->postJson('/api/v1/shipping/options', ['shipping_postcode' => $postcode, 'items' => [
                 ['product_id' => $this->product($extra)->id, 'quantity' => 1],
-            ]])->assertUnprocessable();
+            ]])->assertUnprocessable()->assertJsonPath('code', $reason)->assertJsonPath('carrier', 'palletways');
         }
         Http::assertNothingSent();
     }
@@ -153,7 +160,40 @@ class PalletwaysCheckoutTest extends TestCase
         config(['services.shipping.carriers.palletways.fuel_mode' => null]);
         $this->postJson('/api/v1/shipping/options', ['shipping_postcode' => 'IG6 3UG', 'items' => [
             ['product_id' => $this->product()->id, 'quantity' => 1],
-        ]])->assertUnprocessable()->assertJsonMissingPath('options.0');
+        ]])->assertUnprocessable()->assertJsonMissingPath('options.0')
+            ->assertJsonPath('code', 'palletways_fuel_unconfirmed')
+            ->assertJsonPath('message', 'Palletways fuel-surcharge terms have not been confirmed. Please contact us for a delivery quote.');
+        Http::assertNothingSent();
+    }
+
+    public function test_checkout_distinguishes_expired_future_and_invalid_fuel_terms(): void
+    {
+        $product = $this->product();
+        foreach ([
+            [now('Europe/London')->subMonth()->toDateString(), now('Europe/London')->subDay()->toDateString(), 'palletways_fuel_expired', 'have expired'],
+            [now('Europe/London')->addDay()->toDateString(), now('Europe/London')->addMonth()->toDateString(), 'palletways_fuel_not_yet_valid', 'not yet valid'],
+            ['invalid-date', now('Europe/London')->addMonth()->toDateString(), 'palletways_fuel_invalid', 'need correcting'],
+        ] as [$from, $until, $reason, $messagePart]) {
+            config([
+                'services.shipping.carriers.palletways.fuel_valid_from' => $from,
+                'services.shipping.carriers.palletways.fuel_valid_until' => $until,
+            ]);
+            $response = $this->postJson('/api/v1/shipping/options', ['shipping_postcode' => 'IG6 3UG', 'items' => [
+                ['product_id' => $product->id, 'quantity' => 1],
+            ]])->assertUnprocessable()->assertJsonPath('code', $reason)->assertJsonPath('carrier', 'palletways');
+            $this->assertStringContainsString($messagePart, $response->json('message'));
+            $this->assertStringNotContainsString('Test fixture only', $response->getContent());
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_missing_carrier_connection_has_a_specific_checkout_warning(): void
+    {
+        config(['services.shipping.carriers.palletways.api_key' => '']);
+        $this->postJson('/api/v1/shipping/options', ['shipping_postcode' => 'IG6 3UG', 'items' => [
+            ['product_id' => $this->product()->id, 'quantity' => 1],
+        ]])->assertUnprocessable()->assertJsonPath('code', 'palletways_credentials_missing')
+            ->assertJsonPath('message', 'The Palletways carrier account connection is not configured. Please contact us for a delivery quote.');
         Http::assertNothingSent();
     }
 
@@ -183,7 +223,8 @@ class PalletwaysCheckoutTest extends TestCase
         ]]])]);
         $this->postJson('/api/v1/shipping/options', ['shipping_postcode' => 'IG6 3UG', 'items' => [
             ['product_id' => $this->product()->id, 'quantity' => 1],
-        ]])->assertUnprocessable();
+        ]])->assertUnprocessable()->assertJsonPath('code', 'palletways_service_unavailable')
+            ->assertJsonPath('message', 'No standard Palletways service is available for this address. Please contact us for a delivery quote.');
     }
 
     public function test_draft_booking_uses_quoted_billing_units_and_retries_only_document_retrieval(): void

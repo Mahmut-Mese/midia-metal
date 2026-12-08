@@ -2,8 +2,6 @@
 
 namespace App\Shipping;
 
-use RuntimeException;
-
 /** Routes fully packed parcels, including padding and packaging weight. */
 class CarrierRoutingPolicy
 {
@@ -11,7 +9,7 @@ class CarrierRoutingPolicy
     {
         if ($isDividerBar) {
             if (! $this->accepts('fedex', $parcel)) {
-                throw new RuntimeException('A divider bar exceeds the FedEx parcel limits. Please contact us for a delivery quote.');
+                throw new ShippingQuoteException('fedex_parcel_limits_exceeded', 'A divider bar exceeds the FedEx parcel limits. Please contact us for a delivery quote.', 'fedex');
             }
 
             return 'fedex';

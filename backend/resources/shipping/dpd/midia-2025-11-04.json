@@ -1,0 +1,30 @@
+{
+    "version": "midia-2025-11-04-confirmed-2026-12-08-v2",
+    "source": {
+        "filename": "Pricing Proposal - Midia M Limited - 20251104 120320 (2).pdf",
+        "sha256": "5364becc202836e7d595502aa882b9184fecf2fdd972ecd975d9ded33bf2768c",
+        "rates_page": 2,
+        "notes_page": 4,
+        "owner_reconfirmed_on": "2026-12-08"
+    },
+    "currency": "GBP",
+    "services": {
+        "weekday": {
+            "base_pence_per_consignment": 500,
+            "included_weight_grams": 20000,
+            "additional_pence_per_kg": 30
+        },
+        "saturday": {
+            "base_pence_per_consignment": 1000,
+            "included_weight_grams": 10000,
+            "additional_pence_per_kg": 55
+        }
+    },
+    "carriage_pence_per_parcel": 20,
+    "domestic_fuel_basis_points": 1650,
+    "manual_quote_surcharges_pence": {
+        "non_compatible_per_parcel": 675,
+        "oversize_per_parcel": 2350,
+        "london_congestion_per_parcel": 95
+    }
+}

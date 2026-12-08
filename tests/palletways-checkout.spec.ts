@@ -3,15 +3,33 @@ import { test, expect, seedCheckout, mockCheckoutApi, hydrated } from './support
 // Browser contract tests use fixed service responses. Backend tests separately
 // verify tariff arithmetic, postcode rules and the real gateway request shape.
 for (const width of [1440, 390]) {
-  test(`pallet delivery service selection and manual quote fallback at ${width}px`, async ({ page }) => {
+  test(`pallet and DPD delivery selection and specific delivery warnings at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     await seedCheckout(page, false);
     await mockCheckoutApi(page);
     const notes = 'Kerbside delivery with tail-lift. A level, hard surface and clear vehicle access are required. Delivery timing is confirmed after dispatch.';
+    const weekdayNote = 'Expected Wednesday 9 to Thursday 10 December';
+    const saturdayNote = 'Expected Saturday 12 December';
+    const postcodeWarning = 'Palletways requires a manual delivery quote for this postcode. Please contact us for a delivery quote.';
+    const dpdWarning = 'The DPD delivery account is not configured. Please contact us for a delivery quote or choose click & collect.';
+    const fuelWarning = 'Palletways fuel-surcharge terms have not been confirmed. Please contact us for a delivery quote.';
+    let quoteFailure: { code: string; carrier: string; message: string } | null = null;
+    let dpdDelivery = false;
     await page.route('**/api/v1/shipping/options', async route => {
       const body = route.request().postDataJSON();
+      if (quoteFailure) {
+        await route.fulfill({ status: 422, json: quoteFailure });
+        return;
+      }
       if (body.shipping_postcode.replace(/\s/g, '').startsWith('CB2')) {
-        await route.fulfill({ status: 422, json: { message: 'Delivery is currently unavailable for this basket. Please contact us for a delivery quote or choose click & collect.' } });
+        await route.fulfill({ status: 422, json: { code: 'palletways_postcode_manual_quote', carrier: 'palletways', message: postcodeWarning } });
+        return;
+      }
+      if (dpdDelivery) {
+        await route.fulfill({ json: { fulfilment_method: 'delivery', options: [
+          { quote_token: 'dpd-weekday', provider: 'direct_carriers', carrier: 'DPD Local', service: 'DPD weekday delivery', rate: 7.24, currency: 'GBP', delivery_notes: weekdayNote },
+          { quote_token: 'dpd-saturday', provider: 'direct_carriers', carrier: 'DPD Local', service: 'DPD Saturday delivery', rate: 14.22, currency: 'GBP', delivery_notes: saturdayNote },
+        ] } });
         return;
       }
       await route.fulfill({ json: { fulfilment_method: 'delivery', options: [
@@ -37,11 +55,56 @@ for (const width of [1440, 390]) {
     await expect(total).toContainText('£144.20');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.getByLabel('Postcode *', { exact: true }).fill('CB2 1AA');
-    await expect(page.getByText(/Please contact us for a delivery quote or choose click & collect/).first()).toBeVisible();
+    const warning = page.getByRole('alert').filter({ has: page.getByRole('link', { name: 'Request a delivery quote', exact: true }) });
+    await expect(warning).toContainText(postcodeWarning);
     await expect(page.getByRole('link', { name: 'Request a delivery quote', exact: true })).toHaveAttribute('href', '/contact');
     await expect(proceed).toBeDisabled();
     await expect(economy).toHaveCount(0);
+    await expect(premium).toHaveCount(0);
+    await expect(total).toContainText('£50.00');
+
+    // A fresh successful quote must clear the warning and restore selection.
+    await page.getByLabel('Postcode *', { exact: true }).fill('IG6 3UG');
+    await expect(economy).toBeChecked();
+    await expect(warning).toHaveCount(0);
+    await expect(proceed).toBeEnabled();
+
+    quoteFailure = { code: 'dpd_credentials_missing', carrier: 'dpd', message: dpdWarning };
+    await page.getByLabel('Town / City *', { exact: true }).fill('London');
+    await expect(warning).toContainText(dpdWarning);
+    await expect(warning).not.toContainText(postcodeWarning);
+    await expect(economy).toHaveCount(0);
+    await expect(proceed).toBeDisabled();
+    await expect(total).toContainText('£50.00');
+
+    quoteFailure = null;
+    dpdDelivery = true;
+    await page.getByLabel('Town / City *', { exact: true }).fill('Ilford');
+    const dpd = page.getByRole('radio', { name: 'DPD weekday delivery by DPD Local', exact: true });
+    const saturday = page.getByRole('radio', { name: 'DPD Saturday delivery by DPD Local', exact: true });
+    await expect(dpd).toBeChecked();
+    await expect(saturday).not.toBeChecked();
+    await expect(page.getByRole('button').filter({ has: dpd }).getByText(weekdayNote, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button').filter({ has: saturday }).getByText(saturdayNote, { exact: true })).toBeVisible();
+    await expect(warning).toHaveCount(0);
+    await expect(proceed).toBeEnabled();
+    await expect(total).toContainText('£57.24');
+    await saturday.check();
+    await expect(dpd).not.toBeChecked();
+    await expect(page.getByText('DPD Saturday delivery: £14.22', { exact: true })).toBeVisible();
+    await expect(total).toContainText('£64.22');
+
+    quoteFailure = { code: 'palletways_fuel_unconfirmed', carrier: 'palletways', message: fuelWarning };
+    await page.getByLabel('Town / City *', { exact: true }).fill('London');
+    await expect(warning).toContainText(fuelWarning);
+    await expect(warning).not.toContainText(dpdWarning);
+    await expect(proceed).toBeDisabled();
+    await expect(dpd).toHaveCount(0);
+    await expect(saturday).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
     await page.getByRole('button', { name: /Click & Collect Collect your order/ }).click();
+    await expect(warning).toHaveCount(0);
     await expect(page.getByText('Click & Collect: £0.00', { exact: true })).toBeVisible();
     await expect(total).toContainText('£50.00');
     await expect(proceed).toBeEnabled();

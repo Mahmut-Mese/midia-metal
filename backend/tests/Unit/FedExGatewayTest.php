@@ -4,10 +4,13 @@ namespace Tests\Unit;
 
 use App\Models\Order;
 use App\Shipping\FedExGateway;
+use App\Shipping\ShippingQuoteException;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -60,10 +63,86 @@ class FedExGatewayTest extends TestCase
         try {
             (new FedExGateway)->quote($this->address(), [], $this->context());
             $this->fail('Missing account credentials should block FedEx.');
-        } catch (RuntimeException $e) {
+        } catch (ShippingQuoteException $e) {
+            $this->assertSame('fedex_credentials_missing', $e->reason);
+            $this->assertSame('fedex', $e->carrier);
             $this->assertStringContainsString('not configured', $e->getMessage());
         }
         Http::assertNothingSent();
+    }
+
+    #[DataProvider('quoteFailureResponses')]
+    public function test_quote_failures_identify_the_cause_without_exposing_carrier_response_data(string $path, int $status, array|string $body, string $reason): void
+    {
+        Http::fake([
+            '*/oauth/token' => Http::response(['access_token' => 'account-token', 'expires_in' => 3600]),
+            '*'.$path => Http::response($body, $status),
+        ]);
+
+        try {
+            (new FedExGateway)->quote($this->address(), [], $this->context());
+            $this->fail('The failed carrier response must not produce a delivery option.');
+        } catch (ShippingQuoteException $e) {
+            $this->assertSame($reason, $e->reason);
+            $this->assertSame('fedex', $e->carrier);
+            $this->assertStringContainsString('FedEx', $e->getMessage());
+            $this->assertStringNotContainsString('PRIVATE', $e->getMessage());
+            $this->assertStringNotContainsString('test-secret', $e->getMessage());
+        }
+
+        $this->assertCount(1, Http::recorded(fn (Request $request) => str_ends_with($request->url(), $path)));
+    }
+
+    public static function quoteFailureResponses(): array
+    {
+        $privateError = ['errors' => [['code' => 'PRIVATE.ACCOUNT.DATA', 'message' => 'PRIVATE response test-secret']]];
+
+        return [
+            'authentication rejected' => ['/oauth/token', 401, $privateError, 'fedex_authentication_failed'],
+            'authentication response invalid' => ['/oauth/token', 200, ['access_token' => 'PRIVATE', 'expires_in' => 0], 'fedex_authentication_failed'],
+            'authentication service unavailable' => ['/oauth/token', 503, $privateError, 'fedex_service_unavailable'],
+            'rate account access rejected' => ['/rate/v1/rates/quotes', 403, $privateError, 'fedex_authentication_failed'],
+            'rate service overloaded' => ['/rate/v1/rates/quotes', 429, $privateError, 'fedex_service_unavailable'],
+            'rate service unavailable' => ['/rate/v1/rates/quotes', 503, $privateError, 'fedex_service_unavailable'],
+            'rate request rejected' => ['/rate/v1/rates/quotes', 400, $privateError, 'fedex_request_rejected'],
+            'rate error in successful HTTP response' => ['/rate/v1/rates/quotes', 200, $privateError, 'fedex_request_rejected'],
+            'rate response invalid' => ['/rate/v1/rates/quotes', 200, '<html>PRIVATE test-secret</html>', 'fedex_invalid_response'],
+            'no account rates' => ['/rate/v1/rates/quotes', 200, ['output' => ['rateReplyDetails' => []]], 'fedex_rates_unavailable'],
+        ];
+    }
+
+    #[DataProvider('connectionFailurePaths')]
+    public function test_connection_failures_have_a_safe_specific_warning_and_are_not_retried(string $path): void
+    {
+        $attempts = 0;
+        Http::fake(function (Request $request) use ($path, &$attempts) {
+            if (str_ends_with($request->url(), $path)) {
+                $attempts++;
+                throw new ConnectionException('PRIVATE request URL with test-secret and account data');
+            }
+
+            return Http::response(['access_token' => 'account-token', 'expires_in' => 3600]);
+        });
+
+        try {
+            (new FedExGateway)->quote($this->address(), [], $this->context());
+            $this->fail('An unreachable carrier cannot produce a delivery quote.');
+        } catch (ShippingQuoteException $e) {
+            $this->assertSame('fedex_connection_failed', $e->reason);
+            $this->assertSame('fedex', $e->carrier);
+            $this->assertStringContainsString('FedEx could not be reached', $e->getMessage());
+            $this->assertStringNotContainsString('PRIVATE', $e->getMessage());
+            $this->assertStringNotContainsString('test-secret', $e->getMessage());
+        }
+        $this->assertSame(1, $attempts);
+    }
+
+    public static function connectionFailurePaths(): array
+    {
+        return [
+            'authentication endpoint' => ['/oauth/token'],
+            'rates endpoint' => ['/rate/v1/rates/quotes'],
+        ];
     }
 
     public function test_rounded_measurements_over_the_fedex_girth_limit_are_rejected_before_quoting_or_booking(): void

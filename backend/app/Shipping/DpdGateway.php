@@ -21,8 +21,71 @@ class DpdGateway implements ShippingGateway
 
     public function quote(array $toAddress, array $items = [], array $context = []): array
     {
-        // The published outboundservices API lists eligible services, not their prices.
-        throw new RuntimeException('DPD API pricing is unavailable: the published customer API does not provide delivery rates. A documented account pricing API is required before DPD checkout can be enabled.');
+        $parcels = array_values($context['parcels'] ?? []);
+        $book = app(DpdPricebook::class);
+        // Reject unpriced destinations and parcel shapes before calling the carrier.
+        $weekdayPrice = $book->price($toAddress, $parcels);
+        $services = $this->availableServices($toAddress, $parcels);
+        $codes = [
+            'weekday' => trim((string) config('services.shipping.carriers.dpd.service_code')),
+            'saturday' => trim((string) config('services.shipping.carriers.dpd.saturday_service_code')),
+        ];
+        $networks = [];
+        foreach ($services as $service) {
+            $tariff = $this->parcelTariff($service);
+            if ($tariff !== null && ($codes[$tariff] === '' || $codes[$tariff] === $service['networkKey'])) {
+                $networks[$tariff][] = $service['networkKey'];
+            }
+        }
+        if ($networks === []) {
+            throw new ShippingQuoteException('dpd_service_unavailable', 'DPD has not confirmed a weekday or Saturday parcel service for this basket and address. Please contact us for a delivery quote.', 'dpd');
+        }
+
+        $notes = app(DpdDeliveryEstimates::class)->notes(now('Europe/London')->toImmutable());
+        $options = [];
+        foreach (['weekday', 'saturday'] as $tariff) {
+            $matches = array_values(array_unique($networks[$tariff] ?? []));
+            if (count($matches) !== 1) {
+                continue;
+            }
+            $saturday = $tariff === 'saturday';
+            $price = $saturday ? $book->price($toAddress, $parcels, $tariff) : $weekdayPrice;
+            $options[] = array_merge($price, [
+                'provider' => 'dpd', 'carrier' => 'DPD Local',
+                'service' => $saturday ? 'DPD Saturday delivery' : 'DPD weekday delivery',
+                'service_code' => $matches[0],
+                'parcels' => $parcels, 'parcel_summary' => $context['parcel_summary'] ?? null,
+                'delivery_days' => null, 'estimated_delivery_date' => null,
+                'delivery_notes' => $notes[$tariff],
+            ]);
+        }
+        if ($options === []) {
+            throw new ShippingQuoteException('dpd_service_ambiguous', 'The DPD account has more than one matching delivery service. Please contact us so we can select the correct service.', 'dpd');
+        }
+
+        return $options;
+    }
+
+    private function parcelTariff(array $service): ?string
+    {
+        $normalize = static fn ($value) => is_string($value) ? strtoupper(trim(preg_replace('/\s+/', ' ', $value))) : '';
+        if ($normalize(data_get($service, 'product.productDesc')) !== 'PARCEL'
+            || in_array(data_get($service, 'networkDetails.shipToPickup'), ['Y', 'M'], true)
+            || in_array($service['proforma'] ?? null, ['Y', 'M'], true)) {
+            return null;
+        }
+        $network = $normalize($service['networkDesc'] ?? null);
+        $description = $normalize(data_get($service, 'service.serviceDesc'));
+        if (in_array($network, ['DPD NEXT DAY', 'DPD LOCAL NEXT DAY', 'PARCEL NEXT DAY'], true)
+            && in_array($description, ['DPD NEXT DAY', 'DPD LOCAL NEXT DAY', 'NEXT DAY'], true)) {
+            return 'weekday';
+        }
+        if (in_array($network, ['DPD SATURDAY', 'DPD LOCAL SATURDAY', 'PARCEL SATURDAY'], true)
+            && in_array($description, ['DPD SATURDAY', 'DPD LOCAL SATURDAY', 'SATURDAY'], true)) {
+            return 'saturday';
+        }
+
+        return null;
     }
 
     public function createLabel(Order $order, array $context = []): array
@@ -55,6 +118,11 @@ class DpdGateway implements ShippingGateway
                 $eligibleService = collect($services)->firstWhere('networkKey', '===', $serviceCode);
                 if ($eligibleService === null) {
                     throw new RuntimeException('The selected DPD service is unavailable for this address and parcel plan. Obtain a new quote.');
+                }
+                // Quotes issued before Saturday was introduced always used the weekday tariff.
+                $tariff = $selected['dpd_tariff_service'] ?? 'weekday';
+                if (($selected['price_source'] ?? '') === 'approved_pricebook' && $this->parcelTariff($eligibleService) !== $tariff) {
+                    throw new RuntimeException('The selected DPD service no longer matches the agreed '.$tariff.' parcel tariff. Contact DPD before booking.');
                 }
                 $payload = $this->bookingPayload($order, $parcels, $eligibleService);
             } catch (RuntimeException $exception) {
@@ -195,7 +263,7 @@ class DpdGateway implements ShippingGateway
             }
             if (! preg_match('/^[A-Z]{2}$/', $result['countryCode']) || $result['postcode'] === '' || mb_strlen($result['postcode']) > 8
                 || mb_strlen($result['town']) > 35 || mb_strlen($result['county']) > 35) {
-                throw new RuntimeException('Valid origin and destination details are required to check DPD services.');
+                throw new ShippingQuoteException('dpd_address_invalid', 'Valid origin and destination details are required to check DPD services. Please check the address or contact us for delivery assistance.', 'dpd');
             }
 
             return $result;
@@ -211,8 +279,8 @@ class DpdGateway implements ShippingGateway
         ]);
         $this->assertSuccessful($response, 'check service availability');
         $services = $response->json('data');
-        if (! is_array($services) || ! array_is_list($services)) {
-            throw new RuntimeException('DPD returned an invalid service availability response.');
+        if (! is_array($services) || ! array_is_list($services) || $response->json('error')) {
+            throw new ShippingQuoteException('dpd_response_invalid', 'DPD returned an invalid service availability response. Please try again or contact us for a delivery quote.', 'dpd');
         }
 
         return array_values(array_filter($services, static fn ($service) => is_array($service)
@@ -314,11 +382,11 @@ class DpdGateway implements ShippingGateway
     private function validateParcels(array $parcels): void
     {
         if ($parcels === [] || count($parcels) > 99) {
-            throw new RuntimeException('DPD requires between 1 and 99 parcels per shipment.');
+            throw new ShippingQuoteException('dpd_parcel_count_invalid', 'DPD requires between 1 and 99 parcels per shipment.', 'dpd');
         }
         foreach ($parcels as $parcel) {
             if (($parcel['carrier'] ?? '') !== 'dpd' || ! app(CarrierRoutingPolicy::class)->accepts('dpd', $parcel)) {
-                throw new RuntimeException('This parcel is not eligible for DPD delivery.');
+                throw new ShippingQuoteException('dpd_parcel_limits_exceeded', 'This parcel is not eligible for DPD delivery. Please contact us for a delivery quote.', 'dpd');
             }
         }
     }
@@ -327,7 +395,7 @@ class DpdGateway implements ShippingGateway
     {
         if (! in_array(strtoupper(trim($country)), ['', 'GB', 'UK', 'UNITED KINGDOM', 'GREAT BRITAIN'], true)
             || preg_match('/^(BT|GY|JE|IM|HS|ZE)/i', trim($postcode))) {
-            throw new RuntimeException('This DPD destination needs additional delivery arrangements. Please contact your DPD account representative.');
+            throw new ShippingQuoteException('dpd_destination_unsupported', 'This DPD destination needs additional delivery arrangements. Please contact your DPD account representative.', 'dpd');
         }
     }
 
@@ -339,18 +407,19 @@ class DpdGateway implements ShippingGateway
         $key = trim((string) config('services.shipping.carriers.dpd.key'));
         $secret = trim((string) config('services.shipping.carriers.dpd.secret'));
         if ($key === '' || $secret === '') {
-            throw new RuntimeException('DPD API key and secret are missing. Configure the DPD account credentials before booking.');
+            throw new ShippingQuoteException('dpd_credentials_missing', 'The DPD delivery account is not configured. Please contact us for a delivery quote or choose click & collect.', 'dpd');
         }
+        $url = $this->baseUrl().'/v1/customer/auth/access';
         try {
             $response = Http::withoutRedirecting()->acceptJson()->withBasicAuth($key, $secret)->connectTimeout(10)->timeout(30)
-                ->get($this->baseUrl().'/v1/customer/auth/access');
+                ->get($url);
         } catch (Throwable) {
-            throw new RuntimeException('DPD authentication could not be reached. Please try again later.');
+            throw new ShippingQuoteException('dpd_connection_failed', 'DPD authentication could not be reached. Please try again later.', 'dpd');
         }
         $this->assertSuccessful($response, 'authenticate the account');
         $token = $response->json('data.accessToken');
         if (! is_string($token) || $token === '') {
-            throw new RuntimeException('DPD returned no access token. Check the account API credentials.');
+            throw new ShippingQuoteException('dpd_authentication_failed', 'DPD could not authorise the delivery account. Please contact us for delivery assistance.', 'dpd');
         }
 
         return $this->accessToken = $token;
@@ -360,11 +429,12 @@ class DpdGateway implements ShippingGateway
     {
         $request = Http::withoutRedirecting()->acceptJson()->withToken($this->token())
             ->withHeaders(['client-id' => (string) config('services.shipping.carriers.dpd.key')])->connectTimeout(10)->timeout(30);
+        $url = $this->baseUrl().$path;
 
         try {
-            return $method === 'get' ? $request->get($this->baseUrl().$path, $data) : $request->post($this->baseUrl().$path, $data);
+            return $method === 'get' ? $request->get($url, $data) : $request->post($url, $data);
         } catch (Throwable) {
-            throw new RuntimeException('DPD could not be reached. Please try again later.');
+            throw new ShippingQuoteException('dpd_connection_failed', 'DPD could not be reached. Please try again later.', 'dpd');
         }
     }
 
@@ -374,7 +444,7 @@ class DpdGateway implements ShippingGateway
         $parts = parse_url($base);
         if (! is_array($parts) || ($parts['scheme'] ?? '') !== 'https' || empty($parts['host'])
             || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])) {
-            throw new RuntimeException('DPD requires a valid HTTPS API base URL.');
+            throw new ShippingQuoteException('dpd_configuration_invalid', 'The DPD delivery connection is incorrectly configured. Please contact us for delivery assistance.', 'dpd');
         }
 
         return $base;
@@ -383,7 +453,15 @@ class DpdGateway implements ShippingGateway
     private function assertSuccessful(Response $response, string $operation): void
     {
         if (! $response->successful()) {
-            throw new RuntimeException('DPD could not '.$operation.' (HTTP '.$response->status().'). Check your DPD account settings.');
+            $reason = match (true) {
+                in_array($response->status(), [401, 403], true) => 'dpd_authentication_failed',
+                $response->serverError(), $response->status() === 429 => 'dpd_service_unavailable',
+                default => 'dpd_request_rejected',
+            };
+            $message = $reason === 'dpd_authentication_failed'
+                ? 'DPD rejected the delivery account credentials. Please contact us for delivery assistance.'
+                : 'DPD could not '.$operation.'. Please try again or contact us for delivery assistance.';
+            throw new ShippingQuoteException($reason, $message, 'dpd');
         }
     }
 

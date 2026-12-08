@@ -2,7 +2,7 @@
 
 namespace App\Shipping;
 
-use RuntimeException;
+use Throwable;
 
 /** Owner-approved tariff. All source amounts are integer pence excluding VAT. */
 class PalletwaysPricebook
@@ -22,7 +22,7 @@ class PalletwaysPricebook
     public function quote(array $address, array $parcels): array
     {
         if (! config('services.shipping.carriers.palletways.pricebook_enabled', false)) {
-            throw new RuntimeException('The approved Palletways pricebook is not enabled. Please contact us for a delivery quote.');
+            throw new ShippingQuoteException('palletways_pricebook_disabled', 'Palletways delivery pricing has not been enabled. Please contact us for a delivery quote.', 'palletways');
         }
         $zone = $this->zone($address);
         $pallets = $this->classify($parcels);
@@ -34,7 +34,7 @@ class PalletwaysPricebook
             foreach ($pallets as $pallet) {
                 $amount = $book['rates'][$zone][$pallet['type']][$service] ?? null;
                 if (! is_int($amount) || $amount <= 0) {
-                    throw new RuntimeException('This pallet needs a delivery quote.');
+                    throw new ShippingQuoteException('palletways_rate_unavailable', 'Palletways has no online tariff for this pallet and postcode. Please contact us for a delivery quote.', 'palletways');
                 }
                 $base += $amount;
             }
@@ -75,12 +75,12 @@ class PalletwaysPricebook
         $postcode = preg_replace('/\s+/', '', strtoupper(trim((string) ($address['postcode'] ?? ''))));
         if (! in_array($country, ['GB', 'UK', 'UNITED KINGDOM'], true)
             || ! preg_match('/^([A-Z]{1,2})([0-9]{1,2})([A-Z]?)[0-9][ABD-HJLNP-UW-Z]{2}$/', $postcode, $parts)) {
-            throw new RuntimeException('Enter a complete UK postcode for pallet delivery.');
+            throw new ShippingQuoteException('palletways_postcode_invalid', 'Enter a complete UK postcode for pallet delivery.', 'palletways');
         }
         $book = $this->book();
         $district = $parts[2].$parts[3];
         if (in_array($parts[1].$parts[2], $book['manual_quote_districts'], true)) {
-            throw new RuntimeException('Please contact us for a pallet delivery quote to this postcode.');
+            throw new ShippingQuoteException('palletways_postcode_manual_quote', 'Palletways requires a manual delivery quote for this postcode. Please contact us for a delivery quote.', 'palletways');
         }
         $zones = [];
         foreach ($book['zone_rules'] as $rule) {
@@ -97,7 +97,7 @@ class PalletwaysPricebook
         }
         $zones = array_values(array_unique($zones));
         if (count($zones) !== 1 || in_array($zones[0], $book['manual_quote_zones'], true)) {
-            throw new RuntimeException('Please contact us for a pallet delivery quote to this postcode.');
+            throw new ShippingQuoteException('palletways_postcode_manual_quote', 'Palletways requires a manual delivery quote for this postcode. Please contact us for a delivery quote.', 'palletways');
         }
 
         return $zones[0];
@@ -107,7 +107,7 @@ class PalletwaysPricebook
     public function classify(array $parcels): array
     {
         if ($parcels === []) {
-            throw new RuntimeException('A packed pallet plan is required for Palletways.');
+            throw new ShippingQuoteException('palletways_packing_missing', 'Palletways pallet packing details are missing. Please contact us for a delivery quote.', 'palletways');
         }
         $pallets = [];
         $references = [];
@@ -115,14 +115,14 @@ class PalletwaysPricebook
             $reference = (string) ($parcel['reference'] ?? '');
             if (($parcel['carrier'] ?? '') !== 'palletways' || ($parcel['distance_unit'] ?? '') !== 'cm'
                 || ($parcel['mass_unit'] ?? '') !== 'kg' || $reference === '' || isset($references[$reference])) {
-                throw new RuntimeException('Palletways requires a distinct pallet plan in centimetres and kilograms.');
+                throw new ShippingQuoteException('palletways_packing_invalid', 'Palletways pallet packing details need correcting. Please contact us for a delivery quote.', 'palletways');
             }
             $references[$reference] = true;
             $measurements = [];
             foreach (['length', 'width', 'height', 'weight'] as $field) {
                 $value = $parcel[$field] ?? null;
                 if (! is_numeric($value) || ! is_finite((float) $value) || (float) $value <= 0) {
-                    throw new RuntimeException('Complete packed dimensions and weight are required for pallet delivery.');
+                    throw new ShippingQuoteException('palletways_measurements_missing', 'Complete packed dimensions and weight are required for pallet delivery. Please contact us for a delivery quote.', 'palletways');
                 }
                 $measurements[$field] = (float) $value;
             }
@@ -136,15 +136,18 @@ class PalletwaysPricebook
                     break;
                 }
             }
-            if ($type === null || $measurements['weight'] > 750) {
-                throw new RuntimeException('This item exceeds the Palletways online pallet limits (120 × 120 × 220 cm and 750 kg). Please contact us for a delivery quote.');
+            if ($measurements['weight'] > 750) {
+                throw new ShippingQuoteException('palletways_pallet_weight_exceeded', 'This item exceeds the Palletways online weight limit of 750 kg per packed pallet. Please contact us for a delivery quote.', 'palletways');
+            }
+            if ($type === null) {
+                throw new ShippingQuoteException('palletways_dimensions_exceeded', 'This item exceeds the Palletways online pallet dimensions of 120 × 120 × 220 cm, including packaging. Please contact us for a delivery quote.', 'palletways');
             }
             $pallets[] = ['parcel_reference' => $reference, 'type' => $type, 'weight_kg' => $measurements['weight']];
         }
         // The current API specifies 750 kg for a tail-lift consignment, not just
         // one billing unit. Do not combine multiple pallets beyond that limit.
         if (array_sum(array_column($pallets, 'weight_kg')) > 750) {
-            throw new RuntimeException('Pallet deliveries over 750 kg in total need a delivery quote.');
+            throw new ShippingQuoteException('palletways_total_weight_exceeded', 'Pallet deliveries over 750 kg in total need a delivery quote. Please contact us for a delivery quote.', 'palletways');
         }
 
         return $pallets;
@@ -152,6 +155,19 @@ class PalletwaysPricebook
 
     private function book(): array
     {
-        return $this->data ??= json_decode(file_get_contents(resource_path('shipping/palletways/v4-j25.json')), true, 512, JSON_THROW_ON_ERROR);
+        if ($this->data === null) {
+            try {
+                $path = resource_path('shipping/palletways/v4-j25.json');
+                $data = is_readable($path) ? json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR) : null;
+            } catch (Throwable) {
+                $data = null;
+            }
+            if (! is_array($data) || ! isset($data['rates'], $data['pallet_classes'], $data['zone_rules'])) {
+                throw new ShippingQuoteException('palletways_pricebook_unavailable', 'The Palletways delivery tariff could not be loaded. Please contact us for a delivery quote.', 'palletways');
+            }
+            $this->data = $data;
+        }
+
+        return $this->data;
     }
 }

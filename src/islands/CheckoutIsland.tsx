@@ -228,14 +228,14 @@ function CheckoutIsland() {
     ? <p id={`error-${field}`} role="alert" className="mt-2 text-sm text-red-700">{fieldErrors[field]}</p>
     : null;
   const formatEtaDate = (value?: string | null) => {
-    if (!value) return "Estimated date unavailable";
+    if (!value) return null;
     const date = new Date(`${value}T00:00:00`);
     if (Number.isNaN(date.getTime())) return value;
     return date.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
   };
 
   const formatEtaWindow = (start?: string | null, end?: string | null) => {
-    if (!start || !end) return "Time window provided by courier";
+    if (!start || !end) return null;
 
     const to12Hour = (time: string) => {
       const [hRaw, mRaw] = time.split(":");
@@ -488,7 +488,7 @@ function CheckoutIsland() {
                     )}
 
                     {!shippingOptionsLoading && shippingOptionsError && (
-                      <div className="text-sm text-red-700">
+                      <div role="alert" className="text-sm text-red-700">
                         <p>{shippingOptionsError}</p>
                         <a href="/contact" className="mt-3 inline-block font-semibold text-[#10275c] underline underline-offset-4">Request a delivery quote</a>
                       </div>
@@ -540,12 +540,20 @@ function CheckoutIsland() {
                             </div>
                           </div>
 
-                          <div className="mt-4 pl-8 md:pl-9 text-primary">
-                            {option.delivery_notes && <p className="mb-3 text-sm text-[#6e7a92]">{option.delivery_notes}</p>}
-                            <p className="text-[17px] font-medium">Estimated delivery</p>
-                            <p className="text-[18px] mt-1">{formatEtaDate(option.estimated_delivery_date)}</p>
-                            <p className="text-[18px] mt-1">{formatEtaWindow(option.estimated_delivery_window_start, option.estimated_delivery_window_end)}</p>
-                          </div>
+                          {(option.delivery_notes || option.estimated_delivery_date || (option.estimated_delivery_window_start && option.estimated_delivery_window_end)) && (
+                            <div className="mt-4 pl-8 md:pl-9 text-primary">
+                              {option.delivery_notes && <p className="text-sm text-[#6e7a92]">{option.delivery_notes}</p>}
+                              {(option.estimated_delivery_date || (option.estimated_delivery_window_start && option.estimated_delivery_window_end)) && (
+                                <div className={option.delivery_notes ? "mt-3" : undefined}>
+                                  <p className="text-[17px] font-medium">Estimated delivery</p>
+                                  {option.estimated_delivery_date && <p className="text-[18px] mt-1">{formatEtaDate(option.estimated_delivery_date)}</p>}
+                                  {option.estimated_delivery_window_start && option.estimated_delivery_window_end && (
+                                    <p className="text-[18px] mt-1">{formatEtaWindow(option.estimated_delivery_window_start, option.estimated_delivery_window_end)}</p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </button>
                       ))}
                     </div>
@@ -657,15 +665,18 @@ function CheckoutIsland() {
                         ) : (
                           <>
                             <p>{selectedShippingOption?.service || "Select a delivery option"}: £{shippingForOrder.toFixed(2)}</p>
-                            {selectedShippingOption && (
+                            {selectedShippingOption?.estimated_delivery_date && (
                               <p className="mt-1 text-[#6e7a92]">
                                 ETA: <strong className="text-primary">{formatEtaDate(selectedShippingOption.estimated_delivery_date)}</strong>
-                                {" · "}
-                                {formatEtaWindow(selectedShippingOption.estimated_delivery_window_start, selectedShippingOption.estimated_delivery_window_end)}
-                                {selectedShippingOption.parcel_summary?.parcel_count && selectedShippingOption.parcel_summary.parcel_count > 1
-                                  ? ` · ${selectedShippingOption.parcel_summary.parcel_count} parcels`
-                                  : ""}
                               </p>
+                            )}
+                            {selectedShippingOption?.estimated_delivery_window_start && selectedShippingOption.estimated_delivery_window_end && (
+                              <p className="mt-1 text-[#6e7a92]">
+                                {formatEtaWindow(selectedShippingOption.estimated_delivery_window_start, selectedShippingOption.estimated_delivery_window_end)}
+                              </p>
+                            )}
+                            {selectedShippingOption?.parcel_summary?.parcel_count && selectedShippingOption.parcel_summary.parcel_count > 1 && (
+                              <p className="mt-1 text-[#6e7a92]">{selectedShippingOption.parcel_summary.parcel_count} parcels</p>
                             )}
                           </>
                         )}

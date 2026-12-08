@@ -34,8 +34,10 @@ class CheckCarrierAccount extends Command
                     return self::INVALID;
                 }
                 $plan = $builder->buildForCheckoutItems([['product_id' => (int) $this->option('product'), 'quantity' => 1]]);
-                $services = $dpd->availableServices($destination, $plan['parcels']);
-                $this->info('DPD account access verified: '.count($services).' eligible services.');
+                $options = $dpd->quote($destination, [], $plan);
+                foreach ($options as $option) {
+                    $this->info('DPD account and approved pricebook verified: '.$option['service'].' — GBP '.number_format($option['rate'], 2).' including VAT.');
+                }
             } else {
                 $palletways->availableServices($destination);
                 $this->info('Palletways account access verified.');
@@ -59,9 +61,7 @@ class CheckCarrierAccount extends Command
                     $this->info('Manifest validation confirmed; commit=false. No consignment was created.');
                 }
             }
-            $this->warn($carrier === 'dpd'
-                ? 'This checks account/service access only. DPD checkout still requires a documented account pricing API.'
-                : 'Prices use the approved merchant pricebook. Account checks never create consignments.');
+            $this->warn('Prices use the approved merchant pricebook. Account checks never create consignments.');
 
             return self::SUCCESS;
         } catch (Throwable $exception) {

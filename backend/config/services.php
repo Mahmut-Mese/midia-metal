@@ -75,7 +75,12 @@ return [
                 'key' => env('DPD_API_KEY'),
                 'secret' => env('DPD_API_SECRET'),
                 'service_code' => env('DPD_SERVICE_CODE'),
+                'saturday_service_code' => env('DPD_SATURDAY_SERVICE_CODE'),
+                'collection_cutoff' => env('DPD_COLLECTION_CUTOFF'),
                 'service_name' => env('DPD_SERVICE_NAME', 'DPD Next Day'),
+                'pricebook_enabled' => env('DPD_PRICEBOOK_ENABLED', true),
+                // Null uses the owner's reconfirmed 16.5% proposal rate.
+                'fuel_percent' => env('DPD_FUEL_PERCENT'),
                 'limits' => [
                     'max_weight_kg' => (float) env('DPD_MAX_WEIGHT_KG', 30),
                     'max_dimensions_cm' => [

@@ -28,7 +28,7 @@ class DirectCarrierShippingTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['services.shipping.mock' => true]);
+        config(['services.shipping.mock' => true, 'services.shipping.carriers.dpd.key' => '', 'services.shipping.carriers.dpd.secret' => '']);
         Http::preventStrayRequests();
         Storage::fake('local');
         Storage::fake('public');
@@ -58,7 +58,7 @@ class DirectCarrierShippingTest extends TestCase
     {
         return [
             'shipping_address_line1' => '10 High Street', 'shipping_city' => 'London',
-            'shipping_postcode' => 'SW1A 1AA', 'shipping_country' => 'United Kingdom', 'items' => $items,
+            'shipping_postcode' => 'IG6 3UG', 'shipping_country' => 'United Kingdom', 'items' => $items,
         ];
     }
 
@@ -72,7 +72,7 @@ class DirectCarrierShippingTest extends TestCase
         return Order::factory()->create([
             'customer_name' => 'Test Customer', 'customer_phone' => '07700 900123',
             'shipping_address_line1' => '10 High Street', 'shipping_city' => 'London',
-            'shipping_postcode' => 'SW1A 1AA', 'shipping_country' => 'GB',
+            'shipping_postcode' => 'IG6 3UG', 'shipping_country' => 'GB',
             'shipping_metadata' => ['fulfilment_method' => 'delivery', 'selected_delivery_option' => $quote],
         ]);
     }
@@ -187,7 +187,7 @@ class DirectCarrierShippingTest extends TestCase
         try {
             $response = $this->postJson('/api/v1/shipping/options', $this->requestBody([['product_id' => $product->id, 'quantity' => 1]]))
                 ->assertUnprocessable();
-            $this->assertStringContainsString('Delivery is currently unavailable', $response->json('message'));
+            $response->assertJsonPath('code', 'dpd_credentials_missing')->assertJsonPath('carrier', 'dpd');
             $this->assertNull($response->json('options'));
             Http::assertNothingSent();
         } finally {
@@ -196,13 +196,14 @@ class DirectCarrierShippingTest extends TestCase
     }
 
     #[DataProvider('unavailableCarrierPrices')]
-    public function test_live_quotes_fail_without_api_prices_instead_of_using_old_fixed_delivery_prices(string $shippingClass, string $carrier): void
+    public function test_live_quotes_fail_without_carrier_access_or_tariff_enablement(string $shippingClass, string $carrier): void
     {
         config(['services.shipping.mock' => false]);
         $product = $this->product(['shipping_class' => $shippingClass, 'freight_delivery_price' => 0]);
         $response = $this->postJson('/api/v1/shipping/options', $this->requestBody([['product_id' => $product->id, 'quantity' => 1]]))
             ->assertUnprocessable();
-        $this->assertStringContainsString('Delivery is currently unavailable', $response->json('message'));
+        $response->assertJsonPath('carrier', strtolower($carrier));
+        $response->assertJsonPath('code', $carrier === 'DPD' ? 'dpd_credentials_missing' : 'palletways_pricebook_disabled');
         $this->assertStringNotContainsString('API', $response->json('message'));
         $this->assertNull($response->json('options'));
         Http::assertNothingSent();
@@ -235,7 +236,7 @@ class DirectCarrierShippingTest extends TestCase
     {
         $items = [['product_id' => $this->product()->id, 'quantity' => 1]];
         $quote = $this->quote($items);
-        $address = ['street1' => ' 10   HIGH STREET ', 'city' => ' LONDON ', 'postcode' => 'sw1a1aa', 'country' => 'UK'];
+        $address = ['street1' => ' 10   HIGH STREET ', 'city' => ' LONDON ', 'postcode' => 'ig63ug', 'country' => 'UK'];
         $calculator = app(CheckoutCalculator::class);
         $this->assertSame(10.0, $calculator->calculate($items, null, 'delivery', $quote['quote_token'], $address)['shipping']);
         $address['postcode'] = 'BT1 5GS';

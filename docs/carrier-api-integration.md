@@ -1,6 +1,6 @@
 # Direct carrier integration
 
-The application no longer calls EasyPost. Carrier routing and the admin product/order controls are implemented. **QA uses direct carrier integrations:** FedEx uses API rates; Palletways uses its owner-approved tariff together with API service availability. The owner approved this Palletways exception to API-only pricing on 4 December 2026. DPD still requires its account credentials and a monetary pricing API. Old fixed product freight prices are never used.
+The application no longer calls EasyPost. Carrier routing and the admin product/order controls are implemented. **Direct carrier pricing:** FedEx uses API rates; Palletways and DPD use owner-approved tariffs together with API service availability. The owner approved these exceptions to API-only pricing on 4 December 2026 (Palletways) and 8 December 2026 (DPD). DPD's weekday and Saturday parcel tariffs and limits are documented in [the DPD pricebook](dpd-pricebook.md). Old fixed product freight prices are never used.
 
 ## Routing
 
@@ -16,7 +16,7 @@ The emailed domestic **35% at 100 × 60 × 70 cm / 65% at 60 cm cube** split is 
 
 | Carrier | Implemented | Still required |
 | --- | --- | --- |
-| DPD UK / DPD Local | Key/secret authentication, eligible service lookup before booking, domestic booking, private labels, tracking, rejected-request recovery and ambiguous-request protection; HTTP-faked tests | Account credentials, accepted service/network code, a documented account pricing endpoint. Published API has no monetary rates or cancellation endpoint. |
+| DPD UK / DPD Local | Approved weekday and Saturday parcel tariffs, key/secret authentication, eligible service lookup at quote and booking, domestic booking, private labels, tracking, rejected-request recovery and ambiguous-request protection; HTTP-faked tests | Persist credentials in the intended backend environment and complete booking/label acceptance. Sandbox authentication and service lookup passed on 8 December 2026; no shipment was created. Published service API has no monetary rates or cancellation endpoint. |
 | Palletways | Approved postcode/class pricebook, API service availability, delivery-only consignment creation, validation-only manifests, asynchronous tracking ID resolution, notes, private thermal labels and retry protection | Test-account acceptance, thermal printing enabled by depot, approved status mapping. QA defaults to portal drafts (Confirm=no), which require portal confirmation before dispatch. Cancellation of manifested jobs requires the depot. |
 | FedEx | OAuth, GBP account rate lookup, domestic multi-piece booking, private PDF labels, tracking and confirmed cancellation; HTTP-faked tests | Project credentials, shipping account, pickup arrangement and account acceptance testing. |
 
@@ -28,18 +28,18 @@ Any required carrier pricing or availability failure prevents quoting an incompl
 
 Copy the carrier variable names from `backend/.env.example` into the deployment secret/configuration store. Keep credentials out of frontend code and source control.
 
-- DPD: `DPD_API_KEY`, `DPD_API_SECRET`, `DPD_BASE_URL`, account-approved `DPD_SERVICE_CODE`. Default base is `https://developers.api.customers.dpd.co.uk`; production is `https://api.customers.dpd.co.uk`. Obtain the pricing API specification from DPD rather than filling in an invented URL or rate.
+- DPD: `DPD_API_KEY`, `DPD_API_SECRET`, `DPD_BASE_URL`, optional account-approved `DPD_SERVICE_CODE`, `DPD_PRICEBOOK_ENABLED`, `DPD_FUEL_PERCENT`. Default base is `https://developers.api.customers.dpd.co.uk`; production is `https://api.customers.dpd.co.uk`. The [approved pricebook](dpd-pricebook.md) supplies the checkout price; the API must confirm an eligible standard parcel service.
 - Palletways: `PALLETWAYS_API_KEY`, `PALLETWAYS_DEPOT_NUMBER`, `PALLETWAYS_ACCOUNT_NUMBER`, `PALLETWAYS_STATUS_MAP`. The last value is a JSON object mapping exact depot-approved status codes to `pre_transit`, `in_transit`, `out_for_delivery`, `delivered`, `failure`, or `return_to_sender`; leave it `{}` until the depot supplies its codes. Unknown codes preserve the saved status, and note text never implies delivery. `availableServices` returns service availability, not prices. Palletways confirmed that no pricing API exists. See [the approved pricebook rules](palletways-pricebook.md) for tariff version, fuel policy, packing, exceptional postcodes and enablement flags. Current JSON booking examples and service codes come from the official Freshservice integration documentation.
 - FedEx: `FEDEX_CLIENT_ID`, `FEDEX_CLIENT_SECRET`, `FEDEX_ACCOUNT_NUMBER`, `FEDEX_PICKUP_TYPE`. Default base is `https://apis-sandbox.fedex.com`; production is `https://apis.fedex.com`.
 - Set real `SHIPPING_FROM_*` contact/address values and accurate product/variant packing measurements. Confirm pallet packaging, tare and dimensions with the depot before enabling bookings.
 - `SHIPPING_MOCK=false` is the default. Simulated rates/labels are only permitted when explicitly enabled in `local` or `testing`; production ignores the mock flag. The PHPUnit and Playwright fixtures enable simulation independently of the local app.
 
-Apply the divider flag migration with the normal deployment migration process. Test with each carrier's account before switching to production. FedEx has separately passed the QA sandbox acceptance flow; DPD still requires credentials; Palletways account acceptance must cover the exact enabled account and draft/confirmed booking mode. HTTP-faked tests do not prove carrier acceptance.
+Apply the divider flag migration with the normal deployment migration process. Test with each carrier's account before switching to production. FedEx has separately passed the QA sandbox acceptance flow; DPD still requires persistent backend credentials and booking/label acceptance; Palletways account acceptance must cover the exact enabled account and draft/confirmed booking mode. HTTP-faked tests do not prove carrier acceptance.
 
 After supplying credentials, run the account checks from the backend directory:
 
 ```sh
-php artisan shipping:check-carrier dpd --postcode="SW1A 1AA" --product=ACTUAL_DPD_PRODUCT_ID
+php artisan shipping:check-carrier dpd --postcode="IG6 3UG" --product=ACTUAL_DPD_PRODUCT_ID
 php artisan shipping:check-carrier palletways --postcode="SW1A 1AA"
 php artisan shipping:check-carrier palletways --postcode="SW1A 1AA" --manifest=/private/path/depot-approved-manifest.json
 ```
@@ -48,7 +48,7 @@ These checks never create a shipment. The manifest check sends a form POST to th
 
 ## Booking and quote integrity
 
-Quotes are cached for 45 minutes and bound to the parcel plan, address and participating carrier account/environment identities. Palletways quotes also bind the tariff, fuel setting and pallet packaging settings. A change invalidates unpaid quotes without preventing tracking of already booked orders. Old EasyPost cache tokens are invalidated. Payment rejects a changed basket/address/environment and requires a fresh quote.
+Quotes are cached for 45 minutes and bound to the parcel plan, address and participating carrier account/environment identities. DPD and Palletways quotes also bind their tariff and fuel settings; DPD includes service selection and Palletways includes pallet packaging settings. A change invalidates unpaid quotes without preventing tracking of already booked orders. Old EasyPost cache tokens are invalidated. Payment rejects a changed basket/address/environment and requires a fresh quote.
 
 Each order action is serialized by a lock. Completed carrier groups are saved before moving to the next group. An ambiguous booking response remains pending and cannot be automatically retried, preventing duplicate charges. Reconcile it with the carrier and correct the stored booking record before retrying. An explicitly rejected request, or a DPD service/address/account failure before any booking request, remains retryable. Confirmed DPD bookings can retry label retrieval without creating a second shipment.
 

@@ -30,7 +30,7 @@ class ParcelBuilder
             ->keyBy('id');
 
         if ($products->count() !== $productIds->count()) {
-            throw new RuntimeException('One or more products are unavailable for shipping.');
+            throw new ShippingQuoteException('shipping_product_unavailable', 'One or more products in your basket are no longer available. Please review your basket.');
         }
 
         $lines = collect($items)
@@ -39,7 +39,7 @@ class ParcelBuilder
                 $product = $products->get($productId);
 
                 if (! $product instanceof Product || ! $product->active) {
-                    throw new RuntimeException('Product on line '.($index + 1).' is unavailable for shipping.');
+                    throw new ShippingQuoteException('shipping_product_unavailable', 'Product on line '.($index + 1).' is no longer available. Please review your basket.');
                 }
 
                 return [
@@ -94,7 +94,7 @@ class ParcelBuilder
                 $profile['shipping_class'],
             );
             if ($profile['carrier'] === 'palletways' && ! $profile['complete_measurements']) {
-                throw new RuntimeException('This product needs confirmed weight and dimensions before pallet delivery can be quoted. Please contact us for a delivery quote.');
+                throw new ShippingQuoteException('shipping_measurements_missing', 'The weight and dimensions for "'.$product->name.'" need to be confirmed before pallet delivery can be priced. Please contact us for a delivery quote.', 'palletways');
             }
             $profile['shipping_class'] = $profile['carrier'] === 'palletways' ? 'freight' : 'standard';
 
@@ -111,7 +111,7 @@ class ParcelBuilder
         }
 
         if (count($units) === 0 && count($freightItems) === 0) {
-            throw new RuntimeException('No shippable items were provided.');
+            throw new ShippingQuoteException('shipping_basket_empty', 'Your basket has no items available for delivery. Please review your basket.');
         }
 
         // Packing metadata only: the gateway supplies carrier API / approved tariff prices.

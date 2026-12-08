@@ -3,7 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\Product;
+use App\Shipping\ShippingManager;
+use App\Shipping\ShippingQuoteStore;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Tests\TestCase;
 
 class ShippingOptionsTest extends TestCase
@@ -147,5 +152,94 @@ class ShippingOptionsTest extends TestCase
 
         $response->assertStatus(422);
         $response->assertJsonValidationErrors(['fulfilment_method']);
+    }
+
+    public function test_real_dpd_failure_identifies_the_missing_account_connection(): void
+    {
+        config(['services.shipping.mock' => false, 'services.shipping.carriers.dpd.key' => '', 'services.shipping.carriers.dpd.secret' => '']);
+        Http::preventStrayRequests();
+        Log::spy();
+        $product = Product::factory()->create([
+            'shipping_class' => 'standard', 'is_divider_bar' => false,
+            'shipping_weight_kg' => 2, 'shipping_length_cm' => 30,
+            'shipping_width_cm' => 20, 'shipping_height_cm' => 10,
+        ]);
+
+        $this->postJson('/api/v1/shipping/options', [
+            'shipping_address_line1' => '10 High Street', 'shipping_city' => 'Ilford',
+            'shipping_postcode' => 'IG6 3UG', 'shipping_country' => 'GB',
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+        ])->assertUnprocessable()->assertExactJson([
+            'message' => 'The DPD delivery account is not configured. Please contact us for a delivery quote or choose click & collect.',
+            'code' => 'dpd_credentials_missing', 'carrier' => 'dpd',
+        ]);
+
+        Log::shouldHaveReceived('warning')->once()->with('Delivery quote unavailable.', [
+            'reason' => 'dpd_credentials_missing', 'carrier' => 'dpd', 'product_ids' => [$product->id],
+        ]);
+        Http::assertNothingSent();
+    }
+
+    public function test_missing_product_measurements_identify_the_affected_item(): void
+    {
+        $product = Product::factory()->create([
+            'name' => 'Extraction canopy', 'shipping_class' => 'freight',
+            'is_divider_bar' => false, 'shipping_weight_kg' => 0,
+            'shipping_length_cm' => 0, 'shipping_width_cm' => 0, 'shipping_height_cm' => 0,
+        ]);
+
+        $this->postJson('/api/v1/shipping/options', [
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+        ])->assertUnprocessable()
+            ->assertJsonPath('code', 'shipping_measurements_missing')
+            ->assertJsonPath('carrier', 'palletways')
+            ->assertJsonPath('message', 'The weight and dimensions for "Extraction canopy" need to be confirmed before pallet delivery can be priced. Please contact us for a delivery quote.');
+    }
+
+    public function test_unavailable_product_is_distinct_from_a_carrier_failure(): void
+    {
+        $this->postJson('/api/v1/shipping/options', [
+            'items' => [['product_id' => 999999, 'quantity' => 1]],
+        ])->assertUnprocessable()->assertJsonPath('code', 'shipping_product_unavailable')
+            ->assertJsonPath('carrier', null);
+    }
+
+    public function test_unexpected_errors_do_not_expose_private_provider_data(): void
+    {
+        Log::spy();
+        $private = 'secret-key-123 https://carrier.invalid?apikey=private account=98765';
+        $this->mock(ShippingManager::class, function ($mock) use ($private) {
+            $mock->shouldReceive('quoteOptions')->once()->andThrow(new RuntimeException($private));
+        });
+
+        $response = $this->postJson('/api/v1/shipping/options', [
+            'items' => [['product_id' => 1, 'quantity' => 1]],
+        ])->assertUnprocessable()->assertExactJson([
+            'message' => 'An unexpected error prevented us from calculating delivery. Please try again or contact us for a delivery quote.',
+            'code' => 'shipping_quote_failed', 'carrier' => null,
+        ]);
+
+        $this->assertStringNotContainsString($private, $response->getContent());
+        Log::shouldHaveReceived('error')->once()->with('Unexpected delivery quote failure.', \Mockery::on(
+            fn (array $context) => $context['reason'] === 'shipping_quote_failed'
+                && $context['exception_class'] === RuntimeException::class
+                && ! str_contains(json_encode($context), $private)
+                && ! isset($context['exception']) && ! isset($context['message'])
+        ));
+    }
+
+    public function test_quote_storage_failures_also_return_the_safe_shipping_warning(): void
+    {
+        $this->mock(ShippingManager::class, function ($mock) {
+            $mock->shouldReceive('quoteOptions')->once()->andReturn([['rate' => 10]]);
+        });
+        $this->mock(ShippingQuoteStore::class, function ($mock) {
+            $mock->shouldReceive('issue')->once()->andThrow(new RuntimeException('private cache connection details'));
+        });
+
+        $response = $this->postJson('/api/v1/shipping/options', [
+            'items' => [['product_id' => 1, 'quantity' => 1]],
+        ])->assertUnprocessable()->assertJsonPath('code', 'shipping_quote_failed');
+        $this->assertStringNotContainsString('private cache connection details', $response->getContent());
     }
 }

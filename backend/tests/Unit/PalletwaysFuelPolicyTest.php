@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Shipping\PalletwaysFuelPolicy;
+use App\Shipping\ShippingQuoteException;
 use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
@@ -70,6 +71,35 @@ class PalletwaysFuelPolicyTest extends TestCase
         config(['services.shipping.carriers.palletways.fuel_percent' => null]);
         $this->expectException(RuntimeException::class);
         app(PalletwaysFuelPolicy::class)->current();
+    }
+
+    #[DataProvider('diagnosticPolicies')]
+    public function test_failure_identifies_the_fuel_problem_without_exposing_account_terms(array $changes, string $reason, string $messagePart): void
+    {
+        foreach ($changes as $key => $value) {
+            config(['services.shipping.carriers.palletways.'.$key => $value]);
+        }
+        try {
+            app(PalletwaysFuelPolicy::class)->current();
+            $this->fail('Invalid fuel terms must not return a price.');
+        } catch (ShippingQuoteException $e) {
+            $this->assertSame($reason, $e->reason);
+            $this->assertSame('palletways', $e->carrier);
+            $this->assertStringContainsString($messagePart, $e->getMessage());
+            $this->assertStringNotContainsString('Depot confirmation December 2026', $e->getMessage());
+        }
+    }
+
+    public static function diagnosticPolicies(): array
+    {
+        return [
+            'missing confirmation' => [['fuel_mode' => null], 'palletways_fuel_unconfirmed', 'have not been confirmed'],
+            'missing percentage basis' => [['fuel_basis' => null], 'palletways_fuel_unconfirmed', 'have not been confirmed'],
+            'invalid rate' => [['fuel_percent' => 'unknown'], 'palletways_fuel_invalid', 'need correcting'],
+            'invalid date range' => [['fuel_valid_from' => '2026-12-31', 'fuel_valid_until' => '2026-12-01'], 'palletways_fuel_invalid', 'need correcting'],
+            'future terms' => [['fuel_valid_from' => '2026-12-05'], 'palletways_fuel_not_yet_valid', 'not yet valid'],
+            'expired terms' => [['fuel_valid_until' => '2026-12-03'], 'palletways_fuel_expired', 'have expired'],
+        ];
     }
 
     public function test_the_confirmed_basis_can_include_tail_lift_and_percentage_upper_bound_is_inclusive(): void
