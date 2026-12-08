@@ -55,7 +55,11 @@ class PalletwaysPricebook
                 'price_breakdown' => [
                     'base_rate' => $base / 100, 'tail_lift' => $tailLift / 100,
                     'fuel_percent' => $fuelPolicy['percent'], 'fuel' => $fuel / 100,
-                    'fuel_policy' => $fuelPolicy['mode'] === 'included' ? 'included_in_tariff' : 'confirmed_carrier_percentage',
+                    'fuel_policy' => match ($fuelPolicy['mode']) {
+                        'included' => 'included_in_tariff',
+                        'percentage' => 'confirmed_carrier_percentage',
+                        'merchant_estimate' => 'merchant_estimate',
+                    },
                     'fuel_basis' => $fuelPolicy['basis'],
                     'fuel_basis_amount' => $fuelPolicy['mode'] === 'included' ? 0 : $fuelBasis / 100,
                 ],

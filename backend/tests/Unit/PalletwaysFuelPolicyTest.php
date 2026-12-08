@@ -96,6 +96,8 @@ class PalletwaysFuelPolicyTest extends TestCase
             'missing confirmation' => [['fuel_mode' => null], 'palletways_fuel_unconfirmed', 'have not been confirmed'],
             'missing percentage basis' => [['fuel_basis' => null], 'palletways_fuel_unconfirmed', 'have not been confirmed'],
             'invalid rate' => [['fuel_percent' => 'unknown'], 'palletways_fuel_invalid', 'need correcting'],
+            'missing merchant estimate' => [['fuel_mode' => 'merchant_estimate', 'fuel_percent' => null], 'palletways_fuel_invalid', 'need correcting'],
+            'nonfinite merchant estimate' => [['fuel_mode' => 'merchant_estimate', 'fuel_percent' => INF], 'palletways_fuel_invalid', 'need correcting'],
             'invalid date range' => [['fuel_valid_from' => '2026-12-31', 'fuel_valid_until' => '2026-12-01'], 'palletways_fuel_invalid', 'need correcting'],
             'future terms' => [['fuel_valid_from' => '2026-12-05'], 'palletways_fuel_not_yet_valid', 'not yet valid'],
             'expired terms' => [['fuel_valid_until' => '2026-12-03'], 'palletways_fuel_expired', 'have expired'],

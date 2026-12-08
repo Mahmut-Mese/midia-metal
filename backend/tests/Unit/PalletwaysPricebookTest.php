@@ -94,6 +94,24 @@ class PalletwaysPricebookTest extends TestCase
         $this->assertSame(71.21, $option['rate']);
     }
 
+    public function test_merchant_estimate_prices_carriage_only_without_depot_terms(): void
+    {
+        config([
+            'services.shipping.carriers.palletways.fuel_mode' => 'merchant_estimate',
+            'services.shipping.carriers.palletways.fuel_percent' => '12.5',
+            'services.shipping.carriers.palletways.fuel_basis' => 'carriage_and_tail_lift',
+            'services.shipping.carriers.palletways.fuel_valid_from' => null,
+            'services.shipping.carriers.palletways.fuel_valid_until' => null,
+            'services.shipping.carriers.palletways.fuel_source' => null,
+        ]);
+        $option = (new PalletwaysPricebook)->quote(['postcode' => 'L1 1AA'], [$this->pallet(['height' => 60, 'weight' => 150])])[0];
+        $this->assertSame(['mode' => 'merchant_estimate', 'percent' => 12.5, 'basis' => 'base_carriage'], $option['fuel_terms']);
+        $this->assertSame('merchant_estimate', $option['price_breakdown']['fuel_policy']);
+        $this->assertSame(47.75, $option['price_breakdown']['fuel_basis_amount']);
+        $this->assertSame(5.97, $option['price_breakdown']['fuel']);
+        $this->assertSame(70.46, $option['rate']);
+    }
+
     public function test_confirmed_included_fuel_is_never_added_again(): void
     {
         config(['services.shipping.carriers.palletways.fuel_mode' => 'included']);

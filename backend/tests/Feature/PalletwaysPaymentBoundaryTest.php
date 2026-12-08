@@ -129,6 +129,25 @@ class PalletwaysPaymentBoundaryTest extends TestCase
         $this->assertCount(1, $this->gateway->requests);
     }
 
+    public function test_changing_a_merchant_estimate_requires_a_new_quote_for_new_payments(): void
+    {
+        config(['services.shipping.carriers.palletways.fuel_mode' => 'merchant_estimate']);
+        $quote = $this->postJson('/api/v1/shipping/options', $this->payload)->assertOk()->json('options.0');
+        $this->payload['shipping_option_token'] = $quote['quote_token'];
+        $accepted = $this->prepareIntent();
+
+        config(['services.shipping.carriers.palletways.fuel_percent' => '20']);
+        $this->postJson('/api/v1/payment/intent', $this->payload + ['payment_attempt_id' => (string) Str::uuid()])
+            ->assertUnprocessable()->assertJsonValidationErrors('shipping_option_token');
+        $updatedQuote = $this->postJson('/api/v1/shipping/options', $this->payload)->assertOk()->json('options.0');
+        $this->assertNotSame($quote['carrier_options']['palletways']['pricing_fingerprint'], $updatedQuote['carrier_options']['palletways']['pricing_fingerprint']);
+        $this->assertGreaterThan($quote['rate'], $updatedQuote['rate']);
+
+        $this->completeAfterMidnight($accepted);
+        $this->postJson('/api/v1/orders', $accepted)->assertCreated();
+        $this->assertEquals($quote['rate'], Order::sole()->shipping);
+    }
+
     #[DataProvider('changedCheckout')]
     public function test_accepted_quote_never_authorizes_changed_checkout_details(string $change): void
     {

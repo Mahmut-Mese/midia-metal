@@ -2,7 +2,7 @@
 
 namespace App\Shipping;
 
-/** Account-confirmed fuel terms; an absent rate is never a zero rate. */
+/** Fuel pricing selected for customer checkout. */
 class PalletwaysFuelPolicy
 {
     public function current(): array
@@ -10,6 +10,10 @@ class PalletwaysFuelPolicy
         $prefix = 'services.shipping.carriers.palletways.';
         $mode = config($prefix.'fuel_mode');
         $value = config($prefix.'fuel_percent');
+        if ($mode === 'merchant_estimate') {
+            return ['mode' => $mode, 'percent' => $this->percentage($value), 'basis' => 'base_carriage'];
+        }
+
         $basis = config($prefix.'fuel_basis');
         $from = config($prefix.'fuel_valid_from');
         $until = config($prefix.'fuel_valid_until');
@@ -26,14 +30,14 @@ class PalletwaysFuelPolicy
             }
         }
 
+        $percent = $this->percentage($value);
         if (! in_array($mode, ['percentage', 'included'], true)
-            || ! is_numeric($value) || ! is_finite((float) $value) || (float) $value < 0 || (float) $value > 100
             || ! $this->validDate($from) || ! $this->validDate($until) || $until < $from
             || ! is_string($source) || trim($source) === '') {
             throw $this->invalid();
         }
         if ($mode === 'included') {
-            if ((float) $value !== 0.0) {
+            if ($percent !== 0.0) {
                 throw $this->invalid();
             }
             $basis = 'included';
@@ -48,11 +52,20 @@ class PalletwaysFuelPolicy
         }
 
         return [
-            'mode' => $mode, 'percent' => (float) $value, 'basis' => $basis,
+            'mode' => $mode, 'percent' => $percent, 'basis' => $basis,
             'valid_from' => $from, 'valid_until' => $until,
             // Keep account correspondence/references out of the public API.
             'evidence_fingerprint' => hash('sha256', trim($source)),
         ];
+    }
+
+    private function percentage(mixed $value): float
+    {
+        if (! is_numeric($value) || ! is_finite((float) $value) || (float) $value < 0 || (float) $value > 100) {
+            throw $this->invalid();
+        }
+
+        return (float) $value;
     }
 
     private function validDate(mixed $value): bool

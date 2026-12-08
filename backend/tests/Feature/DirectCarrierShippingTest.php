@@ -198,7 +198,7 @@ class DirectCarrierShippingTest extends TestCase
     #[DataProvider('unavailableCarrierPrices')]
     public function test_live_quotes_fail_without_carrier_access_or_tariff_enablement(string $shippingClass, string $carrier): void
     {
-        config(['services.shipping.mock' => false]);
+        config(['services.shipping.mock' => false, 'services.shipping.carriers.palletways.pricebook_enabled' => false]);
         $product = $this->product(['shipping_class' => $shippingClass, 'freight_delivery_price' => 0]);
         $response = $this->postJson('/api/v1/shipping/options', $this->requestBody([['product_id' => $product->id, 'quantity' => 1]]))
             ->assertUnprocessable();
