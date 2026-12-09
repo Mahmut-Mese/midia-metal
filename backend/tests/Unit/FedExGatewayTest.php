@@ -35,9 +35,11 @@ class FedExGatewayTest extends TestCase
         $options = (new FedExGateway)->quote($this->address(), [], ['parcels' => $parcels]);
 
         $this->assertCount(1, $options);
-        $this->assertSame(17.1, $options[0]['rate']);
+        $this->assertSame(14.25, $options[0]['rate']);
         $this->assertSame(14.25, $options[0]['carrier_net_rate']);
-        $this->assertSame(2.85, $options[0]['vat_amount']);
+        $this->assertSame(0.0, $options[0]['vat_rate']);
+        $this->assertSame(0.0, $options[0]['vat_amount']);
+        $this->assertSame('carrier_net_freight_and_surcharges', $options[0]['tax_basis']);
         $this->assertSame('FEDEX_PRIORITY', $options[0]['service_code']);
         $this->assertNull($options[0]['delivery_days']);
         $this->assertCount(2, $options[0]['rate_ids']);
@@ -174,7 +176,7 @@ class FedExGatewayTest extends TestCase
     {
         $this->fake(['rate/v1/rates/quotes' => $this->rates()]);
         $context = ['parcels' => [array_merge($this->context()['parcels'][0], [
-            'length' => 273.5, 'width' => 19.5, 'height' => 7.5,
+            'length' => 7.5, 'width' => 273.5, 'height' => 19.5,
         ])]];
 
         $this->assertCount(1, (new FedExGateway)->quote($this->address(), [], $context));
@@ -233,7 +235,7 @@ class FedExGatewayTest extends TestCase
         (new FedExGateway)->quote($this->address(), [], $this->context());
     }
 
-    public function test_vat_is_added_once_to_the_explicit_net_charge_not_customs_or_tax_inclusive_totals(): void
+    public function test_customer_is_charged_the_explicit_net_fedex_amount(): void
     {
         $rates = $this->rates();
         $rates['output']['rateReplyDetails'][0]['ratedShipmentDetails'][0] = [
@@ -243,9 +245,9 @@ class FedExGatewayTest extends TestCase
         $this->fake(['rate/v1/rates/quotes' => $rates]);
         $option = (new FedExGateway)->quote($this->address(), [], $this->context())[0];
 
-        $this->assertSame(12.0, $option['rate']);
+        $this->assertSame(10.0, $option['rate']);
         $this->assertSame(10.0, $option['carrier_net_rate']);
-        $this->assertSame(2.0, $option['vat_amount']);
+        $this->assertSame(0.0, $option['vat_amount']);
     }
 
     public function test_an_ambiguous_tax_basis_is_not_used_as_a_checkout_price(): void
@@ -395,7 +397,7 @@ class FedExGatewayTest extends TestCase
     {
         return ['output' => ['rateReplyDetails' => [[
             'serviceType' => 'FEDEX_PRIORITY', 'serviceName' => 'FedEx Priority',
-            'ratedShipmentDetails' => [['rateType' => 'PAYOR_ACCOUNT_SHIPMENT', 'totalNetCharge' => 14.25, 'totalNetFedExCharge' => 14.25, 'currency' => 'GBP']],
+            'ratedShipmentDetails' => [['rateType' => 'PAYOR_ACCOUNT_SHIPMENT', 'totalNetCharge' => 17.10, 'totalNetFedExCharge' => 14.25, 'currency' => 'GBP']],
         ]]]];
     }
 

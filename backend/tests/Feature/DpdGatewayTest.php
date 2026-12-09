@@ -91,7 +91,7 @@ class DpdGatewayTest extends TestCase
         ]);
         $options = app(DpdGateway::class)->quote(['postcode' => 'IG6 3UG', 'country' => 'GB'], [], $this->context());
         $this->assertCount(1, $options);
-        $this->assertEquals(7.24, $options[0]['rate']);
+        $this->assertEquals(6.03, $options[0]['rate']);
         $this->assertEquals(6.03, $options[0]['net_rate']);
         $this->assertSame('account-network', $options[0]['service_code']);
         $this->assertSame('approved_pricebook', $options[0]['price_source']);
@@ -150,7 +150,7 @@ class DpdGatewayTest extends TestCase
         ]);
         $options = app(DpdGateway::class)->quote(['postcode' => 'IG6 3UG'], [], $this->context());
         $this->assertCount(2, $options);
-        $this->assertEquals(['2^12' => 7.24, '2^71' => 14.22], array_column($options, 'rate', 'service_code'));
+        $this->assertEquals(['2^12' => 6.03, '2^71' => 11.85], array_column($options, 'rate', 'service_code'));
         Http::assertSentCount(2);
     }
 
@@ -167,7 +167,7 @@ class DpdGatewayTest extends TestCase
         $options = app(DpdGateway::class)->quote(['postcode' => 'IG6 3UG'], [], $this->context());
         $this->assertCount(1, $options);
         $this->assertSame('2^71', $options[0]['service_code']);
-        $this->assertEquals(14.22, $options[0]['rate']);
+        $this->assertEquals(11.85, $options[0]['rate']);
     }
 
     public function test_multiple_standard_services_require_an_explicit_account_code(): void
@@ -208,7 +208,7 @@ class DpdGatewayTest extends TestCase
 
         config(['services.shipping.carriers.dpd.saturday_service_code' => 'other-saturday']);
         $options = $gateway->quote($destination, [], $this->context());
-        $this->assertEquals(['2^12' => 7.24, 'other-saturday' => 14.22], array_column($options, 'rate', 'service_code'));
+        $this->assertEquals(['2^12' => 6.03, 'other-saturday' => 11.85], array_column($options, 'rate', 'service_code'));
     }
 
     #[DataProvider('changedPricedServices')]

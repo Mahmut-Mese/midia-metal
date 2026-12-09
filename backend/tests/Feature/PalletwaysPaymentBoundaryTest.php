@@ -94,13 +94,13 @@ class PalletwaysPaymentBoundaryTest extends TestCase
     public function test_already_authorized_card_payment_keeps_its_price_across_fuel_expiry(): void
     {
         $payload = $this->prepareIntent();
-        $this->assertSame(14746, $this->gateway->requests[0]['amount']);
+        $this->assertSame(13122, $this->gateway->requests[0]['amount']);
         $this->completeAfterMidnight($payload);
         $this->postJson('/api/v1/orders', $payload)->assertCreated();
         $order = Order::sole();
         $this->assertSame('paid', $order->payment_status);
-        $this->assertEquals(147.46, $order->total);
-        $this->assertEquals(97.46, $order->shipping);
+        $this->assertEquals(131.22, $order->total);
+        $this->assertEquals(81.22, $order->shipping);
         $this->assertSame('2026-12-04', data_get($order->shipping_metadata, 'selected_delivery_option.carrier_options.palletways.fuel_terms.valid_until'));
         $this->assertSame(2, $this->product->fresh()->stock_quantity);
         $this->postJson('/api/v1/orders', $payload)->assertCreated()->assertJsonPath('order_number', $order->order_number);
@@ -117,7 +117,7 @@ class PalletwaysPaymentBoundaryTest extends TestCase
         $payload['authorized_shipping_option'] = ['rate' => 0, 'provider' => 'direct_carriers'];
         $payload['shipping_option'] = ['rate' => 0];
         $this->postJson('/api/v1/orders', $payload)->assertCreated();
-        $this->assertEquals(97.46, Order::sole()->shipping);
+        $this->assertEquals(81.22, Order::sole()->shipping);
     }
 
     public function test_new_payment_intent_after_fuel_expiry_is_rejected_even_with_a_previous_token(): void

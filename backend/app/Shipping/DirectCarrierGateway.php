@@ -21,6 +21,10 @@ class DirectCarrierGateway implements ShippingGateway
         if ($this->isMock()) {
             return true;
         }
+        $fedex = $option['carrier_options']['fedex'] ?? null;
+        if ($fedex !== null && ($fedex['tax_basis'] ?? null) !== FedExGateway::TAX_BASIS) {
+            return false;
+        }
         try {
             foreach (['dpd' => DpdPricebook::class, 'palletways' => PalletwaysPricebook::class] as $carrier => $pricebook) {
                 if (isset($option['carrier_options'][$carrier])
@@ -76,6 +80,7 @@ class DirectCarrierGateway implements ShippingGateway
                 'service_code' => implode('+', array_keys($selection)),
                 'rate' => round(array_sum(array_column($selection, 'rate')), 2),
                 'currency' => 'GBP',
+                'delivery_vat_rate' => 0,
                 'mode' => $this->isMock() ? 'mock' : 'live',
                 'environment' => $this->environment(array_keys($selection)),
                 'estimated_delivery_date' => $dates ? max($dates) : null,

@@ -5,6 +5,9 @@ namespace App\Shipping;
 /** Routes fully packed parcels, including padding and packaging weight. */
 class CarrierRoutingPolicy
 {
+    // The agreed DPD Local tariff applies an oversize surcharge above one metre.
+    private const DPD_STANDARD_MAX_LENGTH_CM = 100;
+
     public function route(array $parcel, bool $isDividerBar, string $shippingClass = 'standard'): string
     {
         if ($isDividerBar) {
@@ -15,12 +18,19 @@ class CarrierRoutingPolicy
             return 'fedex';
         }
 
-        return $shippingClass === 'freight' || ! $this->accepts('dpd', $parcel)
-            ? 'palletways'
-            : 'dpd';
+        if ($shippingClass === 'freight') {
+            return 'palletways';
+        }
+
+        $longest = max($parcel['length'] ?? 0, $parcel['width'] ?? 0, $parcel['height'] ?? 0);
+        if ($longest > $this->limits('dpd')['max_length_cm']) {
+            return $this->accepts('fedex', $parcel) ? 'fedex' : 'palletways';
+        }
+
+        return $this->accepts('dpd', $parcel) ? 'dpd' : 'palletways';
     }
 
-    public function accepts(string $carrier, array $parcel): bool
+    private function limits(string $carrier): array
     {
         $defaults = match ($carrier) {
             'dpd' => ['max_weight_kg' => 30, 'max_dimensions_cm' => [100, 70, 60]],
@@ -28,12 +38,34 @@ class CarrierRoutingPolicy
             default => [],
         };
         $limits = array_replace($defaults, (array) config('services.shipping.carriers.'.$carrier.'.limits', []));
+        if ($carrier === 'dpd') {
+            $longest = self::DPD_STANDARD_MAX_LENGTH_CM;
+            if (! empty($limits['max_dimensions_cm'])) {
+                $longest = min($longest, max($limits['max_dimensions_cm']));
+            }
+            if (($limits['max_length_cm'] ?? 0) > 0) {
+                $longest = min($longest, $limits['max_length_cm']);
+            }
+            $limits['max_length_cm'] = $longest;
+        }
+
+        return $limits;
+    }
+
+    public function accepts(string $carrier, array $parcel): bool
+    {
+        $limits = $this->limits($carrier);
         $dimensions = [(float) ($parcel['length'] ?? 0), (float) ($parcel['width'] ?? 0), (float) ($parcel['height'] ?? 0)];
         $weight = (float) ($parcel['weight'] ?? 0);
         if ($weight <= 0 || ! is_finite($weight) || min($dimensions) <= 0 || count(array_filter($dimensions, 'is_finite')) !== 3) {
             return false;
         }
 
+        if ($carrier === 'fedex') {
+            // Both FedEx rates and labels use whole centimetres and weights up to three decimals.
+            $dimensions = array_map('ceil', $dimensions);
+            $weight = ceil($weight * 1000) / 1000;
+        }
         $longest = max($dimensions);
         if (! empty($limits['max_dimensions_cm'])) {
             $sortedDimensions = $dimensions;

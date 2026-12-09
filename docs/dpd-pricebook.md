@@ -16,18 +16,16 @@ The agreed proposal supplies these amounts:
 | Domestic fuel | 16.5% | 16.5% |
 | Carriage administration charge per parcel | £0.20 | £0.20 |
 
-The calculation sums all packed DPD parcel weights, including packaging. It applies the selected service's weight allowance once per consignment, rounds excess weight up to whole kilograms, applies fuel to base carriage plus the excess-weight charge, then adds the per-parcel charge. Fuel is rounded to pence, followed by the storefront's existing 20% VAT, rounded once to pence. Integer arithmetic avoids floating-point money errors.
+The calculation sums all packed DPD parcel weights, including packaging. It applies the selected service's weight allowance once per consignment, rounds excess weight up to whole kilograms, applies fuel to base carriage plus the excess-weight charge, then adds the per-parcel charge. Fuel is rounded to pence. Customers pay the resulting delivery charge with zero added VAT.
 
-**Calculation conventions:** the proposal does not explicitly establish excess-weight rounding, which surcharge components attract fuel, or VAT treatment. Whole extra kilograms, fuel on transport only, and net proposal rates with the existing storefront VAT are the implementation conventions. They must be reconciled against the first carrier invoice; they are not presented as independently confirmed DPD invoice rules.
+Whole-kilogram rounding and fuel on transport only are checkout conventions. Reconcile them against the first carrier invoice.
 
-Examples using those conventions:
-
-| Packed consignment | Net | VAT | Checkout charge |
-| --- | --- | --- | --- |
-| Weekday, one parcel up to 20 kg | £6.03 | £1.21 | £7.24 |
-| Weekday, two parcels weighing 20 kg combined | £6.23 | £1.25 | £7.48 |
-| Weekday, one 25 kg parcel | £7.77 | £1.55 | £9.32 |
-| Saturday, one parcel up to 10 kg | £11.85 | £2.37 | £14.22 |
+| Packed consignment | Checkout delivery charge |
+| --- | --- |
+| Weekday, one parcel up to 20 kg | £6.03 |
+| Weekday, two parcels weighing 20 kg combined | £6.23 |
+| Weekday, one 25 kg parcel | £7.77 |
+| Saturday, one parcel up to 10 kg | £11.85 |
 
 The saved quote includes weight, base charge, excess kilograms, fuel percentage and basis, per-parcel charge, net/VAT amounts, tariff version and pricing fingerprint. A tariff, fuel, enablement or service-selection change invalidates unpaid quotes. Existing account identity checks continue to protect paid orders and bookings without repricing them.
 

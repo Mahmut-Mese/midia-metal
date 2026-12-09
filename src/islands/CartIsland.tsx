@@ -349,7 +349,7 @@ function CartIsland() {
           >
             Proceed to checkout
           </a>
-          <p className="mt-3 text-[12px] text-[#6e7a92]">All displayed prices include VAT.</p>
+          <p className="mt-3 text-[12px] text-[#6e7a92]">Product prices include VAT. No VAT is added to delivery.</p>
         </div>
       </section>
     </>

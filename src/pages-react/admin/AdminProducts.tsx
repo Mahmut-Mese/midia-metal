@@ -1785,7 +1785,7 @@ export default function AdminProducts() {
                                             Divider bar — ship with FedEx
                                         </label>
                                         <p id="divider-bar-shipping-help" className="text-xs text-gray-600">
-                                            Divider bars ship exclusively with FedEx. Other products use DPD within its weight and size limits, or Palletways for heavier and oversized items.
+                                            Standard parcels use DPD. Long parcels use FedEx when eligible. Heavy or bulky items can use Palletways. Tick this box to send a divider bar with FedEx at any length within its limits.
                                         </p>
                                         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                                             <label className="text-sm text-gray-700">

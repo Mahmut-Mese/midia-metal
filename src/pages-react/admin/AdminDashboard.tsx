@@ -84,7 +84,7 @@ export default function AdminDashboard() {
             <section aria-labelledby="payment-summary-title" className="space-y-4">
                 <div>
                     <h2 id="payment-summary-title" className="text-lg font-semibold text-gray-900">Payments · {data.period.label}</h2>
-                    <p className="text-sm text-gray-500">Orders placed during this month, using their current payment status. Amounts include VAT and delivery, before payment processing fees.</p>
+                    <p className="text-sm text-gray-500">Orders placed during this month, using their current payment status. Amounts include delivery and any VAT charged, before payment processing fees.</p>
                 </div>
                 {data.payments.unreconciled_orders > 0 && (
                     <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">

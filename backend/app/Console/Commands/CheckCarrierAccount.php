@@ -36,7 +36,7 @@ class CheckCarrierAccount extends Command
                 $plan = $builder->buildForCheckoutItems([['product_id' => (int) $this->option('product'), 'quantity' => 1]]);
                 $options = $dpd->quote($destination, [], $plan);
                 foreach ($options as $option) {
-                    $this->info('DPD account and approved pricebook verified: '.$option['service'].' — GBP '.number_format($option['rate'], 2).' including VAT.');
+                    $this->info('DPD account and approved pricebook verified: '.$option['service'].' — GBP '.number_format($option['rate'], 2).' delivery charge.');
                 }
             } else {
                 $palletways->availableServices($destination);

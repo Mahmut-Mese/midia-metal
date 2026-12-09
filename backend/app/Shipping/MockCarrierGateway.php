@@ -24,6 +24,7 @@ class MockCarrierGateway implements ShippingGateway
             'service' => $this->name().' Test Delivery',
             'service_code' => 'test_delivery',
             'rate' => ($this->carrier === 'palletways' ? 100 : 10) * count($context['parcels']),
+            'vat_rate' => 0, 'vat_amount' => 0,
             'currency' => 'GBP',
             'mode' => 'mock',
             'estimated_delivery_date' => now()->addWeekdays(2)->toDateString(),

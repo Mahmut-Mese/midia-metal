@@ -687,7 +687,7 @@ function CheckoutIsland() {
                       <span className="font-semibold text-base md:text-2xl text-primary p-4 md:p-6">{isHydrated && couponState.blocked ? 'Awaiting coupon check' : `£${(isHydrated ? totalForOrder : 0).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</span>
                     </div>
                   </div>
-                  <p className="mt-3 text-[12px] text-[#6e7a92]">All displayed prices include VAT.</p>
+                  <p className="mt-3 text-[12px] text-[#6e7a92]">Product prices include VAT. No VAT is added to delivery.</p>
                 </>
               ) : (
                 <div className="border border-[#cad4e4] p-4 text-center">Your cart is empty.</div>

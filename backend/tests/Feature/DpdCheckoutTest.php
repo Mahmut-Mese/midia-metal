@@ -88,17 +88,17 @@ class DpdCheckoutTest extends TestCase
         $quote = $byTariff->get('weekday');
         $this->assertSame('Expected Wednesday 9 to Thursday 10 December', $quote['delivery_notes']);
         $this->assertSame('Expected Saturday 12 December', $byTariff->get('saturday')['delivery_notes']);
-        $this->assertEquals(7.24, $quote['rate']);
+        $this->assertEquals(6.03, $quote['rate']);
         $this->assertSame('live', $quote['mode']);
         $this->assertSame('approved_pricebook', $quote['carrier_options']['dpd']['price_source']);
         $this->assertEquals(2.15, $quote['parcels'][0]['weight']);
         $this->assertSame('1^12', $quote['carrier_options']['dpd']['service_code']);
-        $this->assertEquals(7.24, app(ShippingQuoteStore::class)->resolve($quote['quote_token'])['rate']);
+        $this->assertEquals(6.03, app(ShippingQuoteStore::class)->resolve($quote['quote_token'])['rate']);
         $totals = app(CheckoutCalculator::class)->calculate(
             [['product_id' => $product->id, 'quantity' => 1]], null, 'delivery', $quote['quote_token'],
             ['street1' => '10 High Street', 'city' => 'Ilford', 'postcode' => 'IG6 3UG', 'country' => 'GB'],
         );
-        $this->assertEquals(7.24, $totals['shipping']);
+        $this->assertEquals(6.03, $totals['shipping']);
         Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/outboundservices')
             && $request['totalWeight'] === 2.15 && $request['numberOfParcels'] === 1);
         Http::assertSentCount(2);
@@ -185,19 +185,19 @@ class DpdCheckoutTest extends TestCase
         $quote = $this->postJson('/api/v1/shipping/options', $payload)->assertOk()->json('options.0');
         $payload['shipping_option_token'] = $quote['quote_token'];
         $intent = $this->postJson('/api/v1/payment/intent', $payload + ['payment_attempt_id' => (string) Str::uuid()])->assertOk()->json();
-        $this->assertSame(5724, $stripe->requests[0]['amount']);
+        $this->assertSame(5603, $stripe->requests[0]['amount']);
         config(['services.shipping.carriers.dpd.fuel_percent' => 30]);
         $this->postJson('/api/v1/payment/intent', $payload + ['payment_attempt_id' => (string) Str::uuid()])
             ->assertUnprocessable()->assertJsonValidationErrors('shipping_option_token');
         $stripe->intents[$intent['payment_intent_id']]['status'] = 'succeeded';
-        $stripe->intents[$intent['payment_intent_id']]['amount_received'] = 5724;
+        $stripe->intents[$intent['payment_intent_id']]['amount_received'] = 5603;
         $this->postJson('/api/v1/orders', $payload + [
             'stripe_payment_intent_id' => $intent['payment_intent_id'], 'payment_token' => $intent['payment_token'],
         ])->assertCreated();
         $order = Order::sole();
         $this->assertSame('paid', $order->payment_status);
-        $this->assertEquals(7.24, $order->shipping);
-        $this->assertEquals(57.24, $order->total);
+        $this->assertEquals(6.03, $order->shipping);
+        $this->assertEquals(56.03, $order->total);
         $this->assertEquals(16.5, data_get($order->shipping_metadata, 'selected_delivery_option.carrier_options.dpd.price_breakdown.fuel_percent'));
         Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/shipments/'));
     }
@@ -221,9 +221,9 @@ class DpdCheckoutTest extends TestCase
         $byTariff = collect($options)->keyBy('carrier_options.dpd.dpd_tariff_service');
         $weekday = $byTariff->get('weekday');
         $saturday = $byTariff->get('saturday');
-        $this->assertEquals(7.24, $weekday['rate']);
+        $this->assertEquals(6.03, $weekday['rate']);
         $this->assertSame('Expected Monday 14 to Tuesday 15 December', $weekday['delivery_notes']);
-        $this->assertEquals(14.22, $saturday['rate']);
+        $this->assertEquals(11.85, $saturday['rate']);
         $this->assertSame('DPD Saturday delivery', $saturday['service']);
         $this->assertSame('Expected Saturday 12 or Saturday 19 December', $saturday['delivery_notes']);
         $this->assertNull($saturday['estimated_delivery_date']);
@@ -233,16 +233,16 @@ class DpdCheckoutTest extends TestCase
 
         $payload['shipping_option_token'] = $saturday['quote_token'];
         $intent = $this->postJson('/api/v1/payment/intent', $payload + ['payment_attempt_id' => (string) Str::uuid()])->assertOk()->json();
-        $this->assertSame(6422, $stripe->requests[0]['amount']);
+        $this->assertSame(6185, $stripe->requests[0]['amount']);
         $stripe->intents[$intent['payment_intent_id']]['status'] = 'succeeded';
-        $stripe->intents[$intent['payment_intent_id']]['amount_received'] = 6422;
+        $stripe->intents[$intent['payment_intent_id']]['amount_received'] = 6185;
         $this->postJson('/api/v1/orders', $payload + [
             'stripe_payment_intent_id' => $intent['payment_intent_id'], 'payment_token' => $intent['payment_token'],
         ])->assertCreated();
         $order = Order::sole();
         $this->assertSame('paid', $order->payment_status);
-        $this->assertEquals(14.22, $order->shipping);
-        $this->assertEquals(64.22, $order->total);
+        $this->assertEquals(11.85, $order->shipping);
+        $this->assertEquals(61.85, $order->total);
         $this->assertSame('saturday', data_get($order->shipping_metadata, 'selected_delivery_option.carrier_options.dpd.dpd_tariff_service'));
         Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/shipments/'));
 
@@ -299,7 +299,7 @@ class DpdCheckoutTest extends TestCase
     {
         $this->fakeServices();
         $this->artisan('shipping:check-carrier', ['carrier' => 'dpd', '--postcode' => 'IG6 3UG', '--product' => $this->product()->id])
-            ->expectsOutputToContain('GBP 7.24 including VAT')->assertSuccessful();
+            ->expectsOutputToContain('GBP 6.03 delivery charge')->assertSuccessful();
         Http::assertSentCount(2);
         Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/shipments/'));
     }

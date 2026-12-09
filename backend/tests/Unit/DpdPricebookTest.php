@@ -26,12 +26,13 @@ class DpdPricebookTest extends TestCase
     }
 
     #[DataProvider('agreedPrices')]
-    public function test_consignment_allowance_fuel_carriage_and_vat_are_applied_once(array $weights, float $total, float $net, int $extraKg): void
+    public function test_consignment_allowance_fuel_and_carriage_determine_the_checkout_price(array $weights, float $net, int $extraKg): void
     {
         $price = app(DpdPricebook::class)->price(['postcode' => 'ig6 3ug', 'country' => 'United Kingdom'], array_map(fn ($w) => $this->parcel($w), $weights));
-        $this->assertEquals($total, $price['rate']);
+        $this->assertEquals($net, $price['rate']);
         $this->assertEquals($net, $price['net_rate']);
-        $this->assertEquals(round($total - $net, 2), $price['vat_amount']);
+        $this->assertSame(0, $price['vat_rate']);
+        $this->assertSame(0, $price['vat_amount']);
         $this->assertSame($extraKg, $price['price_breakdown']['additional_weight_kg']);
         $this->assertEquals(16.5, $price['price_breakdown']['fuel_percent']);
         $this->assertEquals(count($weights) * 0.2, $price['price_breakdown']['carriage_charge']);
@@ -41,32 +42,32 @@ class DpdPricebookTest extends TestCase
     public static function agreedPrices(): array
     {
         return [
-            'small parcel' => [[2.15], 7.24, 6.03, 0],
-            'inclusive 20kg boundary' => [[20], 7.24, 6.03, 0],
-            'one gram starts next kg' => [[20.001], 7.64, 6.37, 1],
-            'five extra kg' => [[25], 9.32, 7.77, 5],
-            'two parcels share allowance' => [[10, 10], 7.48, 6.23, 0],
-            'extra kg applies to combined weight' => [[15, 15], 11.66, 9.72, 10],
+            'small parcel' => [[2.15], 6.03, 0],
+            'inclusive 20kg boundary' => [[20], 6.03, 0],
+            'one gram starts next kg' => [[20.001], 6.37, 1],
+            'five extra kg' => [[25], 7.77, 5],
+            'two parcels share allowance' => [[10, 10], 6.23, 0],
+            'extra kg applies to combined weight' => [[15, 15], 9.72, 10],
         ];
     }
 
     #[DataProvider('saturdayPrices')]
-    public function test_saturday_uses_its_own_consignment_allowance_and_extra_weight_rate(array $weights, int $extraKg, float $net, float $total): void
+    public function test_saturday_uses_its_own_consignment_allowance_and_extra_weight_rate(array $weights, int $extraKg, float $net): void
     {
         $parcels = array_map(fn ($weight) => $this->parcel($weight), $weights);
         $price = app(DpdPricebook::class)->price(['postcode' => 'IG6 3UG'], $parcels, 'saturday');
         $this->assertSame('saturday', $price['dpd_tariff_service']);
         $this->assertSame($extraKg, $price['price_breakdown']['additional_weight_kg']);
         $this->assertEquals($net, $price['net_rate']);
-        $this->assertEquals($total, $price['rate']);
+        $this->assertEquals($net, $price['rate']);
     }
 
     public static function saturdayPrices(): array
     {
         return [
-            'up to 10kg' => [[10], 0, 11.85, 14.22],
-            'first excess gram' => [[10.001], 1, 12.49, 14.99],
-            'two parcels share the 10kg allowance' => [[5.5, 5.5], 1, 12.69, 15.23],
+            'up to 10kg' => [[10], 0, 11.85],
+            'first excess gram' => [[10.001], 1, 12.49],
+            'two parcels share the 10kg allowance' => [[5.5, 5.5], 1, 12.69],
         ];
     }
 
@@ -145,6 +146,6 @@ class DpdPricebookTest extends TestCase
         $before = $book->fingerprint();
         config(['services.shipping.carriers.dpd.fuel_percent' => 0]);
         $this->assertNotSame($before, $book->fingerprint());
-        $this->assertEquals(6.24, $book->price(['postcode' => 'IG6 3UG'], [$this->parcel()])['rate']);
+        $this->assertEquals(5.20, $book->price(['postcode' => 'IG6 3UG'], [$this->parcel()])['rate']);
     }
 }

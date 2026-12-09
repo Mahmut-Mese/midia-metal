@@ -42,13 +42,12 @@ class PalletwaysPricebook
             $fuelBasis = $base + ($fuelPolicy['basis'] === 'carriage_and_tail_lift' ? $tailLift : 0);
             $fuel = (int) round($fuelBasis * $fuelPolicy['percent'] / 100);
             $net = $base + $tailLift + $fuel;
-            $vat = (int) round($net * 0.2);
             $options[] = [
                 'provider' => 'palletways', 'carrier' => 'Palletways',
                 'service' => ucfirst($service).' pallet delivery (tail-lift included)',
                 'service_code' => $code, 'surcharge_code' => $code,
-                'rate' => ($net + $vat) / 100, 'currency' => 'GBP',
-                'net_rate' => $net / 100, 'vat_rate' => 20, 'vat_amount' => $vat / 100,
+                'rate' => $net / 100, 'currency' => 'GBP',
+                'net_rate' => $net / 100, 'vat_rate' => 0, 'vat_amount' => 0,
                 'price_source' => 'approved_pricebook', 'pricebook_version' => $book['version'],
                 'pricing_fingerprint' => $this->fingerprint(), 'zone' => $zone,
                 'fuel_terms' => array_diff_key($fuelPolicy, ['evidence_fingerprint' => true]),

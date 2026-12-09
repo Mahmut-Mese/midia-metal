@@ -9,11 +9,9 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
-/** Direct FedEx REST integration. The router supplies only divider-bar parcels. */
 class FedExGateway implements ShippingGateway
 {
-    // CheckoutCalculator treats every displayed price as inclusive of this store's 20% VAT.
-    private const CHECKOUT_VAT_RATE = 20.0;
+    public const TAX_BASIS = 'carrier_net_freight_and_surcharges';
 
     public function provider(): string
     {
@@ -51,19 +49,18 @@ class FedExGateway implements ShippingGateway
                     continue;
                 }
                 // FedEx defines this as freight plus surcharges, excluding transportation taxes.
-                // Customs-inclusive totals are not a substitute for the store's VAT calculation.
                 $amount = $rated['totalNetFedExCharge'] ?? null;
                 $currency = (string) ($rated['currency'] ?? data_get($rated, 'shipmentRateDetail.currency', ''));
                 if ($service === '' || ! is_numeric($amount) || ! is_finite((float) $amount) || (float) $amount < 0 || $currency !== 'GBP') {
                     continue;
                 }
+                $netRate = round((float) $amount, 2);
                 $options[] = [
                     'provider' => $this->provider(), 'carrier' => 'FedEx',
                     'service' => (string) ($reply['serviceName'] ?? $service), 'service_code' => $service,
-                    'rate' => round((float) $amount * (1 + self::CHECKOUT_VAT_RATE / 100), 2), 'currency' => $currency,
-                    'carrier_net_rate' => round((float) $amount, 2), 'vat_rate' => self::CHECKOUT_VAT_RATE,
-                    'vat_amount' => round((float) $amount * self::CHECKOUT_VAT_RATE / 100, 2),
-                    'tax_basis' => 'carrier_net_freight_and_surcharges_plus_store_vat',
+                    'rate' => $netRate, 'currency' => $currency,
+                    'carrier_net_rate' => $netRate, 'vat_rate' => 0.0, 'vat_amount' => 0.0,
+                    'tax_basis' => self::TAX_BASIS,
                     'rate_id' => $service,
                     'rate_ids' => array_map(fn ($parcel) => ['rate_id' => $service, 'parcel_reference' => $parcel['reference']], $parcels),
                     'parcels' => $parcels, 'parcel_summary' => $context['parcel_summary'] ?? ['parcel_count' => count($parcels)],
@@ -76,7 +73,7 @@ class FedExGateway implements ShippingGateway
             }
         }
         if ($options === []) {
-            throw new ShippingQuoteException('fedex_rates_unavailable', 'FedEx returned no GBP account rates for these divider bars and this address. Please contact us for a delivery quote.', 'fedex');
+            throw new ShippingQuoteException('fedex_rates_unavailable', 'FedEx returned no GBP account rates for this shipment to your address. Please contact us for a delivery quote.', 'fedex');
         }
 
         usort($options, fn ($a, $b) => $a['rate'] <=> $b['rate']);
@@ -313,7 +310,7 @@ class FedExGateway implements ShippingGateway
     {
         $parcels = $context['parcels'] ?? [];
         if (! is_array($parcels) || $parcels === []) {
-            throw new ShippingQuoteException('fedex_measurements_missing', 'FedEx requires the packaged divider-bar dimensions and weights. Please contact us for a delivery quote.', 'fedex');
+            throw new ShippingQuoteException('fedex_measurements_missing', 'FedEx requires the dimensions and weight of each parcel. Please contact us for a delivery quote.', 'fedex');
         }
         // The synchronous Ship API returns labels for at most 40 packages. Do not quote an unbookable group.
         if (count($parcels) > 40) {
@@ -325,18 +322,11 @@ class FedExGateway implements ShippingGateway
             }
             foreach (['length', 'width', 'height', 'weight'] as $field) {
                 if (! is_numeric($parcel[$field] ?? null) || (float) $parcel[$field] <= 0 || ! is_finite((float) $parcel[$field])) {
-                    throw new ShippingQuoteException('fedex_measurements_invalid', 'The packaged dimensions or weight of a divider bar are invalid for FedEx. Please contact us for a delivery quote.', 'fedex');
+                    throw new ShippingQuoteException('fedex_measurements_invalid', 'A parcel has an invalid weight or dimension for FedEx. Please contact us for a delivery quote.', 'fedex');
                 }
             }
-            // Check the measurements sent to FedEx, where dimensions are whole centimetres.
-            // Rounding can push an otherwise eligible parcel beyond the length/girth limits.
-            $ratedParcel = $parcel;
-            foreach (['length', 'width', 'height'] as $field) {
-                $ratedParcel[$field] = ceil((float) $parcel[$field]);
-            }
-            $ratedParcel['weight'] = ceil((float) $parcel['weight'] * 1000) / 1000;
-            if (! app(CarrierRoutingPolicy::class)->accepts('fedex', $ratedParcel)) {
-                throw new ShippingQuoteException('fedex_parcel_limits_exceeded', 'A divider bar exceeds the FedEx parcel limits after rounding its packaged measurements. Please contact us for a delivery quote.', 'fedex');
+            if (! app(CarrierRoutingPolicy::class)->accepts('fedex', $parcel)) {
+                throw new ShippingQuoteException('fedex_parcel_limits_exceeded', 'A parcel exceeds the FedEx parcel limits after rounding its packaged measurements. Please contact us for a delivery quote.', 'fedex');
             }
             $parcel['reference'] ??= 'parcel_'.($index + 1);
         }
@@ -348,10 +338,13 @@ class FedExGateway implements ShippingGateway
     private function packageItems(array $parcels, string $reference = ''): array
     {
         return array_map(function ($parcel, $index) use ($reference) {
+            // FedEx defines length as the longest side, including when a catalogue item is stored upright.
+            $dimensions = [(int) ceil($parcel['length']), (int) ceil($parcel['width']), (int) ceil($parcel['height'])];
+            rsort($dimensions, SORT_NUMERIC);
             $item = [
                 'sequenceNumber' => $index + 1, 'groupPackageCount' => 1,
                 'weight' => ['units' => 'KG', 'value' => ceil((float) $parcel['weight'] * 1000) / 1000],
-                'dimensions' => ['units' => 'CM', 'length' => (int) ceil($parcel['length']), 'width' => (int) ceil($parcel['width']), 'height' => (int) ceil($parcel['height'])],
+                'dimensions' => ['units' => 'CM', 'length' => $dimensions[0], 'width' => $dimensions[1], 'height' => $dimensions[2]],
             ];
             if ($reference !== '') {
                 $item['customerReferences'] = [['customerReferenceType' => 'CUSTOMER_REFERENCE', 'value' => substr($reference, 0, 40)]];

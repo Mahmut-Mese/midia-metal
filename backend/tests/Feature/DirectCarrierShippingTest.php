@@ -259,6 +259,31 @@ class DirectCarrierShippingTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_fedex_quote_with_previous_vat_treatment_expires_before_payment_only(): void
+    {
+        config([
+            'services.shipping.mock' => false,
+            'services.shipping.carriers.fedex.client_id' => 'test-client',
+            'services.shipping.carriers.fedex.client_secret' => 'test-secret',
+            'services.shipping.carriers.fedex.account_number' => 'test-account',
+        ]);
+        Http::fake([
+            '*/oauth/token' => Http::response(['access_token' => 'test-token', 'expires_in' => 3600]),
+            '*/rate/v1/rates/quotes' => Http::response(['output' => ['rateReplyDetails' => [[
+                'serviceType' => 'FEDEX_PRIORITY',
+                'ratedShipmentDetails' => [['rateType' => 'ACCOUNT', 'currency' => 'GBP', 'totalNetFedExCharge' => 10]],
+            ]]]]),
+        ]);
+        $items = [['product_id' => $this->product(['is_divider_bar' => true])->id, 'quantity' => 1]];
+        $quote = $this->quote($items);
+        $gateway = app(DirectCarrierGateway::class);
+        $this->assertTrue($gateway->matchesEnvironment($quote));
+
+        $quote['carrier_options']['fedex']['tax_basis'] = 'carrier_net_freight_and_surcharges_plus_store_vat';
+        $this->assertFalse($gateway->matchesEnvironment($quote));
+        $this->assertTrue($gateway->matchesAccountEnvironment($quote));
+    }
+
     #[DataProvider('changedEnvironment')]
     public function test_checkout_rejects_an_unexpired_quote_from_a_different_shipping_environment(string $setting, mixed $value): void
     {

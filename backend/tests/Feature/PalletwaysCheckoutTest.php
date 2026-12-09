@@ -118,7 +118,7 @@ class PalletwaysCheckoutTest extends TestCase
         $this->assertSame('live', $quote['mode']);
         $option = $quote['carrier_options']['palletways'];
         $this->assertSame('approved_pricebook', $option['price_source']);
-        $this->assertEquals(87.3, $quote['rate']); // Zone 36 HP 67.75 + 5, VAT once.
+        $this->assertEquals(72.75, $quote['rate']); // Zone 36 HP £67.75 plus £5 tail lift.
         $this->assertSame('HP', $option['pallets'][0]['type']);
         $this->assertEquals(220.15, $quote['parcels'][0]['weight']);
         $this->assertEquals(97, $quote['parcels'][0]['height']);

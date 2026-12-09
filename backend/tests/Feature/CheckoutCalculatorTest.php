@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Coupon;
+use App\Models\Order;
 use App\Models\Product;
 use App\Shipping\ShippingQuoteStore;
 use App\Support\CheckoutCalculator;
@@ -282,7 +283,7 @@ class CheckoutCalculatorTest extends TestCase
 
         $this->assertSame(100.00, $result['subtotal']);
         $this->assertSame(10.00, $result['shipping']);
-        $this->assertSame(18.33, $result['tax_amount']);
+        $this->assertSame(16.67, $result['tax_amount']);
         $this->assertSame(110.00, $result['total']);
     }
 
@@ -307,7 +308,44 @@ class CheckoutCalculatorTest extends TestCase
         );
 
         $this->assertSame(100.00, $result['total']);
-        $this->assertSame(16.67, $result['tax_amount']);
+        $this->assertSame(15.0, $result['tax_amount']);
+    }
+
+    public function test_mixed_order_and_invoice_show_the_vat_already_in_the_product_price(): void
+    {
+        $product = Product::factory()->create(['price' => '£60.00']);
+        $token = $this->issueShippingQuote([
+            'rate' => 130.85,
+            'delivery_vat_rate' => 0,
+            'carrier_options' => [
+                'fedex' => ['rate' => 124.82, 'vat_rate' => 0],
+                'dpd' => ['rate' => 6.03, 'vat_rate' => 0],
+            ],
+        ]);
+        $result = app(CheckoutCalculator::class)->calculate([['product_id' => $product->id, 'quantity' => 1]], null, 'delivery', $token);
+        $this->assertSame(190.85, $result['total']);
+        $this->assertSame(10.0, $result['tax_amount']);
+
+        $order = Order::factory()->create([
+            'subtotal' => $result['subtotal'], 'shipping' => $result['shipping'],
+            'total' => $result['total'], 'tax_amount' => $result['tax_amount'],
+            'shipping_metadata' => ['selected_delivery_option' => $result['shipping_option']],
+        ]);
+        $invoice = view('invoice', ['order' => $order])->render();
+        $this->assertStringContainsString('£10.00', $invoice);
+        $this->assertStringContainsString('£180.85', $invoice);
+    }
+
+    public function test_previously_authorized_shipping_preserves_its_original_vat(): void
+    {
+        $product = Product::factory()->create(['price' => '£60.00']);
+        $oldQuote = ['rate' => 12.00, 'provider' => 'test_fixture'];
+        $result = app(CheckoutCalculator::class)->calculate(
+            [['product_id' => $product->id, 'quantity' => 1]], null, 'delivery', 'paid-quote', [], $oldQuote,
+        );
+
+        $this->assertSame(72.0, $result['total']);
+        $this->assertSame(12.0, $result['tax_amount']);
     }
 
     // ─── Shipping quote expiry ────────────────────────────────────────

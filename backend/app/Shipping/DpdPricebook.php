@@ -17,7 +17,7 @@ class DpdPricebook
             'fuel_basis_points' => $this->fuelBasisPoints(),
             'service_code' => trim((string) config('services.shipping.carriers.dpd.service_code')),
             'saturday_service_code' => trim((string) config('services.shipping.carriers.dpd.saturday_service_code')),
-            'calculation_policy' => 'boxed-mainland-transport-fuel-whole-kg-vat20-v1',
+            'calculation_policy' => 'boxed-mainland-transport-fuel-whole-kg-no-vat-v2',
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -41,7 +41,7 @@ class DpdPricebook
             rsort($sides);
             // The proposal adds special-handling charges beyond this envelope.
             // Do not quote the ordinary boxed-parcel price for such goods.
-            if ($sides[0] > 100 || $sides[0] + 2 * ($sides[1] + $sides[2]) > 230
+            if ($sides[0] + 2 * ($sides[1] + $sides[2]) > 230
                 || ! empty($parcel['non_compatible'])) {
                 throw new ShippingQuoteException('dpd_special_handling_required', 'This parcel needs DPD special handling or an oversize surcharge. Please contact us for a delivery quote.', 'dpd');
             }
@@ -62,11 +62,10 @@ class DpdPricebook
         $fuel = intdiv($transport * $fuelBps + 5000, 10000);
         $carriage = count($parcels) * $book['carriage_pence_per_parcel'];
         $net = $transport + $fuel + $carriage;
-        $vat = intdiv($net * 20 + 50, 100);
 
         return [
-            'rate' => ($net + $vat) / 100, 'currency' => 'GBP',
-            'net_rate' => $net / 100, 'vat_rate' => 20, 'vat_amount' => $vat / 100,
+            'rate' => $net / 100, 'currency' => 'GBP',
+            'net_rate' => $net / 100, 'vat_rate' => 0, 'vat_amount' => 0,
             'price_source' => 'approved_pricebook', 'pricebook_version' => $book['version'],
             'dpd_tariff_service' => $service,
             'pricing_fingerprint' => $this->fingerprint(),

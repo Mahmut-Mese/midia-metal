@@ -690,7 +690,7 @@ function PaymentIsland() {
               </div>
             </div>
 
-            <p className="mt-3 text-[12px] text-[#6e7a92]">All displayed prices include VAT.</p>
+            <p className="mt-3 text-[12px] text-[#6e7a92]">Product prices include VAT. No VAT is added to delivery.</p>
 
             <p className="text-[12px] text-[#7f8aa2] mt-6">
               Your personal data will be used to process your order in accordance with our privacy policy.

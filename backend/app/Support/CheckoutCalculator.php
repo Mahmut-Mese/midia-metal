@@ -151,7 +151,10 @@ class CheckoutCalculator
         }
 
         $total = round(max(0, $subtotal + $shipping - $discountAmount), 2);
-        $taxAmount = round($total - ($total / (1 + (self::VAT_RATE / 100))), 2);
+        // An authorised payment from before the delivery VAT change retains its original breakdown.
+        $legacyPayment = $authorizedShippingOption !== null && ! isset($authorizedShippingOption['delivery_vat_rate']);
+        $taxableTotal = $legacyPayment ? $total : round(max(0, $subtotal - $discountAmount), 2);
+        $taxAmount = round($taxableTotal - ($taxableTotal / (1 + (self::VAT_RATE / 100))), 2);
 
         return [
             'items' => $lineItems->values()->all(),

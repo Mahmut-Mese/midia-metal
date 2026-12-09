@@ -27,14 +27,14 @@ for (const width of [1440, 390]) {
       }
       if (dpdDelivery) {
         await route.fulfill({ json: { fulfilment_method: 'delivery', options: [
-          { quote_token: 'dpd-weekday', provider: 'direct_carriers', carrier: 'DPD Local', service: 'DPD weekday delivery', rate: 7.24, currency: 'GBP', delivery_notes: weekdayNote },
-          { quote_token: 'dpd-saturday', provider: 'direct_carriers', carrier: 'DPD Local', service: 'DPD Saturday delivery', rate: 14.22, currency: 'GBP', delivery_notes: saturdayNote },
+          { quote_token: 'dpd-weekday', provider: 'direct_carriers', carrier: 'DPD Local', service: 'DPD weekday delivery', rate: 6.03, currency: 'GBP', delivery_notes: weekdayNote },
+          { quote_token: 'dpd-saturday', provider: 'direct_carriers', carrier: 'DPD Local', service: 'DPD Saturday delivery', rate: 11.85, currency: 'GBP', delivery_notes: saturdayNote },
         ] } });
         return;
       }
       await route.fulfill({ json: { fulfilment_method: 'delivery', options: [
-        { quote_token: 'pallet-economy', provider: 'direct_carriers', carrier: 'Palletways', service: 'Economy pallet delivery (tail-lift included)', rate: 87.3, currency: 'GBP', delivery_notes: notes },
-        { quote_token: 'pallet-premium', provider: 'direct_carriers', carrier: 'Palletways', service: 'Premium pallet delivery (tail-lift included)', rate: 94.2, currency: 'GBP', delivery_notes: notes },
+        { quote_token: 'pallet-economy', provider: 'direct_carriers', carrier: 'Palletways', service: 'Economy pallet delivery (tail-lift included)', rate: 72.75, currency: 'GBP', delivery_notes: notes },
+        { quote_token: 'pallet-premium', provider: 'direct_carriers', carrier: 'Palletways', service: 'Premium pallet delivery (tail-lift included)', rate: 78.5, currency: 'GBP', delivery_notes: notes },
       ] } });
     });
     await page.goto('/checkout');
@@ -50,9 +50,9 @@ for (const width of [1440, 390]) {
     await expect(page.getByText(notes, { exact: true }).first()).toBeVisible();
     await expect(proceed).toBeEnabled();
     const total = page.getByText('Total', { exact: true }).locator('..');
-    await expect(total).toContainText('£137.30');
+    await expect(total).toContainText('£122.75');
     await premium.check();
-    await expect(total).toContainText('£144.20');
+    await expect(total).toContainText('£128.50');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.getByLabel('Postcode *', { exact: true }).fill('CB2 1AA');
     const warning = page.getByRole('alert').filter({ has: page.getByRole('link', { name: 'Request a delivery quote', exact: true }) });
@@ -88,11 +88,11 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole('button').filter({ has: saturday }).getByText(saturdayNote, { exact: true })).toBeVisible();
     await expect(warning).toHaveCount(0);
     await expect(proceed).toBeEnabled();
-    await expect(total).toContainText('£57.24');
+    await expect(total).toContainText('£56.03');
     await saturday.check();
     await expect(dpd).not.toBeChecked();
-    await expect(page.getByText('DPD Saturday delivery: £14.22', { exact: true })).toBeVisible();
-    await expect(total).toContainText('£64.22');
+    await expect(page.getByText('DPD Saturday delivery: £11.85', { exact: true })).toBeVisible();
+    await expect(total).toContainText('£61.85');
 
     quoteFailure = { code: 'palletways_fuel_unconfirmed', carrier: 'palletways', message: fuelWarning };
     await page.getByLabel('Town / City *', { exact: true }).fill('London');

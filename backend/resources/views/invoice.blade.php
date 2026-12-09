@@ -104,9 +104,13 @@
 <body>
     @php
         $vatRate = 20;
-        $vatMultiplier = 1 + ($vatRate / 100);
-        $netTotal = round($order->total / $vatMultiplier, 2);
-        $vatIncluded = round($order->total - $netTotal, 2);
+        if (data_get($order->shipping_metadata, 'selected_delivery_option.delivery_vat_rate') === 0) {
+            $vatIncluded = (float) $order->tax_amount;
+        } else {
+            // Older invoices calculated included VAT on the full amount at checkout.
+            $vatIncluded = round($order->total - round($order->total / (1 + $vatRate / 100), 2), 2);
+        }
+        $netTotal = round($order->total - $vatIncluded, 2);
     @endphp
     <div class="header">
         <div class="logo">Midia M Metal</div>
