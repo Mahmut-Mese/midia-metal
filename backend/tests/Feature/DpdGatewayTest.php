@@ -285,41 +285,45 @@ class DpdGatewayTest extends TestCase
             && $request['deliveryDetails']['address']['postcode'] === 'SW1A 1AA');
     }
 
-    public function test_label_failure_keeps_booking_and_recovers_without_another_booking(): void
+    #[DataProvider('failedLabelResponses')]
+    public function test_label_failure_keeps_booking_and_recovers_without_another_booking(array $failedResponse, int $status): void
     {
-        $labelRequests = 0;
-        Http::fake(function (Request $request) use (&$labelRequests) {
-            if (str_ends_with($request->url(), '/auth/access')) {
-                return Http::response(['data' => ['accessToken' => 'test-access']]);
-            }
-            if (str_ends_with($request->url(), '/reference/outboundservices')) {
-                return Http::response(['data' => [['networkKey' => '1^12']]]);
-            }
-            if (str_ends_with($request->url(), '/shipments/domestic')) {
-                return Http::response($this->bookingResponse(2));
-            }
-            if (str_contains($request->url(), '/labels?')) {
-                $labelRequests++;
-
-                return $labelRequests === 2 ? Http::response([], 503) : Http::response(['printString' => ['<html>label</html>']]);
-            }
-            throw new RuntimeException('Unexpected HTTP request in test.');
-        });
+        $labelUrl = self::HOST.'/v1/customer/shipping/shipments/dpd-shipment-1/labels?printerType=0&parcelNumbers=';
+        Http::fake([
+            self::HOST.'/v1/customer/auth/access' => Http::response(['data' => ['accessToken' => 'test-access']]),
+            self::HOST.'/v1/customer/shipping/reference/outboundservices' => Http::response(['data' => [['networkKey' => '1^12']]]),
+            self::HOST.'/v1/customer/shipping/shipments/domestic' => Http::response($this->bookingResponse(2)),
+            $labelUrl.'15501234567890' => Http::sequence()->push(['printString' => ['<html>First label</html>']]),
+            $labelUrl.'15501234567891' => Http::sequence()->push($failedResponse, $status)
+                ->push(['data' => ['printString' => ['<html>Second label</html>']]]),
+        ]);
         $order = $this->order();
         $gateway = app(DpdGateway::class);
         try {
             $gateway->createLabel($order, $this->context(2));
             $this->fail('The second label retrieval should fail.');
         } catch (RuntimeException $exception) {
-            $this->assertStringContainsString('retrieve the label', $exception->getMessage());
+            $this->assertStringContainsString($status === 200 ? 'already booked' : 'retrieve the label', $exception->getMessage());
         }
         $this->assertCount(2, $order->refresh()->shipping_metadata['shipments']);
         $this->assertSame('dpd-shipment-1', $order->shipping_metadata['dpd_booking']['shipment_id']);
         $this->assertNotEmpty($order->shipping_metadata['shipments'][0]['label_path']);
+        $this->assertArrayNotHasKey('label_path', $order->shipping_metadata['shipments'][1]);
         $result = $gateway->createLabel($order, $this->context(2));
-        $this->assertNotEmpty($result['shipping_metadata']['shipments'][1]['label_path']);
+        $this->assertSame('<html>Second label</html>', Storage::disk('local')->get($result['shipping_metadata']['shipments'][1]['label_path']));
         $this->assertCount(1, Http::recorded(fn (Request $request) => str_ends_with($request->url(), '/shipments/domestic')));
-        $this->assertSame(3, $labelRequests);
+        Http::assertSequencesAreEmpty();
+    }
+
+    public static function failedLabelResponses(): array
+    {
+        return [
+            'service unavailable' => [[], 503],
+            'carrier error alongside label' => [['error' => ['code' => 'LABEL_ERROR'], 'data' => ['printString' => ['label']]], 200],
+            'keyed object in place of list' => [['data' => ['printString' => ['unexpected' => 'label']]], 200],
+            'more than one label for a single parcel' => [['data' => ['printString' => ['one', 'two']]], 200],
+            'empty label' => [['data' => ['printString' => ['  ']]], 200],
+        ];
     }
 
     #[DataProvider('notificationRules')]

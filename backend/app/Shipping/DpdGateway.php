@@ -191,8 +191,10 @@ class DpdGateway implements ShippingGateway
                 'parcelNumbers' => $shipment['tracking_number'],
             ]);
             $this->assertSuccessful($response, 'retrieve the label');
-            $labels = $response->json('printString', []);
-            if (! is_array($labels) || count($labels) !== 1 || ! is_string($labels[0]) || trim($labels[0]) === '') {
+            // DPD's examples wrap printString in data, while its schema also permits it at the root.
+            $labels = $response->json('data.printString', $response->json('printString'));
+            if ($response->json('error') || ! is_array($labels) || count($labels) !== 1
+                || ! is_string($labels[0] ?? null) || trim($labels[0]) === '') {
                 throw new RuntimeException('DPD returned no usable label. The shipment is already booked; retry label retrieval to download it.');
             }
             $path = 'shipping-labels/dpd/'.$order->id.'/'.hash('sha256', $shipment['shipment_id'].'/'.$shipment['tracking_number']).'.html';
