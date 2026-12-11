@@ -162,10 +162,13 @@ class DpdPickupWorkflowTest extends TestCase
         $this->artisan('shipping:book-dpd-pickups')->assertSuccessful();
         config(['services.shipping.from_email' => 'newcontact@example.test']);
         $this->cancel($order, 'booked', 'REF-01')->assertOk()->assertJsonPath('order.dpd_pickup.status', 'cancelled');
-        Http::assertSent(fn (Request $request) => $request->url() === $cancelUrl
-            && $request->data() === ['notificationDetails' => ['contactName' => 'Workshop', 'email' => 'workshop@example.test']]);
+        [$cancellation] = Http::recorded(fn (Request $request) => $request->url() === $cancelUrl)->sole();
+        $this->assertSame('POST', $cancellation->method());
+        $this->assertJsonStringEqualsJsonString(
+            '{"notificationDetails":{"contactName":"Workshop","email":"workshop@example.test"}}',
+            $cancellation->body(),
+        );
         $this->assertCount(1, Http::recorded(fn (Request $request) => $request->url() === $collection));
-        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->url() === $cancelUrl));
     }
 
     public function test_uses_next_available_open_date_and_does_not_repeat_an_existing_pickup(): void
