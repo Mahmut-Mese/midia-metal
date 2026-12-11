@@ -3,6 +3,7 @@
 namespace App\Shipping;
 
 use App\Models\Order;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
 /** Combines prices and fulfilment without sending one carrier another's goods. */
@@ -117,7 +118,8 @@ class DirectCarrierGateway implements ShippingGateway
 
         $shipments = $metadata['shipments'] ?? [];
         foreach ($groups as $carrier => $parcels) {
-            if (($metadata['booking_attempts'][$carrier] ?? '') === 'complete') {
+            if (($metadata['booking_attempts'][$carrier] ?? '') === 'complete'
+                && ($carrier !== 'dpd' || ! $this->needsDpdLabel($metadata))) {
                 continue;
             }
             // Persist before the request: an ambiguous timeout must never buy duplicate labels.
@@ -158,6 +160,28 @@ class DirectCarrierGateway implements ShippingGateway
         }
 
         return $this->payload($shipments, $metadata);
+    }
+
+    private function needsDpdLabel(array $metadata): bool
+    {
+        $records = collect($metadata['shipments'] ?? [])->where('provider', 'dpd');
+        if ($records->isEmpty()) {
+            return false;
+        }
+        if ($records->every(fn ($record) => ($record['status'] ?? '') === 'voided')) {
+            if (! $this->isMock()) {
+                throw new RuntimeException('This DPD shipment was cancelled. Contact DPD to arrange a replacement label.');
+            }
+
+            return true;
+        }
+        // Live retries retrieve labels against the confirmed booking.
+        if (! $this->isMock() && empty($metadata['dpd_booking']['shipment_id'])) {
+            return false;
+        }
+
+        return $records->every(fn ($record) => ($record['status'] ?? '') === 'pre_transit' && ! empty($record['shipment_id']) && ! empty($record['tracking_number']))
+            && $records->contains(fn ($record) => empty($record['label_path']) || ! Storage::disk('local')->exists($record['label_path']));
     }
 
     public function track(Order $order): array

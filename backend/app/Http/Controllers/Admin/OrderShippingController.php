@@ -3,29 +3,57 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\AdminOrderResource;
 use App\Models\Order;
+use App\Shipping\DpdPickupOrders;
+use App\Shipping\DpdPickupService;
 use App\Shipping\ShippingManager;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 class OrderShippingController extends Controller
 {
     public function __construct(private ShippingManager $shippingManager) {}
 
-    public function createLabel(Request $request, Order $order)
+    public function markDpdReady(Order $order, DpdPickupOrders $pickupOrders)
     {
-        if ($this->isClickCollectOrder($order)) {
+        try {
+            $pickupOrders->markReady($order);
+        } catch (ConflictHttpException $e) {
+            return response()->json(['message' => $e->getMessage()], 409);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['order' => new AdminOrderResource($order->fresh(['items', 'customerRequests']))]);
+    }
+
+    public function cancelDpdPickup(Request $request, Order $order, DpdPickupService $service)
+    {
+        $input = $request->validate([
+            'expected_status' => 'required|string|in:ready,failed,booked',
+            'reference' => 'nullable|string|max:255',
+        ]);
+        try {
+            $service->cancel($order, $input['expected_status'], $input['reference'] ?? null);
+        } catch (LockTimeoutException|ConflictHttpException $e) {
+            return response()->json(['message' => $e instanceof LockTimeoutException ? 'A collection update is in progress. Refresh the order and try again.' : $e->getMessage()], 409);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['order' => new AdminOrderResource($order->fresh(['items', 'customerRequests']))]);
+    }
+
+    public function createLabel(Order $order)
+    {
+        if ($order->isClickAndCollect()) {
             return response()->json([
                 'message' => 'Shipping labels are not available for click & collect orders.',
             ], 422);
-        }
-
-        $trackingNumber = trim((string) $request->input('tracking_number', ''));
-        if ($trackingNumber !== '') {
-            $order->update(['tracking_number' => $trackingNumber]);
-            $order->refresh();
         }
 
         try {
@@ -36,21 +64,15 @@ class OrderShippingController extends Controller
             return response()->json(['message' => $exception->getMessage()], 422);
         }
 
-        return response()->json($updatedOrder);
+        return new AdminOrderResource($updatedOrder);
     }
 
-    public function refreshTracking(Request $request, Order $order)
+    public function refreshTracking(Order $order)
     {
-        if ($this->isClickCollectOrder($order)) {
+        if ($order->isClickAndCollect()) {
             return response()->json([
                 'message' => 'Tracking refresh is not available for click & collect orders.',
             ], 422);
-        }
-
-        $trackingNumber = trim((string) $request->input('tracking_number', ''));
-        if ($trackingNumber !== '') {
-            $order->update(['tracking_number' => $trackingNumber]);
-            $order->refresh();
         }
 
         try {
@@ -61,13 +83,13 @@ class OrderShippingController extends Controller
             return response()->json(['message' => $exception->getMessage()], 422);
         }
 
-        return response()->json($updatedOrder);
+        return new AdminOrderResource($updatedOrder);
     }
 
     public function voidShipment(Request $request, Order $order)
     {
         $validated = $request->validate(['carrier' => 'nullable|string|in:dpd,palletways,fedex']);
-        if ($this->isClickCollectOrder($order)) {
+        if ($order->isClickAndCollect()) {
             return response()->json([
                 'message' => 'Void is not available for click & collect orders.',
             ], 422);
@@ -87,12 +109,12 @@ class OrderShippingController extends Controller
             return response()->json(['message' => $exception->getMessage()], 422);
         }
 
-        return response()->json($updatedOrder);
+        return new AdminOrderResource($updatedOrder);
     }
 
     public function retrievePalletwaysLabels(Order $order)
     {
-        if ($this->isClickCollectOrder($order)) {
+        if ($order->isClickAndCollect()) {
             return response()->json(['message' => 'Shipping labels are not available for click & collect orders.'], 422);
         }
         try {
@@ -103,7 +125,7 @@ class OrderShippingController extends Controller
             return response()->json(['message' => $exception->getMessage()], 422);
         }
 
-        return response()->json($updatedOrder);
+        return new AdminOrderResource($updatedOrder);
     }
 
     public function downloadLabel(Request $request, Order $order)
@@ -174,10 +196,5 @@ class OrderShippingController extends Controller
         $relative = substr($path, $pos + strlen($storagePrefix));
 
         return $relative !== '' ? $relative : null;
-    }
-
-    private function isClickCollectOrder(Order $order): bool
-    {
-        return data_get($order->shipping_metadata, 'fulfilment_method') === 'click_collect';
     }
 }

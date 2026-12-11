@@ -21,7 +21,10 @@ test('admin separates FedEx cancellation from manual carriers and retrieves Pall
   let labelRetrievals = 0;
   await page.route('**/api/admin/orders**', async route => {
     const url = new URL(route.request().url());
-    if (url.pathname.endsWith('/shipping/void')) {
+    if (url.pathname.endsWith('/shipping/track')) {
+      expect(route.request().method()).toBe('POST');
+      await route.fulfill({ json: order });
+    } else if (url.pathname.endsWith('/shipping/void')) {
       expect(route.request().method()).toBe('POST');
       expect(route.request().postDataJSON()).toEqual({ carrier: 'fedex' });
       cancellations++;
@@ -42,6 +45,10 @@ test('admin separates FedEx cancellation from manual carriers and retrieves Pall
   });
   await page.goto('/admin/orders');
   await page.getByRole('button', { name: 'View order CARRIER-UI-TEST', exact: true }).click();
+  const statuses = page.getByRole('region', { name: 'Order & payment' });
+  await expect(statuses.getByText('Processing', { exact: true })).toBeVisible();
+  await expect(statuses.getByText('Paid', { exact: true })).toBeVisible();
+  await expect(statuses.getByRole('combobox')).toHaveCount(0);
   await expect(page.getByText('To cancel, use your DPD account or contact your account representative.')).toBeVisible();
   await expect(page.getByText('To cancel, contact your Palletways depot with this consignment number.')).toBeVisible();
   await expect(page.getByText('Carrier update: Arrived at depot')).toBeVisible();
@@ -52,12 +59,18 @@ test('admin separates FedEx cancellation from manual carriers and retrieves Pall
   });
   await page.getByRole('button', { name: 'Cancel FedEx shipments', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Cancel FedEx shipments', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('article', { name: 'Parcel 3', exact: true }).getByText('Status: Cancelled', { exact: true })).toBeVisible();
   expect(cancellations).toBe(1);
   expect(order.shipping_metadata.shipments[0].status).toBe('pre_transit');
   expect(order.shipping_metadata.shipments[1].status).toBe('in_transit');
   await page.getByRole('button', { name: 'Retrieve Palletways labels', exact: true }).click();
   await expect(page.getByText(/Open and check this PDF before printing/)).toBeVisible();
   await expect(page.getByRole('link', { name: 'Download Palletways label' })).toHaveAttribute('href', /\/shipping\/label\/download\?shipment=1$/);
+  const download = page.getByRole('button', { name: 'Download shipping label', exact: true });
+  await page.mouse.move(0, 0);
+  await expect(download).toHaveCSS('background-color', 'rgb(64, 64, 64)');
+  await download.hover();
+  await expect(download).toHaveCSS('background-color', 'rgb(38, 38, 38)');
   expect(labelRetrievals).toBe(1);
   await page.screenshot({ path: 'output/carrier-completion/admin-carrier-operations.png', fullPage: true });
 });

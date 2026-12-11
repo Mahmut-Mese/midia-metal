@@ -402,8 +402,15 @@ class DirectCarrierShippingTest extends TestCase
         $this->assertSame('confirmed-dpd', $result['shipping_metadata']['dpd_booking']['shipment_id']);
         $this->assertCount(1, $result['shipping_metadata']['shipments']);
         Storage::disk('local')->assertExists($result['shipping_metadata']['shipments'][0]['label_path']);
-        $this->assertCount(1, Http::recorded(fn (Request $request) => str_ends_with($request->url(), '/shipments/domestic')));
         $this->assertSame(2, $labelAttempts);
+
+        $label = $result['shipping_metadata']['shipments'][0]['label_path'];
+        Storage::disk('local')->delete($label);
+        $recovered = $router->createLabel($order, $context);
+        Storage::disk('local')->assertExists($label);
+        $this->assertSame($result['tracking_number'], $recovered['tracking_number']);
+        $this->assertSame(3, $labelAttempts);
+        $this->assertCount(1, Http::recorded(fn (Request $request) => str_ends_with($request->url(), '/shipments/domestic')));
     }
 
     #[DataProvider('incompleteParcelConfirmations')]

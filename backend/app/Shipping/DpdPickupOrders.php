@@ -1,0 +1,134 @@
+<?php
+
+namespace App\Shipping;
+
+use App\Models\DpdPickupOrder;
+use App\Models\Order;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
+
+class DpdPickupOrders
+{
+    private const UNAVAILABLE = ['summary' => null, 'warning' => null];
+
+    private const LABEL_REQUIRED = ['summary' => null, 'warning' => 'Create the shipping label for every DPD parcel before marking this order ready for pickup.'];
+
+    /** @return array{parcel_count: int, weight_kg: float}|null */
+    public static function parcelSummary(Order $order): ?array
+    {
+        return self::readiness($order)['summary'];
+    }
+
+    /** @return array{summary: array{parcel_count: int, weight_kg: float}|null, warning: string|null} */
+    public static function readiness(Order $order): array
+    {
+        $metadata = $order->shipping_metadata ?? [];
+        $option = $metadata['selected_delivery_option'] ?? [];
+        $mock = ($metadata['mode'] ?? $option['mode'] ?? '') === 'mock';
+        if ($order->payment_status !== 'paid' || ! in_array($order->status, ['pending', 'processing'], true)
+            || ($metadata['fulfilment_method'] ?? $metadata['fulfillment_method'] ?? 'delivery') !== 'delivery'
+            || ($mock && (! app()->environment('local', 'testing') || ! config('services.shipping.mock')))) {
+            return self::UNAVAILABLE;
+        }
+        if (isset($option['environment']) && (! is_array($option['carrier_options'] ?? null) || ! is_string($option['environment'])
+            || ! app(DirectCarrierGateway::class)->matchesAccountEnvironment($option))) {
+            return self::UNAVAILABLE;
+        }
+
+        $shipments = collect($metadata['shipments'] ?? [])->where('provider', 'dpd')->values();
+        if ($shipments->isEmpty() && empty($metadata['shipments']) && $order->shipping_provider === 'dpd') {
+            $shipments->push([
+                'shipment_id' => $order->shipping_shipment_id, 'tracking_number' => $order->tracking_number,
+                'status' => $order->shipping_status, 'label_disk' => $metadata['label_disk'] ?? 'local',
+                'label_path' => $metadata['label_path'] ?? null,
+            ]);
+        }
+        $dpdOption = $option['carrier_options']['dpd'] ?? [];
+        $allParcels = $option['parcels'] ?? $metadata['parcels'] ?? null;
+        $parcels = $allParcels === null
+            ? collect($dpdOption['parcels'] ?? [])
+            : collect($allParcels)->filter(fn ($parcel) => ($parcel['carrier'] ?? null) === 'dpd'
+                || (! isset($parcel['carrier']) && $order->shipping_provider === 'dpd'));
+        if ($shipments->isEmpty()) {
+            $expectsDpd = $parcels->isNotEmpty() || isset($option['carrier_options']['dpd'])
+                || ($option['provider'] ?? $order->shipping_provider) === 'dpd'
+                || in_array(strtolower((string) $order->shipping_carrier), ['dpd', 'dpd local'], true);
+
+            return $expectsDpd ? self::LABEL_REQUIRED : self::UNAVAILABLE;
+        }
+        foreach ($shipments as $shipment) {
+            if (! in_array($shipment['status'] ?? null, [null, '', 'pre_transit', 'voided'], true)) {
+                return self::UNAVAILABLE;
+            }
+            $path = $shipment['label_path'] ?? '';
+            if (($shipment['status'] ?? null) !== 'pre_transit' || empty($shipment['tracking_number']) || empty($shipment['shipment_id'])
+                || ($shipment['label_disk'] ?? 'local') !== 'local' || ! is_string($path)) {
+                return self::LABEL_REQUIRED;
+            }
+            $validPath = $mock
+                ? str_starts_with($shipment['shipment_id'], 'test_dpd_') && $path === 'shipping/labels/'.$shipment['shipment_id'].'.txt'
+                : dirname($path) === 'shipping-labels/dpd/'.$order->id && str_ends_with($path, '.html');
+            if (! $validPath || ! Storage::disk('local')->exists($path)) {
+                return self::LABEL_REQUIRED;
+            }
+        }
+
+        if ($shipments->pluck('tracking_number')->duplicates()->isNotEmpty()) {
+            return self::UNAVAILABLE;
+        }
+        if ($parcels->isEmpty() && $allParcels === null) {
+            // Legacy single-carrier records can have only the booked parcel summary.
+            $summary = $dpdOption['parcel_summary']
+                ?? ($order->shipping_provider === 'dpd' ? ($metadata['parcel_summary'] ?? $option['parcel_summary'] ?? []) : []);
+            $weight = $summary['total_weight_kg'] ?? null;
+            $expected = (int) ($summary['parcel_count'] ?? 0);
+            if ($expected !== $shipments->count() || ! is_numeric($weight) || (float) $weight <= 0) {
+                return $expected > $shipments->count() ? self::LABEL_REQUIRED : self::UNAVAILABLE;
+            }
+        } else {
+            if ($parcels->count() !== $shipments->count() || $parcels->contains(fn ($parcel) => ! is_numeric($parcel['weight'] ?? null) || (float) $parcel['weight'] <= 0)) {
+                return $parcels->count() > $shipments->count() ? self::LABEL_REQUIRED : self::UNAVAILABLE;
+            }
+            $references = $parcels->pluck('reference');
+            $booked = $shipments->pluck('parcel_reference');
+            // Old single-parcel bookings sometimes omit a reference. Multiple parcels must map one-to-one.
+            if (($parcels->count() > 1 || ($references->first() && $booked->first()))
+                && ($references->filter()->unique()->count() !== $parcels->count() || $references->sort()->values()->all() !== $booked->sort()->values()->all())) {
+                return self::UNAVAILABLE;
+            }
+            $weight = $parcels->sum('weight');
+        }
+
+        return ['summary' => ['parcel_count' => $shipments->count(), 'weight_kg' => round((float) $weight, 3)], 'warning' => null];
+    }
+
+    public static function removeInvalidReadyMark(Order $order): void
+    {
+        $queued = $order->dpdPickupOrder()->where('status', 'ready');
+        if ($queued->exists() && self::parcelSummary($order) === null) {
+            $queued->update(['status' => 'cancelled', 'dpd_pickup_id' => null]);
+        }
+    }
+
+    public function markReady(Order $order): void
+    {
+        DB::transaction(function () use ($order) {
+            $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $entry = $locked->dpdPickupOrder()->lockForUpdate()->first();
+            if ($entry && ! in_array($entry->status, ['ready', 'failed', 'cancelled'], true)) {
+                throw new ConflictHttpException('This order already belongs to a DPD collection. Refresh the order to see its current status.');
+            }
+            $readiness = self::readiness($locked);
+            if ($readiness['summary'] === null) {
+                throw new RuntimeException($readiness['warning'] ?? 'This order needs paid, unshipped DPD parcels with saved labels and confirmed parcel weights.');
+            }
+            if ($entry?->status === 'ready') {
+                return;
+            }
+            $entry ??= new DpdPickupOrder(['order_id' => $locked->id]);
+            $entry->fill(['status' => 'ready', 'dpd_pickup_id' => null])->save();
+        }, 3);
+    }
+}

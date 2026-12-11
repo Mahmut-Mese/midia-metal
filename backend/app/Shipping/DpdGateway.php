@@ -3,6 +3,7 @@
 namespace App\Shipping;
 
 use App\Models\Order;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -334,7 +335,7 @@ class DpdGateway implements ShippingGateway
                 'networkCode' => $eligibleService['networkKey'], 'shippingRef1' => mb_substr((string) $order->order_number, 0, 25),
                 'collectionDetails' => [
                     'address' => $fromAddress,
-                    'contactDetails' => ['contactName' => mb_substr((string) config('services.shipping.from_name'), 0, 35), 'telephone' => $this->phone((string) config('services.shipping.from_phone'))],
+                    'contactDetails' => ['contactName' => mb_substr((string) config('services.shipping.from_name'), 0, 35), 'telephone' => self::formatPhone((string) config('services.shipping.from_phone'))],
                 ],
                 'deliveryDetails' => ['address' => $toAddress] + $this->deliveryContacts($order, $eligibleService),
             ],
@@ -348,7 +349,7 @@ class DpdGateway implements ShippingGateway
             throw new RuntimeException('DPD returned an unrecognised notification rule for the selected service.');
         }
 
-        $phone = $this->phone((string) $order->customer_phone);
+        $phone = self::formatPhone((string) $order->customer_phone);
         $contact = array_filter(['telephone' => $phone]);
         $notifications = [];
         if ($rule !== 'N') {
@@ -373,7 +374,7 @@ class DpdGateway implements ShippingGateway
         return array_filter(['contactDetails' => $contact, 'notificationDetails' => $notifications]);
     }
 
-    private function phone(string $value): string
+    public static function formatPhone(string $value): string
     {
         $number = preg_replace('/[\s().-]+/', '', preg_replace('/^(\+44|0044)\s*\(0\)/', '$1', trim($value)));
         $number = preg_replace('/^00/', '+', $number);
@@ -427,14 +428,18 @@ class DpdGateway implements ShippingGateway
         return $this->accessToken = $token;
     }
 
+    public function authenticatedRequest(): PendingRequest
+    {
+        return Http::baseUrl($this->baseUrl())->withoutRedirecting()->acceptJson()->withToken($this->token())
+            ->withHeaders(['client-id' => (string) config('services.shipping.carriers.dpd.key')])->connectTimeout(10)->timeout(30);
+    }
+
     private function request(string $method, string $path, array $data = []): Response
     {
-        $request = Http::withoutRedirecting()->acceptJson()->withToken($this->token())
-            ->withHeaders(['client-id' => (string) config('services.shipping.carriers.dpd.key')])->connectTimeout(10)->timeout(30);
-        $url = $this->baseUrl().$path;
+        $request = $this->authenticatedRequest();
 
         try {
-            return $method === 'get' ? $request->get($url, $data) : $request->post($url, $data);
+            return $method === 'get' ? $request->get($path, $data) : $request->post($path, $data);
         } catch (Throwable) {
             throw new ShippingQuoteException('dpd_connection_failed', 'DPD could not be reached. Please try again later.', 'dpd');
         }

@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Order extends Model
 {
@@ -63,6 +64,24 @@ class Order extends Model
         'shipping_metadata' => 'array',
         'bank_transfer_details' => 'array',
     ];
+
+    protected $hidden = ['dpdPickupOrder'];
+
+    public function isClickAndCollect(): bool
+    {
+        return ($this->shipping_metadata['fulfilment_method'] ?? $this->shipping_metadata['fulfillment_method'] ?? 'delivery') === 'click_collect';
+    }
+
+    public function isManualBankTransfer(): bool
+    {
+        return ! $this->stripe_payment_intent_id
+            && in_array(strtolower(trim((string) $this->payment_method)), ['bank_transfer', 'direct bank transfer'], true);
+    }
+
+    public function dpdPickupOrder(): HasOne
+    {
+        return $this->hasOne(DpdPickupOrder::class);
+    }
 
     protected static function booted(): void
     {

@@ -69,6 +69,16 @@ export interface CarrierShipment {
   tracking_detail?: string | null;
 }
 
+/** DPD collection state exposed by the admin order API. */
+export interface DpdPickup {
+  status: "ready" | "booking" | "booked" | "cancelling" | "cancelled" | "failed" | "needs_review";
+  collection_date?: string | null;
+  reference?: string | null;
+  parcel_count?: number | null;
+  order_count?: number | null;
+  error?: string | null;
+}
+
 // -- Address -----------------------------------------------------------------
 
 export interface Address {
