@@ -27,6 +27,7 @@ class ShippingManager
         return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order) {
             $order->refresh();
             $parcelPlan = $this->resolveParcelPlanForOrder($order);
+            DpdPickupOrders::removeInvalidReadyMark($order);
 
             return $this->persist($order, $this->gateway()->createLabel($order, $parcelPlan));
         });
@@ -79,7 +80,10 @@ class ShippingManager
                 throw new \RuntimeException('Carrier-specific cancellation is unavailable for this integration.');
             }
 
-            return $this->persist($order, $gateway instanceof DirectCarrierGateway ? $gateway->voidShipment($order, $carrier) : $gateway->voidShipment($order));
+            $updated = $this->persist($order, $gateway instanceof DirectCarrierGateway ? $gateway->voidShipment($order, $carrier) : $gateway->voidShipment($order));
+            DpdPickupOrders::removeInvalidReadyMark($updated);
+
+            return $updated;
         });
     }
 

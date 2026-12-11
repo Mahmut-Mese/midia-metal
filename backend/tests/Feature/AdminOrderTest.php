@@ -2,13 +2,17 @@
 
 namespace Tests\Feature;
 
+use App\Mail\CustomerOrderRequestUpdate;
+use App\Mail\CustomerOrderStatusUpdate;
 use App\Models\AdminUser;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
 use App\Shipping\ShippingManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class AdminOrderTest extends TestCase
@@ -118,82 +122,98 @@ class AdminOrderTest extends TestCase
 
     // ─── Order update ─────────────────────────────────────────────────
 
-    public function test_admin_can_update_order_status(): void
+    #[TestWith(['fulfilment_method'])]
+    #[TestWith(['fulfillment_method'])]
+    public function test_admin_can_mark_a_collection_ready_and_collected(string $methodKey): void
     {
+        Mail::fake();
         $this->authenticatedAdmin();
-        $order = Order::factory()->create(['status' => 'pending']);
-
-        $response = $this->putJson("/api/admin/orders/{$order->id}", [
+        $order = Order::factory()->paid()->create([
             'status' => 'processing',
+            'shipping_metadata' => [$methodKey => 'click_collect'],
         ]);
-
-        $response->assertOk();
-        $this->assertSame('processing', $order->fresh()->status);
+        foreach (['ready_for_collection', 'ready_for_collection', 'collected'] as $status) {
+            $this->putJson("/api/admin/orders/{$order->id}", ['status' => $status])
+                ->assertOk()->assertJsonPath('status', $status)->assertJsonPath('payment_status', 'paid');
+        }
+        $this->assertSame('collected', $order->fresh()->status);
+        Mail::assertSent(CustomerOrderStatusUpdate::class, 2);
     }
 
-    public function test_admin_can_update_payment_status(): void
+    #[TestWith([null])]
+    #[TestWith([['fulfilment_method' => 'delivery', 'fulfillment_method' => 'click_collect']])]
+    public function test_delivery_order_and_payment_statuses_are_read_only(?array $metadata): void
     {
         $this->authenticatedAdmin();
-        $order = Order::factory()->create(['payment_status' => 'pending']);
+        $order = Order::factory()->paid()->create(['shipping_metadata' => $metadata, 'status' => 'processing', 'notes' => 'Original note']);
 
-        $response = $this->putJson("/api/admin/orders/{$order->id}", [
-            'payment_status' => 'paid',
-        ]);
-
-        $response->assertOk();
-        $this->assertSame('paid', $order->fresh()->payment_status);
+        foreach ([['delivered', 'refunded'], [null, null]] as [$status, $payment]) {
+            $this->putJson("/api/admin/orders/{$order->id}", ['status' => $status, 'payment_status' => $payment, 'notes' => 'Changed'])
+                ->assertUnprocessable()->assertJsonValidationErrors(['status', 'payment_status']);
+        }
+        $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'processing', 'payment_status' => 'paid', 'notes' => 'Original note']);
     }
 
-    public function test_admin_can_set_partially_refunded_status(): void
+    public function test_collection_rejects_shipping_statuses_and_manual_payment_changes(): void
     {
         $this->authenticatedAdmin();
-        $order = Order::factory()->paid()->create();
+        $order = Order::factory()->paid()->clickAndCollect()->create(['status' => 'processing']);
+        foreach (['shipped', 'delivered', 'invalid_status', null] as $status) {
+            $this->putJson("/api/admin/orders/{$order->id}", ['status' => $status])
+                ->assertUnprocessable()->assertJsonValidationErrors('status');
+        }
+        $this->putJson("/api/admin/orders/{$order->id}", ['status' => 'collected', 'payment_status' => 'partially_refunded'])
+            ->assertUnprocessable()->assertJsonValidationErrors('payment_status');
 
-        $response = $this->putJson("/api/admin/orders/{$order->id}", [
-            'payment_status' => 'partially_refunded',
-        ]);
-
-        $response->assertOk();
-        $this->assertSame('partially_refunded', $order->fresh()->payment_status);
+        $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'processing', 'payment_status' => 'paid']);
     }
 
-    public function test_admin_cannot_set_invalid_status(): void
+    public function test_admin_can_record_a_pending_offline_bank_refund_once(): void
     {
-        $this->authenticatedAdmin();
-        $order = Order::factory()->create();
-
-        $response = $this->putJson("/api/admin/orders/{$order->id}", [
-            'status' => 'invalid_status',
+        Mail::fake();
+        $order = Order::factory()->create([
+            'payment_method' => 'direct bank transfer', 'stripe_payment_intent_id' => null,
+            'payment_status' => 'manual_refund_pending', 'status' => 'cancelled', 'total' => 27.50,
         ]);
+        $order->customerRequests()->create([
+            'message_type' => 'order_request', 'request_type' => 'cancel_refund', 'request_status' => 'approved',
+            'name' => 'Buyer', 'email' => $order->customer_email, 'subject' => 'Refund', 'message' => 'Requested refund',
+        ]);
+        $path = "/api/admin/orders/{$order->id}/confirm-bank-refund";
+        $this->postJson($path)->assertUnauthorized();
+        $this->authenticatedAdmin();
 
-        $response->assertStatus(422);
-        $response->assertJsonValidationErrors(['status']);
+        $this->postJson($path)->assertOk()->assertJsonPath('payment_status', 'refunded');
+        $this->postJson($path)->assertOk()->assertJsonPath('payment_status', 'refunded');
+        $this->assertSame('27.50', $order->fresh()->refunded_amount);
+        Mail::assertSent(CustomerOrderRequestUpdate::class, 1);
+        Mail::assertSent(CustomerOrderRequestUpdate::class, fn ($mail) => $mail->event === 'refund_completed' && $mail->hasTo($order->customer_email));
     }
 
-    public function test_admin_cannot_set_invalid_payment_status(): void
+    #[TestWith(['bank_transfer', null, 'paid'])]
+    #[TestWith(['bank_transfer', 'pi_test', 'manual_refund_pending'])]
+    #[TestWith(['card', null, 'manual_refund_pending'])]
+    public function test_bank_refund_confirmation_is_limited_to_pending_offline_refunds(string $method, ?string $intent, string $payment): void
     {
         $this->authenticatedAdmin();
-        $order = Order::factory()->create();
-
-        $response = $this->putJson("/api/admin/orders/{$order->id}", [
-            'payment_status' => 'bitcoin_received',
+        $order = Order::factory()->create([
+            'payment_method' => $method, 'stripe_payment_intent_id' => $intent, 'payment_status' => $payment,
         ]);
 
-        $response->assertStatus(422);
-        $response->assertJsonValidationErrors(['payment_status']);
+        $this->postJson("/api/admin/orders/{$order->id}/confirm-bank-refund")
+            ->assertUnprocessable()->assertJsonValidationErrors('payment_status');
+        $this->assertSame($payment, $order->fresh()->payment_status);
     }
 
-    public function test_admin_can_add_tracking_number(): void
+    public function test_admin_cannot_replace_or_clear_the_carrier_tracking_number(): void
     {
         $this->authenticatedAdmin();
-        $order = Order::factory()->create();
-
-        $response = $this->putJson("/api/admin/orders/{$order->id}", [
-            'tracking_number' => 'RM123456789GB',
-        ]);
-
-        $response->assertOk();
-        $this->assertSame('RM123456789GB', $order->fresh()->tracking_number);
+        $order = Order::factory()->create(['tracking_number' => 'CARRIER123']);
+        foreach (['MANUAL456', null] as $replacement) {
+            $this->putJson("/api/admin/orders/{$order->id}", ['tracking_number' => $replacement])
+                ->assertUnprocessable()->assertJsonValidationErrors('tracking_number');
+            $this->assertSame('CARRIER123', $order->fresh()->tracking_number);
+        }
     }
 
     public function test_admin_can_add_notes(): void
@@ -273,6 +293,43 @@ class AdminOrderTest extends TestCase
         $this->postJson("/api/admin/orders/{$order->id}/shipping/void")
             ->assertOk()->assertJsonPath('shipping_status', 'voided');
         $this->assertSame('voided', data_get($order->fresh()->shipping_metadata, 'shipments.0.status'));
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_dpd_label_is_required_before_readiness_and_replacing_a_voided_test_label_requires_marking_ready_again(bool $legacyReadyMark): void
+    {
+        Storage::fake('local');
+        $this->authenticatedAdmin();
+        $order = $this->deliveryOrder();
+        $order->update(['payment_status' => 'paid']);
+        $path = "/api/admin/orders/{$order->id}";
+        $warning = 'Create the shipping label for every DPD parcel before marking this order ready for pickup.';
+        $this->getJson($path)->assertOk()->assertJsonPath('can_mark_dpd_ready', false)->assertJsonPath('dpd_ready_warning', $warning);
+        $this->postJson($path.'/shipping/pickup/ready')->assertUnprocessable()->assertJsonPath('message', $warning);
+        $this->assertDatabaseEmpty('dpd_pickup_orders');
+        $first = $this->postJson($path.'/shipping/label', ['tracking_number' => 'MANUAL'])->assertOk()
+            ->assertJsonPath('can_mark_dpd_ready', true)->assertJsonPath('dpd_ready_warning', null)->json('tracking_number');
+        $this->assertStringStartsWith('TEST-DPD-', $first);
+        $this->postJson($path.'/shipping/track', ['tracking_number' => 'MANUAL'])->assertOk()->assertJsonPath('tracking_number', $first);
+        $this->postJson($path.'/shipping/pickup/ready')->assertOk();
+        $this->postJson($path.'/shipping/void')->assertOk()
+            ->assertJsonPath('can_mark_dpd_ready', false)->assertJsonPath('dpd_ready_warning', $warning);
+        $this->postJson($path.'/shipping/pickup/ready')->assertUnprocessable()->assertJsonPath('message', $warning);
+        if ($legacyReadyMark) {
+            // Older orders could retain their ready mark after cancelling the shipment.
+            $order->dpdPickupOrder()->update(['status' => 'ready']);
+        }
+        $replacement = $this->postJson($path.'/shipping/label')->assertOk()->assertJsonPath('can_mark_dpd_ready', true)
+            ->assertJsonPath('dpd_ready_warning', null)->assertJsonPath('dpd_pickup', null)->json('tracking_number');
+        $this->assertNotSame($first, $replacement);
+        $this->postJson($path.'/shipping/label')->assertOk()->assertJsonPath('tracking_number', $replacement)->assertJsonPath('dpd_pickup', null);
+        $this->postJson($path.'/shipping/track')->assertOk()->assertJsonPath('dpd_pickup', null);
+        $this->getJson($path)->assertOk()->assertJsonPath('dpd_pickup', null);
+        $this->getJson('/api/admin/orders')->assertOk()->assertJsonPath('data.0.dpd_pickup', null)->assertJsonPath('data.0.can_mark_dpd_ready', true);
+        $this->assertDatabaseMissing('dpd_pickup_orders', ['order_id' => $order->id, 'status' => 'ready']);
+        $this->postJson($path.'/shipping/pickup/ready')->assertOk()->assertJsonPath('order.dpd_pickup.status', 'ready');
+        $this->assertDatabaseEmpty('dpd_pickups');
     }
 
     public function test_click_and_collect_orders_reject_shipping_actions(): void

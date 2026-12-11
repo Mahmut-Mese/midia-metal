@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiFetch } from '@/lib/api';
+import type { DpdPickup } from '@/types/order';
 import AdminOrders from './AdminOrders';
 
 vi.mock('@/lib/api', () => ({ apiFetch: vi.fn(), getResolvedApiUrl: () => '/api' }));
@@ -38,5 +39,272 @@ describe('admin order access beyond the first page', () => {
     expect(fetchMock).toHaveBeenLastCalledWith('/admin/orders?page=1&search=buyer&status=shipped');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await screen.findByText('No orders found.');
+  });
+});
+
+describe('admin shipping and DPD pickup', () => {
+  const pickupOrder = (pickup: DpdPickup | null, canMarkReady = false, id = 1) => ({
+    ...order(id, 'Warehouse buyer'), payment_status: 'paid', dpd_pickup: pickup, can_mark_dpd_ready: canMarkReady,
+  });
+  const page = (...orders: ReturnType<typeof pickupOrder>[]) => ({ data: orders, total: orders.length, last_page: 1 });
+  const open = async (record: ReturnType<typeof pickupOrder>, ...trackingResponses: unknown[]) => {
+    fetchMock.mockResolvedValueOnce(page(record)).mockResolvedValueOnce(record);
+    for (const response of trackingResponses) fetchMock.mockResolvedValueOnce(response);
+    render(<AdminOrders />);
+    fireEvent.click(await screen.findByRole('button', { name: 'View order ORDER-1' }));
+    await screen.findByRole('heading', { name: 'Order #ORDER-1' });
+  };
+  const expectLabelDownload = (url: string) => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Download shipping label' }));
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(click.mock.contexts[0]).toHaveAttribute('href', url);
+    expect(click.mock.contexts[0]).toHaveAttribute('download');
+    click.mockRestore();
+  };
+  beforeEach(() => fetchMock.mockReset());
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  it('opens and closes with current tracking and pickup, and shows the carrier number read-only', async () => {
+    const shipment = {
+      carrier: 'DPD', provider: 'dpd', service: 'DPD Test Delivery', status: 'pre_transit',
+      shipment_id: 'ship-123', tracking_number: 'DPD123', label_path: 'shipping-labels/dpd.pdf',
+      tracking_url: 'https://www.dpd.co.uk/tracking/DPD123',
+    };
+    const record = {
+      ...pickupOrder({ status: 'ready', parcel_count: 1, order_count: 1 }), status: 'processing', tracking_number: 'DPD123',
+      shipping_metadata: { mode: 'mock', shipments: [shipment] },
+    };
+    const tracked = { ...record, shipping_status: 'in_transit', dpd_pickup: { status: 'booked' as const, reference: 'COLL-1' } };
+    await open(record, tracked);
+    const statuses = within(screen.getByRole('region', { name: 'Order & payment' }));
+    expect(statuses.getByText('Processing')).toBeVisible();
+    expect(statuses.getByText('Paid')).toBeVisible();
+    expect(statuses.queryByRole('combobox')).toBeNull();
+    const shipping = within(screen.getByRole('region', { name: 'Shipping' }));
+    expect(shipping.getByText('DPD Test Delivery')).toBeVisible();
+    expect(await shipping.findByText('in transit')).toBeVisible();
+    expect(shipping.getByText('ship-123')).toBeVisible();
+    expect(shipping.queryByRole('button', { name: 'Create shipping label' })).toBeNull();
+    expectLabelDownload('/api/admin/orders/1/shipping/label/download?shipment=0');
+    expect(shipping.getByRole('link', { name: 'Track DPD shipment' })).toHaveAttribute('href', shipment.tracking_url);
+    expect(shipping.getByRole('button', { name: 'Cancel shipment' })).toBeVisible();
+    expect(shipping.getByRole('button', { name: 'Cancel pickup' })).toBeVisible();
+    expect(shipping.getByText('DPD123')).toBeVisible();
+    expect(shipping.queryByRole('textbox')).toBeNull();
+    expect(shipping.queryByRole('button', { name: /refresh/i })).toBeNull();
+    expect(shipping.queryByText(/FedEx/)).toBeNull();
+    expect(shipping.getByText('Pickup reference: COLL-1')).toBeVisible();
+    const cancelled = { ...tracked, dpd_pickup: { status: 'cancelled' as const, reference: 'COLL-1' } };
+    fetchMock.mockResolvedValueOnce(tracked).mockResolvedValueOnce(cancelled).mockResolvedValueOnce(page(cancelled));
+    fireEvent.click(screen.getByRole('button', { name: 'Close order' }));
+    await screen.findByText('DPD pickup · Cancelled');
+    expect(screen.queryByRole('region', { name: 'Shipping' })).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/admin/orders/1/shipping/track')).toEqual([
+      ['/admin/orders/1/shipping/track', { method: 'POST' }], ['/admin/orders/1/shipping/track', { method: 'POST' }],
+    ]);
+  });
+
+  it.each(['fulfilment_method', 'fulfillment_method'])('lets staff change only the order status on a collection (%s)', async (methodKey) => {
+    const record = { ...pickupOrder(null), shipping_metadata: { [methodKey]: 'click_collect' } };
+    await open(record);
+    const statuses = within(screen.getByRole('region', { name: 'Order & payment' }));
+    const select = statuses.getByRole('combobox', { name: 'Order Status' });
+    expect(statuses.getAllByRole('combobox')).toEqual([select]);
+    expect(statuses.getByText('Paid')).toBeVisible();
+    expect(within(select).queryByRole('option', { name: 'Shipped' })).toBeNull();
+    const updated = { ...record, status: 'ready_for_collection' };
+    fetchMock.mockResolvedValueOnce(updated).mockResolvedValueOnce(page(updated));
+    fireEvent.change(select, { target: { value: 'ready_for_collection' } });
+    await waitFor(() => expect(select).toHaveValue('ready_for_collection'));
+    expect(fetchMock).toHaveBeenCalledWith('/admin/orders/1', { method: 'PUT', body: JSON.stringify({ status: 'ready_for_collection' }) });
+    expect(statuses.getByText('Paid')).toBeVisible();
+  });
+
+  it('records a pending bank refund through its own action', async () => {
+    const record = { ...pickupOrder(null), status: 'cancelled', payment_method: 'direct bank transfer', payment_status: 'manual_refund_pending' };
+    await open(record);
+    const statuses = within(screen.getByRole('region', { name: 'Order & payment' }));
+    expect(statuses.queryByRole('combobox')).toBeNull();
+    const updated = { ...record, payment_status: 'refunded' };
+    fetchMock.mockResolvedValueOnce(updated).mockResolvedValueOnce(page(updated));
+    fireEvent.click(statuses.getByRole('button', { name: 'Confirm bank refund sent' }));
+    expect(await statuses.findByText('Refunded')).toBeVisible();
+    expect(statuses.queryByRole('button', { name: 'Confirm bank refund sent' })).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith('/admin/orders/1/confirm-bank-refund', { method: 'POST' });
+  });
+
+  it('preserves carrier tracking when an older order has no primary number', async () => {
+    const record = {
+      ...pickupOrder(null), tracking_number: null,
+      shipping_metadata: { shipments: [{ carrier: 'DPD', tracking_number: 'CARRIER-ONLY' }] },
+    };
+    await open(record, record);
+    const shipping = within(screen.getByRole('region', { name: 'Shipping' }));
+    expect(shipping.getByText('CARRIER-ONLY')).toBeVisible();
+    expect(shipping.queryByRole('textbox')).toBeNull();
+  });
+
+  it.each([false, true])('requires a usable label before queuing a DPD order (voided label: %s)', async (voided) => {
+    const warning = 'Create the shipping label for every DPD parcel before marking this order ready for pickup.';
+    const record = {
+      ...pickupOrder(voided ? { status: 'ready' } : null), dpd_ready_warning: warning,
+      shipping_metadata: { shipments: voided ? [{ provider: 'dpd', status: 'voided', shipment_id: 'old', label_path: 'old.txt' }] : [] },
+    };
+    await open(record);
+    const shipping = within(screen.getByRole('region', { name: 'Shipping' }));
+    expect(shipping.getByText('Shipping status').nextElementSibling).toHaveTextContent(voided ? 'Cancelled' : '—');
+    expect(shipping.getByText('Shipping label required')).toBeVisible();
+    expect(screen.getByText('DPD pickup · Shipping label required')).toBeVisible();
+    expect(shipping.queryByRole('button', { name: 'Download shipping label' })).toBeNull();
+    fireEvent.click(shipping.getByRole('button', { name: 'Mark ready for pickup' }));
+    expect(shipping.getByRole('alert')).toHaveTextContent(warning);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const labelled = {
+      ...pickupOrder(null, true), dpd_ready_warning: null, tracking_number: 'DPD-NEW', shipping_shipment_id: 'new',
+      shipping_metadata: { shipments: [{ provider: 'dpd', status: 'pre_transit', shipment_id: 'new', tracking_number: 'DPD-NEW', label_path: 'shipping/labels/new.txt' }] },
+    };
+    const ready = { ...labelled, can_mark_dpd_ready: false, dpd_pickup: { status: 'ready' as const } };
+    fetchMock.mockResolvedValueOnce(labelled).mockResolvedValueOnce(labelled).mockResolvedValueOnce(page(labelled))
+      .mockResolvedValueOnce({ order: ready }).mockResolvedValueOnce(page(ready));
+    fireEvent.click(shipping.getByRole('button', { name: 'Create shipping label' }));
+    expect(await shipping.findByRole('button', { name: 'Download shipping label' })).toBeVisible();
+    expect(shipping.queryByRole('button', { name: 'Create shipping label' })).toBeNull();
+    await waitFor(() => expect(shipping.getByRole('button', { name: 'Mark ready for pickup' })).toBeEnabled());
+    expect(within(shipping.getByRole('region', { name: 'DPD pickup' })).getByRole('status')).toHaveTextContent('Awaiting readiness');
+    expect(screen.getByText('DPD pickup · Awaiting readiness')).toBeVisible();
+    expect(shipping.queryByRole('alert')).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/pickup/ready'))).toBe(false);
+    fireEvent.click(shipping.getByRole('button', { name: 'Mark ready for pickup' }));
+    await screen.findByText('DPD pickup · Ready for booking');
+    expect(fetchMock).toHaveBeenCalledWith('/admin/orders/1/shipping/pickup/ready', { method: 'POST' });
+  });
+
+  it.each([false, true])('keeps label creation available until both planned parcels have labels (second shipment recorded: %s)', async (secondRecorded) => {
+    const first = { parcel_reference: 'parcel_1', label_path: 'shipping/labels/first.txt' };
+    const second = { parcel_reference: 'parcel_2' };
+    const record = {
+      ...pickupOrder(null), shipping_label_url: 'https://carrier.example/first.pdf',
+      shipping_metadata: {
+        selected_delivery_option: { parcel_summary: { parcel_count: 2 } },
+        shipments: secondRecorded ? [first, second] : [first],
+      },
+    };
+    await open(record);
+    const shipping = within(screen.getByRole('region', { name: 'Shipping' }));
+    expect(shipping.getByRole('button', { name: 'Download shipping label' })).toBeVisible();
+    const complete = {
+      ...record,
+      shipping_metadata: {
+        ...record.shipping_metadata,
+        shipments: [first, { ...second, label_url: 'https://carrier.example/second.pdf' }],
+      },
+    };
+    fetchMock.mockResolvedValueOnce(complete).mockResolvedValueOnce(page(complete));
+    fireEvent.click(shipping.getByRole('button', { name: 'Create shipping label' }));
+    await waitFor(() => expect(shipping.queryByRole('button', { name: 'Create shipping label' })).toBeNull());
+    expect(within(shipping.getByRole('article', { name: 'Parcel 2' })).getByRole('link')).toHaveAttribute('href', '/api/admin/orders/1/shipping/label/download?shipment=1');
+  });
+
+  it('shares an in-flight tracking request when closing and cannot reopen the closed order', async () => {
+    const record = { ...pickupOrder(null), shipping_shipment_id: 'parcel-1', tracking_number: 'DPD123' };
+    let finish!: (response: typeof record) => void;
+    const pending = new Promise<typeof record>(resolve => { finish = resolve; });
+    await open(record, pending);
+    expect(screen.getByText('Updating carrier tracking…')).toBeVisible();
+    fetchMock.mockResolvedValueOnce(record).mockResolvedValueOnce(page(record));
+    fireEvent.click(screen.getByRole('button', { name: 'Close order' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    finish(record);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5));
+    expect(screen.queryByRole('heading', { name: 'Order #ORDER-1' })).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/shipping/track'))).toHaveLength(1);
+  });
+
+  it('marks an eligible order ready for the daily run and removes it from the queue before booking', async () => {
+    const eligible = { ...pickupOrder(null, true), shipping_label_url: 'https://carrier.example/legacy.pdf' };
+    await open(eligible);
+    const ready = pickupOrder({ status: 'ready' });
+    const removed = pickupOrder(null, true);
+    fetchMock.mockResolvedValueOnce({ order: ready }).mockResolvedValueOnce(page(ready))
+      .mockResolvedValueOnce({ order: removed }).mockResolvedValueOnce(page(removed));
+    expect(screen.getByText(/daily at 1:55 pm UK time/)).toBeVisible();
+    const shippingActions = within(screen.getByRole('group', { name: 'Shipping actions' }));
+    expect(shippingActions.queryByRole('button', { name: 'Create shipping label' })).toBeNull();
+    expectLabelDownload('/api/admin/orders/1/shipping/label/download');
+    const markReady = shippingActions.getByRole('button', { name: 'Mark ready for pickup' });
+    expect(screen.getAllByRole('button', { name: 'Mark ready for pickup' })).toEqual([markReady]);
+    fireEvent.click(markReady);
+    await screen.findByText('DPD pickup · Ready for booking');
+    expect(fetchMock).toHaveBeenCalledWith('/admin/orders/1/shipping/pickup/ready', { method: 'POST' });
+    expect(screen.getByText('Cancelling now removes this order from the pickup queue.')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel pickup' }));
+    await screen.findByText('DPD pickup · Awaiting readiness');
+    expect(fetchMock).toHaveBeenCalledWith('/admin/orders/1/shipping/pickup/cancel', {
+      method: 'POST', body: JSON.stringify({ expected_status: 'ready', reference: null }),
+    });
+    expect(shippingActions.getByRole('button', { name: 'Mark ready for pickup' })).toBeEnabled();
+  });
+
+  it('confirms cancellation of the entire shared pickup and refreshes the other orders', async () => {
+    const record = pickupOrder({ status: 'booked', reference: 'COLL-17', collection_date: '2026-12-11', order_count: 2, parcel_count: 3 });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await open(record);
+    const panel = within(screen.getByRole('region', { name: 'DPD pickup' }));
+    expect(panel.getByText('3 parcels')).toBeVisible();
+    expect(panel.getByText('2 orders')).toBeVisible();
+    expect(panel.getByText('Collection date: 2026-12-11')).toBeVisible();
+    fireEvent.click(panel.getByRole('button', { name: 'Cancel pickup' }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/COLL-17 for all 2 orders.*Other eligible orders will return to the pickup queue/));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const cancelled = pickupOrder({ status: 'cancelled', reference: 'COLL-17' }, true);
+    fetchMock.mockResolvedValueOnce({ order: cancelled }).mockResolvedValueOnce(page(cancelled, pickupOrder({ status: 'ready' }, false, 2)));
+    fireEvent.click(panel.getByRole('button', { name: 'Cancel pickup' }));
+    await screen.findByText('DPD pickup · Ready for booking');
+    expect(panel.getByText('Cancelled')).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledWith('/admin/orders/1/shipping/pickup/cancel', {
+      method: 'POST', body: JSON.stringify({ expected_status: 'booked', reference: 'COLL-17' }),
+    });
+  });
+
+  it('locks stale actions after an uncertain result and can reload status without another mutation', async () => {
+    await open(pickupOrder({ status: 'ready' }));
+    const review = pickupOrder({ status: 'needs_review', error: 'DPD confirmation pending.' });
+    fetchMock.mockRejectedValueOnce(new Error('Connection lost')).mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValueOnce(page(review)).mockResolvedValueOnce(review).mockResolvedValueOnce(page(review)).mockResolvedValueOnce(review);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel pickup' }));
+    await screen.findByText('Status unavailable');
+    expect(screen.queryByRole('button', { name: 'Cancel pickup' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Refresh pickup status/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close order' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(7));
+    fireEvent.click(screen.getByRole('button', { name: 'View order ORDER-1' }));
+    await screen.findByText('Check the pickup in your DPD account before making another request.');
+    expect(screen.getByText('DPD confirmation pending.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Cancel pickup' })).toBeNull();
+    expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('refreshes a queue removal that raced with booking and asks before cancelling the booked pickup', async () => {
+    await open(pickupOrder({ status: 'ready' }));
+    const booked = pickupOrder({ status: 'booked', reference: 'COLL-18', order_count: 4 });
+    fetchMock.mockRejectedValueOnce(new Error('Pickup status changed.')).mockResolvedValueOnce(booked).mockResolvedValueOnce(page(booked));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel pickup' }));
+    await screen.findByText('DPD pickup · Booked');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel pickup' }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('COLL-18 for all 4 orders'));
+    expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('rechecks eligibility after a label response omits the admin pickup fields', async () => {
+    await open(pickupOrder(null));
+    expect(screen.queryByRole('button', { name: 'Mark ready for pickup' })).toBeNull();
+    const eligible = pickupOrder(null, true);
+    fetchMock.mockResolvedValueOnce(order(1, 'Warehouse buyer')).mockResolvedValueOnce(eligible).mockResolvedValueOnce(page(eligible));
+    fireEvent.click(screen.getByRole('button', { name: 'Create shipping label' }));
+    await screen.findByRole('button', { name: 'Mark ready for pickup' });
+    expect(fetchMock.mock.calls.filter(([path]) => path === '/admin/orders/1')).toHaveLength(2);
   });
 });

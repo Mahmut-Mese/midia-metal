@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\AdminOrderResource;
 use App\Models\Order;
 use App\Services\CustomerOrderRequestNotificationService;
 use App\Services\CustomerOrderStatusNotificationService;
@@ -10,7 +11,9 @@ use App\Services\StripeGateway;
 use App\Services\StripeRefundAccounting;
 use App\Shipping\ShippingManager;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 use Stripe\Exception\ApiErrorException;
 
 class OrderController extends Controller
@@ -23,7 +26,7 @@ class OrderController extends Controller
 
     public function index(Request $request)
     {
-        $query = Order::with('items')->withCount([
+        $query = Order::with(['items', ...AdminOrderResource::pickupRelations()])->withCount([
             'customerRequests',
             'customerRequests as unread_customer_requests_count' => fn ($customerRequestsQuery) => $customerRequestsQuery->where('read', false),
         ]);
@@ -40,53 +43,78 @@ class OrderController extends Controller
             $query->where('status', $request->status);
         }
 
-        return response()->json($query->latest()->orderByDesc('id')->paginate(15));
+        $orders = $query->latest()->orderByDesc('id')->paginate(15);
+
+        return response()->json($orders->through(fn ($order) => new AdminOrderResource($order)));
     }
 
     public function show(Order $order)
     {
-        return response()->json($order->load(['items', 'customerRequests']));
+        return new AdminOrderResource($order->load(['items', 'customerRequests']));
     }
 
     public function update(Request $request, Order $order)
     {
-        $validated = $request->validate([
-            'status' => 'nullable|in:pending,processing,shipped,delivered,ready_for_collection,collected,cancelled',
-            'payment_status' => 'nullable|in:pending,paid,failed,refund_pending,manual_refund_pending,refunded,partially_refunded,refund_failed',
-            'notes' => 'nullable|string',
-            'tracking_number' => 'nullable|string|max:255',
-        ]);
-        $previousOrderStatus = $order->status;
-        $previousPaymentStatus = $order->payment_status;
-        $order->update($validated);
+        [$order, $previousOrderStatus] = DB::transaction(function () use ($request, $order) {
+            $order = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $validated = $request->validate([
+                'status' => $order->isClickAndCollect() ? 'sometimes|required|in:pending,processing,ready_for_collection,collected,cancelled' : 'missing',
+                'payment_status' => 'missing',
+                'notes' => 'nullable|string',
+                'tracking_number' => 'missing',
+            ], [
+                'status.missing' => 'Delivery order status is updated automatically.',
+                'payment_status.missing' => 'Payments and refunds update the payment status.',
+            ]);
+            $previousStatus = $order->status;
+            $order->update($validated);
 
-        if (isset($validated['status']) && $validated['status'] !== $previousOrderStatus) {
+            return [$order, $previousStatus];
+        }, 3);
+
+        if ($order->status !== $previousOrderStatus) {
             $this->orderStatusNotifications->send($order, $previousOrderStatus);
         }
 
-        if (isset($validated['payment_status']) && $validated['payment_status'] !== $previousPaymentStatus) {
-            $event = match ($validated['payment_status']) {
-                'refund_pending' => 'refund_processing',
-                'manual_refund_pending' => 'manual_refund_pending',
-                'refunded' => 'refund_completed',
-                'partially_refunded' => 'partial_refund_completed',
-                'refund_failed' => 'refund_failed',
-                default => null,
-            };
+        return new AdminOrderResource($order->load(['items', 'customerRequests']));
+    }
 
-            if ($event) {
-                $this->orderRequestNotifications->sendLatestForOrder($order, $event);
+    public function confirmBankRefund(Order $order)
+    {
+        $order = DB::transaction(function () use ($order) {
+            $order = Order::query()->lockForUpdate()->findOrFail($order->id);
+            if (! $order->isManualBankTransfer() || ! in_array($order->payment_status, ['manual_refund_pending', 'refunded'], true)) {
+                throw ValidationException::withMessages(['payment_status' => 'This order has no bank refund awaiting confirmation.']);
             }
+            if ($order->payment_status === 'manual_refund_pending') {
+                $order->update(['payment_status' => 'refunded']);
+            }
+
+            return $order;
+        }, 3);
+
+        if ($order->wasChanged('payment_status')) {
+            $this->orderRequestNotifications->sendLatestForOrder($order, 'refund_completed');
         }
 
-        return response()->json($order->load(['items', 'customerRequests']));
+        return new AdminOrderResource($order->load(['items', 'customerRequests']));
     }
 
     public function destroy(Order $order)
     {
-        $order->delete();
+        return DB::transaction(function () use ($order) {
+            $order = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $entry = $order->dpdPickupOrder()->lockForUpdate()->first();
+            $pastDelivery = $entry?->status === 'booked' && $order->status === 'delivered'
+                && $entry->pickup?->collection_date !== null
+                && $entry->pickup->collection_date->toDateString() < now('Europe/London')->toDateString();
+            if ($entry && in_array($entry->status, ['booking', 'booked', 'cancelling', 'needs_review'], true) && ! $pastDelivery) {
+                return response()->json(['message' => 'Resolve the DPD collection before deleting this order.'], 409);
+            }
+            $order->delete();
 
-        return response()->json(['message' => 'Order deleted']);
+            return response()->json(['message' => 'Order deleted']);
+        }, 3);
     }
 
     public function refund(Request $request, Order $order, StripeGateway $gateway, StripeRefundAccounting $refundAccounting)
@@ -148,7 +176,7 @@ class OrderController extends Controller
 
                 return response()->json([
                     'message' => 'Refund processed successfully.',
-                    'order' => $order->fresh()->load(['items', 'customerRequests']),
+                    'order' => new AdminOrderResource($order->fresh(['items', 'customerRequests'])),
                 ]);
             }
 

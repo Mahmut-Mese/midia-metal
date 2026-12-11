@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch, getResolvedApiUrl } from "@/lib/api";
 import { toast } from "sonner";
-import { Download, Eye, MapPin, RefreshCcw, RotateCcw, Truck, X, XCircle } from "lucide-react";
+import { Download, Eye, MapPin, PackageCheck, RefreshCcw, RotateCcw, Tag, Truck, X, XCircle } from "lucide-react";
 import { SortableTableHeader, sortRows, useTableSort } from "@/components/admin/SortableTableHeader";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import CarrierShipments from "@/components/admin/CarrierShipments";
-import type { CarrierShipment } from "@/types/order";
+import CarrierShipments, { carrierDisplayName, shippingStatusLabel } from "@/components/admin/CarrierShipments";
+import DpdPickupControls, { dpdPickupStatus } from "@/components/admin/DpdPickupControls";
+import type { CarrierShipment, DpdPickup } from "@/types/order";
+
+type AdminOrder = Record<string, any> & { dpd_pickup?: DpdPickup | null; can_mark_dpd_ready?: boolean; dpd_ready_warning?: string | null };
+
+const shippingButton = "h-auto min-h-10 min-w-0 whitespace-normal rounded-lg font-semibold";
+const primaryShippingButton = `${shippingButton} bg-[#10275c] text-white hover:bg-[#1b3879]`;
+const secondaryShippingButton = `${shippingButton} border-slate-300 bg-white text-[#10275c] hover:bg-slate-50 hover:text-[#10275c]`;
 
 const getRequestTypeLabel = (requestType?: string) =>
   requestType === "cancel" ? "Cancel order" : "Cancel & refund";
@@ -25,37 +33,31 @@ const getPaymentStatusBadgeClass = (paymentStatus?: string) => {
 };
 
 const getPaymentStatusLabel = (paymentStatus?: string) =>
-  paymentStatus === "manual_refund_pending" ? "Manual Refund Pending" : paymentStatus || "pending";
+  (paymentStatus || "pending").split("_").map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 
 const isBankTransferPayment = (paymentMethod?: string) =>
   ["bank_transfer", "direct bank transfer"].includes(String(paymentMethod || "").trim().toLowerCase());
 
-const getFulfilmentMethod = (order?: any): "delivery" | "click_collect" =>
-  (order?.shipping_metadata?.fulfilment_method === "click_collect"
-    || order?.shipping_metadata?.fulfillment_method === "click_collect")
+const getFulfilmentMethod = (order?: AdminOrder | null): "delivery" | "click_collect" =>
+  (order?.shipping_metadata?.fulfilment_method ?? order?.shipping_metadata?.fulfillment_method) === "click_collect"
     ? "click_collect"
     : "delivery";
 
-const getOrderStatusOptions = (order?: any) => {
-  const options = getFulfilmentMethod(order) === "click_collect"
-    ? [
-      { value: "pending", label: "Pending" },
-      { value: "processing", label: "Processing" },
-      { value: "ready_for_collection", label: "Ready for Collection" },
-      { value: "collected", label: "Collected" },
-      { value: "cancelled", label: "Cancelled" },
-    ]
-  : [
-      { value: "pending", label: "Pending" },
-      { value: "processing", label: "Processing" },
-      { value: "shipped", label: "Shipped" },
-      { value: "delivered", label: "Delivered" },
-      { value: "cancelled", label: "Cancelled" },
-    ];
-  if (order?.status && !options.some(({ value }) => value === order.status)) {
-    options.push({ value: order.status, label: `${getOrderStatusLabel(order.status)} (current)` });
-  }
-  return options;
+const hasTrackableShipment = (order: AdminOrder) => {
+  if (getFulfilmentMethod(order) !== "delivery") return false;
+  const shipments: CarrierShipment[] = order.shipping_metadata?.shipments ?? [];
+  return shipments.length
+    ? shipments.some(shipment => shipment.status !== "voided" && (shipment.tracking_number || shipment.shipment_id))
+    : order.shipping_status !== "voided" && Boolean(order.shipping_shipment_id || order.tracking_number);
+};
+
+const collectionStatuses = ["pending", "processing", "ready_for_collection", "collected", "cancelled"];
+
+const getOrderStatusBadgeClass = (status?: string) => {
+  if (status === "delivered" || status === "collected") return "bg-green-100 text-green-800";
+  if (status === "shipped" || status === "ready_for_collection") return "bg-blue-100 text-blue-800";
+  if (status === "cancelled") return "bg-red-100 text-red-800";
+  return "bg-yellow-100 text-yellow-800";
 };
 
 const getOrderStatusLabel = (status?: string) => ({
@@ -69,19 +71,23 @@ const getOrderStatusLabel = (status?: string) => ({
 }[status || ""] || status || "Pending");
 
 export default function AdminOrders() {
-  type AdminOrder = Record<string, any>;
-
-  const [orders, setOrders] = useState<any[]>([]);
+  const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [loading, setLoading] = useState(true);
-  const [viewingOrder, setViewingOrder] = useState<any>(null);
+  const [viewingOrder, setViewingOrder] = useState<AdminOrder | null>(null);
+  const [savingCollectionStatus, setSavingCollectionStatus] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState({ last_page: 1, total: 0 });
   const [loadError, setLoadError] = useState(false);
   const requestSequence = useRef(0);
+  const modalVisit = useRef(0);
+  const carrierRequests = useRef(new Map<number, Promise<AdminOrder>>());
+  const [trackingSync, setTrackingSync] = useState<"updating" | "failed" | null>(null);
+  const [showReadyWarning, setShowReadyWarning] = useState(false);
   const { sort, toggleSort } = useTableSort("created_at", "desc");
-  const [shippingBusy, setShippingBusy] = useState<"label" | "retrieve" | "track" | "void" | null>(null);
+  const [shippingBusy, setShippingBusy] = useState<"label" | "retrieve" | "void" | "pickup" | null>(null);
+  const [pickupNeedsRefresh, setPickupNeedsRefresh] = useState<number | null>(null);
   const [refunding, setRefunding] = useState(false);
   const [bankRefundRequest, setBankRefundRequest] = useState<any>(null);
   const [bankRefundAcknowledged, setBankRefundAcknowledged] = useState(false);
@@ -113,74 +119,149 @@ export default function AdminOrders() {
     return () => { clearTimeout(timer); requestSequence.current += 1; };
   }, [loadOrders]);
 
-  const openOrder = async (orderId: number) => {
+  const refreshCarrierTracking = (orderId: number) => {
+    const pending = carrierRequests.current.get(orderId);
+    if (pending) return pending;
+    const request = apiFetch<AdminOrder>(`/admin/orders/${orderId}/shipping/track`, { method: "POST" })
+      .finally(() => carrierRequests.current.delete(orderId));
+    carrierRequests.current.set(orderId, request);
+    return request;
+  };
+
+  const syncOrderModal = async (orderId: number, open: boolean) => {
+    const visit = ++modalVisit.current;
+    const listRequest = requestSequence.current;
+    setTrackingSync(null);
+    setPickupNeedsRefresh(null);
+    setShowReadyWarning(false);
+    if (!open) setViewingOrder(null);
     try {
       const order = await apiFetch<AdminOrder>(`/admin/orders/${orderId}`);
-      setViewingOrder(order);
+      const track = hasTrackableShipment(order);
+      if (open && modalVisit.current === visit) {
+        setViewingOrder(order);
+        setTrackingSync(track ? "updating" : null);
+      }
+      let latest = order;
+      if (track) {
+        try {
+          latest = { ...order, ...await refreshCarrierTracking(orderId) };
+          if (open && modalVisit.current === visit) {
+            setViewingOrder(current => current === order ? latest : current);
+            setTrackingSync(null);
+          }
+        } catch {
+          if (modalVisit.current === visit) {
+            if (open) setTrackingSync("failed");
+            else toast.warning("Carrier tracking is unavailable. Showing the last saved status.");
+          }
+        }
+      }
+      if (open && modalVisit.current === visit && listRequest === requestSequence.current) {
+        setOrders(rows => rows.map(row => row.id === orderId ? { ...row, ...latest } : row));
+      }
     } catch {
-      toast.error("Failed to load order details");
+      if (open && modalVisit.current === visit) toast.error("Failed to load order details");
+    } finally {
+      if (!open && listRequest === requestSequence.current) await loadOrders();
     }
   };
 
-  const updateOrder = async (id: number, payload: Record<string, any>, successMessage: string, errorMessage: string) => {
+  const applyOrderResponse = async (updated: AdminOrder) => {
+    let order = updated;
+    let needsRefresh = false;
+    if (!("dpd_pickup" in updated) || typeof updated.can_mark_dpd_ready !== "boolean") {
+      try {
+        order = await apiFetch<AdminOrder>(`/admin/orders/${updated.id}`);
+      } catch {
+        needsRefresh = true;
+      }
+    }
+    setPickupNeedsRefresh(current => needsRefresh ? updated.id : current === updated.id ? null : current);
+    setViewingOrder(current => current?.id === order.id ? { ...current, ...order } : current);
+  };
+
+  const handlePickup = async (action: "ready" | "cancel") => {
+    if (!viewingOrder || shippingBusy) return;
+    if (action === "ready" && (!viewingOrder.can_mark_dpd_ready || viewingOrder.dpd_ready_warning)) {
+      setShowReadyWarning(true);
+      return;
+    }
+    const { id, dpd_pickup: pickup } = viewingOrder;
+    if (action === "cancel" && pickup?.status === "booked") {
+      const scope = pickup.order_count === 1 ? "this order" : pickup.order_count ? `all ${pickup.order_count} orders` : "all orders in this pickup";
+      const reference = pickup.reference ? ` ${pickup.reference}` : "";
+      const requeue = pickup.order_count === 1 ? "" : " Other eligible orders will return to the pickup queue.";
+      if (!window.confirm(`Cancel DPD pickup${reference} for ${scope}?${requeue}`)) return;
+    }
+
+    const refreshDetails = async () => {
+      const updated = await apiFetch<AdminOrder>(`/admin/orders/${id}`);
+      setViewingOrder(current => current?.id === id ? updated : current);
+      setPickupNeedsRefresh(previous => previous === id ? null : previous);
+    };
+    setShippingBusy("pickup");
     try {
-      const updated = await apiFetch<AdminOrder>(`/admin/orders/${id}`, {
-        method: "PUT",
-        body: JSON.stringify(payload),
-      });
-      setViewingOrder(updated);
+      const options: RequestInit = { method: "POST" };
+      if (action === "cancel") {
+        options.body = JSON.stringify({ expected_status: pickup?.status, reference: pickup?.reference ?? null });
+      }
+      const { order } = await apiFetch<{ order: AdminOrder }>(`/admin/orders/${id}/shipping/pickup/${action}`, options);
+      await applyOrderResponse(order);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update DPD pickup status.");
+      setPickupNeedsRefresh(id);
+      try { await refreshDetails(); } catch { /* Reopening the modal retries the read. */ }
+    } finally {
       await loadOrders();
-      toast.success(successMessage);
-    } catch {
-      toast.error(errorMessage);
+      setShippingBusy(null);
+    }
+  };
+
+  const updateCollectionStatus = async (status: string) => {
+    if (!viewingOrder || savingCollectionStatus || getFulfilmentMethod(viewingOrder) !== "click_collect") return;
+    setSavingCollectionStatus(true);
+    try {
+      const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ status }),
+      });
+      await applyOrderResponse(updated);
+      await loadOrders();
+      toast.success("Order status updated");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to update order status");
+    } finally {
+      setSavingCollectionStatus(false);
     }
   };
 
   const handleCreateShippingLabel = async () => {
     if (!viewingOrder) return;
 
+    const visit = modalVisit.current;
+    setShowReadyWarning(false);
     setShippingBusy("label");
     try {
       const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}/shipping/label`, {
         method: "POST",
-        body: JSON.stringify({ tracking_number: (viewingOrder.tracking_number || "").trim() || undefined }),
       });
-      setViewingOrder(updated);
-      await loadOrders();
-      toast.success("Shipping label created");
-      // Auto-refresh tracking after label creation
-      setShippingBusy("track");
-      try {
-        const tracked = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}/shipping/track`, {
-          method: "POST",
-          body: JSON.stringify({ tracking_number: (updated.tracking_number || "").trim() || undefined }),
-        });
-        setViewingOrder(tracked);
-        await loadOrders();
-      } catch {
-        // non-fatal: tracking refresh failure after label creation
+      await applyOrderResponse(updated);
+      if (updated.dpd_ready_warning) {
+        toast.warning(updated.dpd_ready_warning);
+      } else {
+        toast.success("Shipping label created");
       }
+      if (hasTrackableShipment(updated)) {
+        try {
+          await applyOrderResponse(await refreshCarrierTracking(updated.id));
+        } catch {
+          if (modalVisit.current === visit) setTrackingSync("failed");
+        }
+      }
+      await loadOrders();
     } catch (error: any) {
       toast.error(error?.message || "Failed to create shipping label");
-    } finally {
-      setShippingBusy(null);
-    }
-  };
-
-  const handleRefreshTracking = async () => {
-    if (!viewingOrder) return;
-
-    setShippingBusy("track");
-    try {
-      const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}/shipping/track`, {
-        method: "POST",
-        body: JSON.stringify({ tracking_number: (viewingOrder.tracking_number || "").trim() || undefined }),
-      });
-      setViewingOrder(updated);
-      await loadOrders();
-      toast.success("Tracking updated");
-    } catch (error: any) {
-      toast.error(error?.message || "Failed to refresh tracking");
     } finally {
       setShippingBusy(null);
     }
@@ -189,7 +270,7 @@ export default function AdminOrders() {
   const handleVoidShipment = async () => {
     if (!viewingOrder) return;
     const simulated = viewingOrder.shipping_metadata?.mode === "mock";
-    if (!window.confirm(simulated ? "Cancel these simulated shipments?" : "Request cancellation of this order's FedEx shipments? Customer payments are handled separately.")) return;
+    if (!window.confirm(simulated ? "Cancel the shipment for this order, including all its parcels?" : "Request cancellation of this order's FedEx shipments? Customer payments are handled separately.")) return;
 
     setShippingBusy("void");
     try {
@@ -197,11 +278,11 @@ export default function AdminOrders() {
         method: "POST",
         body: JSON.stringify(simulated ? {} : { carrier: "fedex" }),
       });
-      setViewingOrder(updated);
+      await applyOrderResponse(updated);
       await loadOrders();
-      toast.success(simulated ? "Simulated shipments cancelled" : "FedEx cancellation confirmed");
+      toast.success(simulated ? "Shipment cancelled" : "FedEx cancellation confirmed");
     } catch (error: any) {
-      toast.error(error?.message || "Failed to cancel label");
+      toast.error(error?.message || "Failed to cancel shipment");
     } finally {
       setShippingBusy(null);
     }
@@ -212,29 +293,13 @@ export default function AdminOrders() {
     setShippingBusy("retrieve");
     try {
       const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}/shipping/palletways/labels`, { method: "POST" });
-      setViewingOrder(updated);
+      await applyOrderResponse(updated);
       await loadOrders();
       toast.success("Palletways labels retrieved. Open and check each PDF before printing.");
     } catch (error: any) {
       toast.error(error?.message || "Failed to retrieve Palletways labels");
     } finally {
       setShippingBusy(null);
-    }
-  };
-
-  const handleSaveTracking = async () => {
-    if (!viewingOrder) return;
-
-    try {
-      const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ tracking_number: (viewingOrder.tracking_number || "").trim() }),
-      });
-      setViewingOrder(updated);
-      await loadOrders();
-      toast.success("Tracking number saved");
-    } catch {
-      toast.error("Failed to save tracking number");
     }
   };
 
@@ -248,11 +313,26 @@ export default function AdminOrders() {
         method: "POST",
         body: amount ? JSON.stringify({ amount }) : undefined,
       });
-      setViewingOrder(res.order);
+      await applyOrderResponse(res.order);
       await loadOrders();
       toast.success(res.message || "Refund processed successfully");
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : "Failed to process refund");
+    } finally {
+      setRefunding(false);
+    }
+  };
+
+  const confirmBankRefund = async () => {
+    if (!viewingOrder || refunding) return;
+    setRefunding(true);
+    try {
+      const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}/confirm-bank-refund`, { method: "POST" });
+      await applyOrderResponse(updated);
+      await loadOrders();
+      toast.success("Bank refund recorded");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to record bank refund");
     } finally {
       setRefunding(false);
     }
@@ -282,7 +362,7 @@ export default function AdminOrders() {
       });
 
       const updatedOrder = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}`);
-      setViewingOrder(updatedOrder);
+      setViewingOrder(current => current?.id === updatedOrder.id ? updatedOrder : current);
       await loadOrders();
       toast.success(requestStatus === "approved" ? "Cancellation request approved" : "Cancellation request rejected");
       if (requiresManualRefundAcknowledgement) {
@@ -300,12 +380,46 @@ export default function AdminOrders() {
 
   const currentFulfilmentMethod = getFulfilmentMethod(viewingOrder);
   const isClickCollectOrder = currentFulfilmentMethod === "click_collect";
-  const hasShippingLabels = Boolean(viewingOrder?.shipping_label_url
-    || viewingOrder?.shipping_metadata?.shipments?.some((shipment: { label_path?: string; label_url?: string }) => shipment.label_path || shipment.label_url));
-  const hasShipments = Boolean(viewingOrder?.shipping_shipment_id || viewingOrder?.shipping_metadata?.shipments?.length);
-  const simulatedShipping = viewingOrder?.shipping_metadata?.mode === "mock";
-  const canCancelShipments = viewingOrder?.shipping_metadata?.shipments?.some((shipment: CarrierShipment) => shipment.status !== "voided" && (simulatedShipping || shipment.provider === "fedex"));
-  const canRetrievePalletwaysLabels = !simulatedShipping && viewingOrder?.shipping_metadata?.shipments?.some((shipment: CarrierShipment) => shipment.provider === "palletways" && shipment.shipment_id && shipment.status !== "voided");
+  const shippingMetadata = viewingOrder?.shipping_metadata;
+  const shipments: CarrierShipment[] = shippingMetadata?.shipments ?? [];
+  const singleShipment = shipments.length === 1 ? shipments[0] : undefined;
+  const shippingSummary = {
+    carrier: carrierDisplayName(viewingOrder?.shipping_carrier || singleShipment?.carrier || singleShipment?.provider),
+    service: viewingOrder?.shipping_service || singleShipment?.service,
+    status: viewingOrder?.shipping_status || singleShipment?.status || (singleShipment ? "pending" : undefined),
+    tracking_number: viewingOrder?.tracking_number || singleShipment?.tracking_number,
+  };
+  const trackingDetail = shippingMetadata?.tracking_detail;
+  const hasSeparateTracking = shipments.length > 1 || Boolean(singleShipment?.tracking_number && singleShipment.tracking_number !== shippingSummary.tracking_number);
+  const labelledShipments = shipments.filter(shipment => shipment.status !== "voided" && (shipment.label_path || shipment.label_url));
+  const primaryLabelShipment = labelledShipments[0];
+  const hasLegacyLabel = Boolean(viewingOrder?.shipping_label_url || shippingMetadata?.label_path)
+    && viewingOrder?.shipping_status !== "voided" && !shipments.some(shipment => shipment.status === "voided");
+  const labelledParcelCount = labelledShipments.length || (hasLegacyLabel ? 1 : 0);
+  const deliveryOption = shippingMetadata?.selected_delivery_option;
+  const expectedParcelCount = Math.max(
+    1, shipments.length,
+    (deliveryOption?.parcels ?? shippingMetadata?.parcels)?.length ?? 0,
+    (deliveryOption?.parcel_summary ?? shippingMetadata?.parcel_summary)?.parcel_count ?? 0,
+  );
+  const needsShippingLabel = labelledParcelCount < expectedParcelCount || Boolean(viewingOrder?.dpd_ready_warning);
+  const simulatedShipping = shippingMetadata?.mode === "mock";
+  const canMarkPickupReady = Boolean(viewingOrder?.can_mark_dpd_ready && !viewingOrder.dpd_ready_warning);
+  const showReadyAction = viewingOrder && pickupNeedsRefresh !== viewingOrder.id && (canMarkPickupReady || viewingOrder.dpd_ready_warning);
+  const shippingDisabled = shippingBusy !== null || trackingSync === "updating";
+  const canCancelShipments = shipments.some(shipment => shipment.status !== "voided" && (simulatedShipping || shipment.provider === "fedex"));
+  const canRetrievePalletwaysLabels = !simulatedShipping && shipments.some(shipment => shipment.provider === "palletways" && shipment.shipment_id && shipment.status !== "voided");
+
+  const handleDownloadShippingLabel = () => {
+    if (!viewingOrder) return;
+    const endpoint = `${getResolvedApiUrl()}/admin/orders/${viewingOrder.id}/shipping/label/download`;
+    const link = document.createElement("a");
+    link.href = primaryLabelShipment ? `${endpoint}?shipment=${shipments.indexOf(primaryLabelShipment)}` : endpoint;
+    link.download = "";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
 
   return (
     <div className="space-y-6">
@@ -403,9 +517,12 @@ export default function AdminOrders() {
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">£{order.total}</td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${["delivered", "collected"].includes(order.status) ? "bg-green-100 text-green-800" : ["shipped", "ready_for_collection"].includes(order.status) ? "bg-blue-100 text-blue-800" : order.status === "cancelled" ? "bg-red-100 text-red-800" : "bg-yellow-100 text-yellow-800"}`}>
+                    <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getOrderStatusBadgeClass(order.status)}`}>
                       {getOrderStatusLabel(order.status)}
                     </span>
+                    {(order.dpd_pickup || order.can_mark_dpd_ready || order.dpd_ready_warning) && (
+                      <p className="mt-1 text-xs text-gray-700">DPD pickup · {dpdPickupStatus(order.dpd_pickup, order.dpd_ready_warning)}</p>
+                    )}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getPaymentStatusBadgeClass(order.payment_status)}`}>
@@ -413,7 +530,7 @@ export default function AdminOrders() {
                     </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                    <button aria-label={`View order ${order.order_number}`} onClick={() => openOrder(order.id)} className="text-indigo-600 hover:text-indigo-900 mr-4">
+                    <button aria-label={`View order ${order.order_number}`} onClick={() => syncOrderModal(order.id, true)} className="text-indigo-600 hover:text-indigo-900 mr-4">
                       <Eye className="h-4 w-4" />
                     </button>
                   </td>
@@ -434,10 +551,10 @@ export default function AdminOrders() {
 
       {viewingOrder && (
         <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl mt-20 md:mt-0 max-h-[90vh] overflow-y-auto flex flex-col">
+          <div role="dialog" aria-modal="true" aria-labelledby="order-dialog-title" className="bg-white rounded-lg shadow-xl w-full max-w-4xl mt-20 md:mt-0 max-h-[90vh] overflow-y-auto flex flex-col">
             <div className="flex items-center justify-between p-6 border-b border-gray-100 sticky top-0 bg-white z-10 flex-shrink-0">
-              <h2 className="text-xl font-bold font-sans text-[#10275c]">Order #{viewingOrder.order_number}</h2>
-              <button onClick={() => setViewingOrder(null)} className="text-gray-400 hover:text-gray-500">
+              <h2 id="order-dialog-title" className="text-xl font-bold font-sans text-[#10275c]">Order #{viewingOrder.order_number}</h2>
+              <button type="button" aria-label="Close order" onClick={() => syncOrderModal(viewingOrder.id, false)} className="text-gray-400 hover:text-gray-500">
                 <X className="h-6 w-6" />
               </button>
             </div>
@@ -514,83 +631,67 @@ export default function AdminOrders() {
                   </dl>
                 </div>
 
-                <div>
-                  <h3 className="text-lg font-medium leading-6 text-gray-900 mb-4">Order Update</h3>
-                  <div className="space-y-4">
+                <section aria-labelledby="order-payment-heading" className="space-y-4">
+                  <h3 id="order-payment-heading" className="text-lg font-medium leading-6 text-gray-900">Order &amp; payment</h3>
+                  <dl className="flex flex-wrap items-start gap-x-8 gap-y-4">
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Order Status</label>
-                      <select
-                        value={viewingOrder.status}
-                        onChange={(e) => updateOrder(viewingOrder.id, { status: e.target.value }, "Order status updated", "Failed to update status")}
-                        className="block w-full rounded-md border-gray-300 py-2 pl-3 pr-10 text-base focus:border-indigo-500 focus:outline-none focus:ring-indigo-500 sm:text-sm border"
-                      >
-                        {getOrderStatusOptions(viewingOrder).map(({ value, label }) => (
-                          <option key={value} value={value}>{label}</option>
-                        ))}
-                      </select>
+                      <dt className="text-sm font-medium text-gray-600">
+                        {isClickCollectOrder ? <label htmlFor="collection-order-status">Order Status</label> : "Order Status"}
+                      </dt>
+                      <dd className="mt-1">
+                        {isClickCollectOrder ? (
+                          <select id="collection-order-status" value={viewingOrder.status} disabled={savingCollectionStatus}
+                            onChange={event => updateCollectionStatus(event.target.value)}
+                            className="block max-w-full rounded-md border border-gray-300 bg-white py-2 pl-3 pr-8 text-sm focus:border-indigo-500 focus:ring-indigo-500 disabled:opacity-60">
+                            {viewingOrder.status && !collectionStatuses.includes(viewingOrder.status) && (
+                              <option value={viewingOrder.status} disabled>{getOrderStatusLabel(viewingOrder.status)} (current)</option>
+                            )}
+                            {collectionStatuses.map(status => <option key={status} value={status}>{getOrderStatusLabel(status)}</option>)}
+                          </select>
+                        ) : (
+                          <span className={`inline-flex rounded-full px-2.5 py-1 text-sm font-semibold ${getOrderStatusBadgeClass(viewingOrder.status)}`}>
+                            {getOrderStatusLabel(viewingOrder.status)}
+                          </span>
+                        )}
+                      </dd>
                     </div>
-
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Payment Status</label>
-                      <div className="space-y-3">
-                        <select
-                          value={viewingOrder.payment_status ?? "pending"}
-                          onChange={(e) => updateOrder(viewingOrder.id, { payment_status: e.target.value }, "Payment status updated", "Failed to update payment status")}
-                          className="block w-full rounded-md border-gray-300 py-2 pl-3 pr-10 text-base focus:border-indigo-500 focus:outline-none focus:ring-indigo-500 sm:text-sm border"
-                        >
-                          <option value="pending">Pending</option>
-                          <option value="paid">Paid</option>
-                          <option value="refund_pending">Refund Pending</option>
-                          <option value="manual_refund_pending">Manual Refund Pending</option>
-                          <option value="failed">Failed</option>
-                          <option value="refund_failed">Refund Failed</option>
-                          <option value="refunded">Refunded</option>
-                          <option value="partially_refunded">Partially Refunded</option>
-                        </select>
-
-                        {viewingOrder.stripe_payment_intent_id && (viewingOrder.payment_status === "paid" || viewingOrder.payment_status === "partially_refunded") && (
-                          <div className="pt-2 border-t border-gray-100 flex flex-col gap-2">
-                            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Stripe Actions</p>
-                            <button
-                              type="button"
-                              onClick={() => handleRefund()}
-                              disabled={refunding}
-                              className="inline-flex items-center justify-center gap-2 rounded-md bg-red-50 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
-                            >
-                              {refunding ? <RefreshCcw className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
-                              Full Refund via Stripe
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const amt = prompt("Enter partial refund amount (£):");
-                                if (amt) handleRefund(parseFloat(amt));
-                              }}
-                              disabled={refunding}
-                              className="inline-flex items-center justify-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-                            >
-                              Partial Refund...
-                            </button>
-                          </div>
-                        )}
-
-                        {viewingOrder.stripe_receipt_url && (
-                          <div className="pt-2">
-                            <a
-                              href={viewingOrder.stripe_receipt_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-2 text-sm text-indigo-600 hover:text-indigo-800 font-medium"
-                            >
-                              <Eye className="w-4 h-4" />
-                              View Stripe Receipt
-                            </a>
-                          </div>
-                        )}
-                      </div>
+                      <dt className="text-sm font-medium text-gray-600">Payment Status</dt>
+                      <dd className="mt-1">
+                        <span className={`inline-flex rounded-full px-2.5 py-1 text-sm font-semibold ${getPaymentStatusBadgeClass(viewingOrder.payment_status)}`}>
+                          {getPaymentStatusLabel(viewingOrder.payment_status)}
+                        </span>
+                      </dd>
                     </div>
-                  </div>
-                </div>
+                  </dl>
+                  {viewingOrder.payment_status === "manual_refund_pending" && isBankTransferPayment(viewingOrder.payment_method) && !viewingOrder.stripe_payment_intent_id && (
+                    <Button type="button" variant="outline" onClick={confirmBankRefund} disabled={refunding}>Confirm bank refund sent</Button>
+                  )}
+                  {viewingOrder.stripe_payment_intent_id && (viewingOrder.payment_status === "paid" || viewingOrder.payment_status === "partially_refunded") && (
+                    <div className="pt-2 border-t border-gray-100 flex flex-col gap-2">
+                      <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Stripe Actions</p>
+                      <button type="button" onClick={() => handleRefund()} disabled={refunding}
+                        className="inline-flex items-center justify-center gap-2 rounded-md bg-red-50 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50">
+                        {refunding ? <RefreshCcw className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
+                        Full Refund via Stripe
+                      </button>
+                      <button type="button" disabled={refunding}
+                        onClick={() => {
+                          const amt = prompt("Enter partial refund amount (£):");
+                          if (amt) handleRefund(parseFloat(amt));
+                        }}
+                        className="inline-flex items-center justify-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                        Partial Refund...
+                      </button>
+                    </div>
+                  )}
+                  {viewingOrder.stripe_receipt_url && (
+                    <a href={viewingOrder.stripe_receipt_url} target="_blank" rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 text-sm text-indigo-600 hover:text-indigo-800 font-medium">
+                      <Eye className="w-4 h-4" />View Stripe Receipt
+                    </a>
+                  )}
+                </section>
               </div>
 
               {viewingOrder.bank_transfer_details && (
@@ -690,111 +791,115 @@ export default function AdminOrders() {
                   </p>
                 </section>
               ) : (
-                <section className="rounded-xl border border-[#cad4e4] bg-[#f8fafc] p-6 space-y-5">
-                  <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
-                    <div>
-                      <h3 className="text-lg font-semibold text-[#10275c] flex items-center gap-2">
-                        <Truck className="w-5 h-5 text-[#eb5c10]" />
-                        Shipping
-                      </h3>
-                      <p className="mt-1 text-sm text-gray-600">
-                        Provider: <strong>{!viewingOrder.shipping_provider || viewingOrder.shipping_provider === "direct_carriers" ? "DPD / Palletways / FedEx" : viewingOrder.shipping_provider}</strong>
-                        {viewingOrder.shipping_metadata?.mode === "mock" ? " (test mode — no carrier booking)" : ""}
-                      </p>
+                <section aria-labelledby="order-shipping-title" className="min-w-0 rounded-xl border border-slate-200 bg-white shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-4 py-4 sm:px-5">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-orange-light text-[#af4912]">
+                        <Truck className="size-5" aria-hidden="true" />
+                      </span>
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <h3 id="order-shipping-title" className="text-lg font-semibold leading-6 text-[#10275c]">Shipping</h3>
+                        {simulatedShipping && (
+                          <span title="Simulated shipping · No carrier booking" className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-inset ring-amber-200">
+                            Test mode<span className="sr-only"> — no carrier booking</span>
+                          </span>
+                        )}
+                      </div>
                     </div>
-
-                    <div className="flex flex-wrap gap-3">
-                      <button
-                        type="button"
-                        onClick={handleCreateShippingLabel}
-                        disabled={shippingBusy !== null}
-                        className="inline-flex items-center gap-2 rounded-md bg-orange px-4 py-2 text-sm font-semibold text-white hover:bg-orange-hover disabled:opacity-60"
-                      >
-                        <Truck className="w-4 h-4" />
-                        {hasShipments ? "Create Missing Labels" : "Create Labels"}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleRefreshTracking}
-                        disabled={shippingBusy !== null}
-                        className="inline-flex items-center gap-1 text-sm text-[#6e7a92] hover:text-[#10275c] disabled:opacity-50 underline-offset-2 hover:underline"
-                      >
-                        <RefreshCcw className={`w-3.5 h-3.5 ${shippingBusy === "track" ? "animate-spin" : ""}`} />
-                        Refresh tracking
-                      </button>
-
-                      {hasShippingLabels && (
-                        <a
-                          href={`${getResolvedApiUrl()}/admin/orders/${viewingOrder.id}/shipping/label/download`}
-                          download
-                          className="inline-flex items-center gap-2 rounded-md border border-[#cad4e4] bg-white px-4 py-2 text-sm font-semibold text-[#10275c] hover:bg-[#f4f7f9]"
-                        >
-                          <Download className="w-4 h-4" />
-                          Download Primary Label
-                        </a>
-                      )}
-
-                      {canRetrievePalletwaysLabels && (
-                        <button type="button" onClick={handleRetrievePalletwaysLabels} disabled={shippingBusy !== null}
-                          className="inline-flex items-center gap-2 rounded-md border border-[#cad4e4] bg-white px-4 py-2 text-sm font-semibold text-[#10275c] disabled:opacity-60">
-                          <Download className="w-4 h-4" />Retrieve Palletways labels
-                        </button>
-                      )}
-
-                      {canCancelShipments && (
-                        <button
+                    <div role="group" aria-label="Shipping actions" className="grid w-full max-w-full gap-2 empty:hidden min-[520px]:auto-cols-fr min-[520px]:grid-flow-col sm:flex sm:w-auto sm:flex-none sm:flex-wrap">
+                      {needsShippingLabel && (
+                        <Button
                           type="button"
-                          onClick={handleVoidShipment}
-                          disabled={shippingBusy !== null}
-                          className="inline-flex items-center gap-2 rounded-md border border-red-300 bg-white px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
+                          variant={canMarkPickupReady ? "outline" : "default"}
+                          onClick={handleCreateShippingLabel}
+                          disabled={shippingDisabled}
+                          className={canMarkPickupReady ? secondaryShippingButton : primaryShippingButton}
                         >
-                          <XCircle className={`w-4 h-4 ${shippingBusy === "void" ? "animate-spin" : ""}`} />
-                          {simulatedShipping ? "Cancel simulated shipments" : "Cancel FedEx shipments"}
-                        </button>
+                          <Tag aria-hidden="true" />
+                          Create shipping label
+                        </Button>
+                      )}
+                      {showReadyAction && (
+                        <Button
+                          type="button"
+                          onClick={() => handlePickup("ready")}
+                          variant={canMarkPickupReady ? "default" : "outline"}
+                          disabled={shippingBusy !== null || (canMarkPickupReady && trackingSync === "updating")}
+                          aria-describedby={showReadyWarning && viewingOrder.dpd_ready_warning ? "order-ready-warning" : undefined}
+                          className={canMarkPickupReady ? primaryShippingButton : secondaryShippingButton}
+                        >
+                          <PackageCheck aria-hidden="true" />
+                          Mark ready for pickup
+                        </Button>
                       )}
                     </div>
                   </div>
+                  {showReadyWarning && viewingOrder.dpd_ready_warning && (
+                    <p id="order-ready-warning" role="alert" className="mx-4 mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 sm:mx-5">
+                      {viewingOrder.dpd_ready_warning}
+                    </p>
+                  )}
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-                    <div className="rounded-lg border border-white bg-white p-4">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-[#6e7a92]">Carrier</p>
-                      <p className="mt-2 text-sm font-semibold text-[#10275c]">{viewingOrder.shipping_carrier || "-"}</p>
-                    </div>
-                    <div className="rounded-lg border border-white bg-white p-4">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-[#6e7a92]">Service</p>
-                      <p className="mt-2 text-sm font-semibold text-[#10275c]">{viewingOrder.shipping_service || "-"}</p>
-                    </div>
-                    <div className="rounded-lg border border-white bg-white p-4">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-[#6e7a92]">Shipping Status</p>
-                      <p className="mt-2 text-sm font-semibold text-[#10275c]">{viewingOrder.shipping_status || "-"}</p>
-                    </div>
-                    <div className="rounded-lg border border-white bg-white p-4">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-[#6e7a92]">Shipment ID</p>
-                      <p className="mt-2 text-sm font-semibold text-[#10275c] break-all">{viewingOrder.shipping_shipment_id || "-"}</p>
-                    </div>
+                  <div role="group" aria-label="Shipment tools" className="mx-4 flex flex-wrap items-center gap-2 border-t border-slate-100 py-3 empty:hidden sm:mx-5">
+                    {labelledParcelCount > 0 && (
+                      <Button type="button" onClick={handleDownloadShippingLabel} className={`${shippingButton} bg-neutral-700 text-white hover:bg-neutral-800`}>
+                        <Download aria-hidden="true" />
+                        Download shipping label
+                      </Button>
+                    )}
+                    {canRetrievePalletwaysLabels && (
+                      <Button type="button" variant="outline" onClick={handleRetrievePalletwaysLabels} disabled={shippingDisabled}
+                        className={secondaryShippingButton}>
+                        <Download aria-hidden="true" />Retrieve Palletways labels
+                      </Button>
+                    )}
+                    {canCancelShipments && (
+                      <Button type="button" variant="destructive-outline" onClick={handleVoidShipment} disabled={shippingDisabled}
+                        className="h-auto min-h-10 max-w-full whitespace-normal rounded-lg font-semibold md:ml-auto">
+                        <XCircle className={shippingBusy === "void" ? "animate-spin" : undefined} aria-hidden="true" />
+                        {simulatedShipping ? "Cancel shipment" : "Cancel FedEx shipments"}
+                      </Button>
+                    )}
                   </div>
 
-                  <CarrierShipments orderId={viewingOrder.id} shipments={viewingOrder.shipping_metadata?.shipments} mode={viewingOrder.shipping_metadata?.mode} />
-
-                  <div>
-                    <label htmlFor="order-tracking-number" className="block text-sm font-medium text-gray-700 mb-1">Primary Tracking Number</label>
-                    <div className="flex flex-col sm:flex-row gap-3">
-                      <input
-                        id="order-tracking-number"
-                        type="text"
-                        value={viewingOrder.tracking_number ?? ""}
-                        placeholder="Carrier tracking number"
-                        onChange={(e) => setViewingOrder({ ...viewingOrder, tracking_number: e.target.value })}
-                        onBlur={handleSaveTracking}
-                        className="block w-full rounded-md border-gray-300 py-2 px-3 text-sm border focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                      />
+                  <dl className="grid gap-2 border-y border-slate-200 bg-slate-50 px-4 py-3.5 sm:grid-cols-[0.85fr_1.25fr_1fr_1.65fr] sm:gap-0 sm:divide-x sm:divide-slate-200 sm:px-5 [&>div]:min-w-0 [&_dt]:text-xs [&_dt]:font-medium [&_dt]:text-slate-600">
+                    <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-2 sm:block sm:pr-4">
+                      <dt>Carrier</dt>
+                      <dd className="break-words text-sm font-semibold text-[#10275c] sm:mt-1">{shippingSummary.carrier || "—"}</dd>
                     </div>
-                    {viewingOrder.shipping_metadata?.tracking_detail && (
-                      <p className="mt-2 text-sm text-[#10275c]">
-                        Latest carrier detail: {viewingOrder.shipping_metadata.tracking_detail}
-                      </p>
-                    )}
+                    <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-2 sm:block sm:px-4">
+                      <dt>Service</dt>
+                      <dd className="break-words text-sm font-semibold text-[#10275c] sm:mt-1">{shippingSummary.service || "—"}</dd>
+                    </div>
+                    <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-2 sm:block sm:px-4">
+                      <dt>Shipping status</dt>
+                      <dd className="break-words text-sm font-semibold text-[#10275c] first-letter:uppercase sm:mt-1">
+                        {shippingStatusLabel(shippingSummary.status || "—")}
+                      </dd>
+                    </div>
+                    <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-2 sm:block sm:pl-4">
+                      <dt>Shipment ID</dt>
+                      <dd className="select-all break-all font-mono text-xs leading-5 text-slate-700 sm:mt-1">{viewingOrder.shipping_shipment_id || singleShipment?.shipment_id || "—"}</dd>
+                    </div>
+                  </dl>
+
+                  <div className="px-4 sm:px-5">
+                    <div className="space-y-2 py-4 empty:hidden">
+                      {shippingSummary.tracking_number && (
+                        <dl className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                          <dt className="text-sm font-semibold text-[#10275c]">{hasSeparateTracking ? "Primary tracking number" : "Tracking number"}</dt>
+                          <dd className="min-w-0 select-all break-all font-mono text-sm text-[#10275c]">{shippingSummary.tracking_number}</dd>
+                        </dl>
+                      )}
+                      {trackingSync === "updating" && <p role="status" className="text-xs text-slate-600">Updating carrier tracking…</p>}
+                      {trackingSync === "failed" && <p role="status" className="text-xs text-amber-800">Carrier tracking is unavailable. Showing the last saved status.</p>}
+                      <CarrierShipments orderId={viewingOrder.id} shipments={shipments} mode={viewingOrder.shipping_metadata?.mode} summary={shippingSummary} />
+                      {trackingDetail && trackingDetail !== (singleShipment?.tracking_detail || singleShipment?.provider_status) && (
+                        <p className="text-sm text-slate-700">Latest carrier detail: {trackingDetail}</p>
+                      )}
+                    </div>
+                    <DpdPickupControls pickup={viewingOrder.dpd_pickup} canMarkReady={canMarkPickupReady} labelWarning={viewingOrder.dpd_ready_warning}
+                      busy={shippingDisabled} needsRefresh={pickupNeedsRefresh === viewingOrder.id} onCancel={() => handlePickup("cancel")} />
                   </div>
                 </section>
               )}
@@ -853,7 +958,7 @@ export default function AdminOrders() {
           <DialogHeader>
             <DialogTitle>Manual Bank Transfer Refund</DialogTitle>
             <DialogDescription>
-              Order {viewingOrder?.order_number} was paid by bank transfer. The refund cannot be processed automatically. Please send the money back to the customer yourself, then manually change the payment status to “Refunded” in the admin panel.
+              Order {viewingOrder?.order_number} was paid by bank transfer. Return the money through your bank, then select “Confirm bank refund sent” on this order.
             </DialogDescription>
           </DialogHeader>
           <label className="flex items-start gap-3 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-gray-800">
@@ -864,7 +969,7 @@ export default function AdminOrders() {
               disabled={reviewingBankRefund}
               className="mt-0.5 h-4 w-4 accent-orange"
             />
-            <span>I have read and understood that I must refund the customer manually and update the payment status afterward.</span>
+            <span>I understand that I must send the refund through my bank and confirm it on this order.</span>
           </label>
           <DialogFooter>
             <button

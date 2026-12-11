@@ -17,7 +17,7 @@ The emailed domestic **35% at 100 × 60 × 70 cm / 65% at 60 cm cube** split is 
 
 | Carrier | Implemented | Still required |
 | --- | --- | --- |
-| DPD UK / DPD Local | Approved weekday and Saturday parcel tariffs, key/secret authentication, eligible service lookup at quote and booking, domestic booking, private labels, tracking, rejected-request recovery and ambiguous-request protection; HTTP-faked tests | Persist credentials in the intended backend environment and complete booking/label acceptance. Sandbox authentication and service lookup passed on 8 December 2026; no shipment was created. Published service API has no monetary rates or cancellation endpoint. |
+| DPD UK / DPD Local | Weekday and Saturday parcel tariffs, authentication, service lookup, shipment booking, private labels, tracking, and daily booking and cancellation of driver pickups for labelled parcels | Confirm Collections API access for the account and verify the deployed scheduler. Shipment cancellation is handled through the DPD account. |
 | Palletways | Approved postcode/class pricebook, API service availability, delivery-only consignment creation, validation-only manifests, asynchronous tracking ID resolution, notes, private thermal labels and retry protection | Test-account acceptance, thermal printing enabled by depot, approved status mapping. QA defaults to portal drafts (Confirm=no), which require portal confirmation before dispatch. Cancellation of manifested jobs requires the depot. |
 | FedEx | OAuth, GBP account rate lookup, domestic multi-piece booking, private PDF labels, tracking and confirmed cancellation; HTTP-faked tests | Project credentials, shipping account, pickup arrangement and account acceptance testing. |
 
@@ -61,12 +61,23 @@ Admin offers a separate **Cancel FedEx shipments** action and manual cancellatio
 
 Delivery completes only when every required carrier shipment is delivered. Tracking is available through admin and `php artisan shipping:refresh-tracking --limit=50`. The scheduled job runs every 30 minutes only when `SHIPPING_TRACKING_POLL_ENABLED=true` and Laravel's scheduler is running. It processes the least recently polled active orders, advances failures so they cannot starve other orders, skips terminal/unbooked orders, and uses the same per-order lock as admin. It never books or cancels shipments. Keep the setting off until account acceptance; status transitions use the existing customer notification service. No carrier webhook endpoint has been invented.
 
+## Daily DPD pickups
+
+In **Admin → Orders → Shipping**, staff select **Mark ready for pickup** once a paid delivery order's DPD parcels are packed and labelled. At **1:55 pm Europe/London** each day, the scheduler groups the ready orders into one collection and submits the parcel count and total packed weight for the workshop. It chooses the earliest date DPD offers with an available window during workshop opening hours. If the queue is empty, the job makes no DPD request. Orders marked after the run wait for the next daily run. The order displays the confirmed collection date and reference.
+
+**Cancel pickup** clears the ready mark before submission. For a confirmed booking, admin shows how many orders share the visit and asks for confirmation. When DPD confirms cancellation, the selected order leaves the queue and the other eligible orders return to it for the next daily run. Pickup cancellation applies to the driver visit. The parcel labels can still be used.
+
+When DPD explicitly rejects a booking, staff can correct the reported problem and mark the order ready again. If a booking or cancellation is interrupted and its outcome is unknown, the order shows **Needs review**. Check the collection with DPD before reconciling the record. The scheduler skips these orders to prevent duplicate visits.
+
+Deploy the two pickup migrations with the backend and run the Laravel scheduler every minute using the host's existing cron or scheduler worker. For a cron installation, the command is `cd /path/to/backend && php artisan schedule:run`. Verify that `php artisan schedule:list` includes `shipping:book-dpd-pickups` and that the host actually invokes the scheduler. The application sets the London timezone on the job, including British Summer Time.
+
 ## Primary documentation checked
 
 - [DPD UK developer portal](https://developers.api.dpd.co.uk/)
 - [DPD authentication OpenAPI schema](https://developers.api.dpd.co.uk/docs/apigee-customer-shipping-apis/1.0.0/schema.json)
 - [DPD shipping OpenAPI schema](https://developers.api.dpd.co.uk/docs/customer-shipping-apis/1.0.0/schema.json)
 - [DPD tracking OpenAPI schema](https://developers.api.dpd.co.uk/docs/apigee-customer-tracking-apis/1.0.0/schema.json)
+- [DPD UK Collections API](https://developers.api.dpd.co.uk/docs/customer-collections-apis/1.0.0/schema.json)
 - [DPD Local current conditions](https://www.dpdlocal.co.uk/pdf/dpdlocal-stcc.pdf), definition 1.1(ee), parcel weight/dimensions. Its international 35% clause is separate from the merchant's domestic trading profile.
 - [Palletways consignment fields and JSON examples](https://palletways.freshservice.com/support/solutions/articles/26000059775-integration-requirements-and-data-types) and [API methods](https://palletways.freshservice.com/support/solutions/articles/26000060769-API-Methods). The published service-code workbook confirms standard Premium A/A and Economy B/B. A postcode must offer the exact standard code before it can be quoted or booked.
 - [Palletways pallet sizes](https://www.palletways.com/faqs/)

@@ -85,6 +85,14 @@
     "database/migrations/2026_12_02_000000_add_is_divider_bar_to_products_table.php": {
       "sha256": "7e0aa775749e36e821d1c7fe30d1e02697a89657eb017929fd512b143123cf0d",
       "rationale": "Adds an is_divider_bar boolean column to products with a false default and marks only the reviewed divide-bar-srBX catalogue entry true. Existing product fields and shipping measurements remain unchanged. The previous app ignores the additional routing flag, so its reads and writes remain compatible during activation or rollback; rollback does not reverse the migration."
+    },
+    "database/migrations/2026_12_10_210000_create_dpd_pickups_table.php": {
+      "sha256": "6ce51593f81779aecde6e1bbdc1c9f4abf741e173ca29d81f26233d9a61ca48c",
+      "rationale": "Adds an empty table for DPD collection requests and carrier responses. Existing orders and carrier configuration are untouched."
+    },
+    "database/migrations/2026_12_10_210100_create_dpd_pickup_orders_table.php": {
+      "sha256": "09afc17c96ad4dfe68fb495486202a6455264c429ca00809ef83b03f9f3d2514",
+      "rationale": "Adds an empty collection membership table for orders. Older application versions can still create orders and delete orders with cascading membership cleanup."
     }
   }
 }

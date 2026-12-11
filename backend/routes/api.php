@@ -145,7 +145,10 @@ Route::prefix('admin')->group(function () {
         Route::apiResource('/orders', Admin\OrderController::class)->except(['store', 'update']);
         Route::put('/orders/{order}', [Admin\OrderController::class, 'update']);
         Route::post('/orders/{order}/refund', [Admin\OrderController::class, 'refund']);
+        Route::post('/orders/{order}/confirm-bank-refund', [Admin\OrderController::class, 'confirmBankRefund']);
         Route::post('/orders/{order}/shipping/label', [Admin\OrderShippingController::class, 'createLabel']);
+        Route::post('/orders/{order}/shipping/pickup/ready', [Admin\OrderShippingController::class, 'markDpdReady']);
+        Route::post('/orders/{order}/shipping/pickup/cancel', [Admin\OrderShippingController::class, 'cancelDpdPickup']);
         Route::post('/orders/{order}/shipping/track', [Admin\OrderShippingController::class, 'refreshTracking']);
         Route::post('/orders/{order}/shipping/void', [Admin\OrderShippingController::class, 'voidShipment']);
         Route::post('/orders/{order}/shipping/palletways/labels', [Admin\OrderShippingController::class, 'retrievePalletwaysLabels']);

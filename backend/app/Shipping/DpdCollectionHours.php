@@ -17,21 +17,23 @@ class DpdCollectionHours
             return true;
         }
 
+        $windows = $this->openingWindows($localTime);
+
+        return $windows !== null && ($windows === [] || $now >= max(array_column($windows, 1)));
+    }
+
+    /** @return list<array{string, string}>|null Empty on a closed day, null when hours are unknown. */
+    public function openingWindows(CarbonInterface $localTime): ?array
+    {
         if ($this->publishedHours === null) {
             $setting = SiteSetting::where('key', 'footer_working_hours')->first(['value']);
             // Match the storefront's published fallback only when no hours have been set.
             $this->publishedHours = $setting === null ? 'Mon-Fri: 9 AM — 6 PM' : (string) $setting->value;
         }
-        $closing = $this->closingTime($this->publishedHours, $localTime->isoWeekday());
-
-        return $closing !== null && $now >= $closing;
-    }
-
-    private function closingTime(string $hours, int $day): ?string
-    {
-        $latestClose = null;
+        $day = $localTime->isoWeekday();
+        $windows = null;
         $matchedSpan = 7;
-        foreach (preg_split('/[\r\n;]+/', $hours) as $line) {
+        foreach (preg_split('/[\r\n;]+/', $this->publishedHours) as $line) {
             if (! preg_match('/^\s*([a-z]+)(?:\s*(?:[-–—]|\bto\b)\s*([a-z]+))?\s*:\s*(.+?)\s*$/iu', $line, $range)) {
                 continue;
             }
@@ -48,10 +50,10 @@ class DpdCollectionHours
             }
             if ($span < $matchedSpan) {
                 $matchedSpan = $span;
-                $latestClose = null;
+                $windows = null;
             }
             if (strcasecmp($range[3], 'closed') === 0) {
-                $latestClose ??= '00:00';
+                $windows ??= [];
 
                 continue;
             }
@@ -63,11 +65,11 @@ class DpdCollectionHours
             $opens = $this->clockTime($times[0]);
             $closes = $this->clockTime($times[1]);
             if ($opens !== null && $closes !== null && $opens < $closes) {
-                $latestClose = max($latestClose, $closes);
+                $windows[] = [$opens, $closes];
             }
         }
 
-        return $latestClose;
+        return $windows;
     }
 
     private function dayNumber(string $name): ?int

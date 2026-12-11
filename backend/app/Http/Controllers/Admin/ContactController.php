@@ -102,18 +102,14 @@ class ContactController extends Controller
         $order = $contactMessage->order;
         $previousOrderStatus = $order?->status;
         $statusChanged = $contactMessage->request_status !== $validated['request_status'];
-        $isBankTransfer = in_array(
-            strtolower(trim((string) ($order?->payment_method ?? ''))),
-            ['bank_transfer', 'direct bank transfer'],
-            true,
-        );
+        $manualBankTransfer = $order?->isManualBankTransfer();
         if (
             $order &&
             $validated['request_status'] === 'approved' &&
             $contactMessage->request_type === 'cancel_refund' &&
             $order->payment_status === 'paid' &&
             ! $order->stripe_payment_intent_id &&
-            ! $isBankTransfer
+            ! $manualBankTransfer
         ) {
             return response()->json([
                 'message' => 'This paid order has no Stripe payment attached, so an automatic refund cannot be started.',
@@ -130,7 +126,7 @@ class ContactController extends Controller
             $order->status = 'cancelled';
 
             if ($contactMessage->request_type === 'cancel_refund' && $order->payment_status === 'paid') {
-                $order->payment_status = ($isBankTransfer && ! $order->stripe_payment_intent_id) ? 'manual_refund_pending' : 'refund_pending';
+                $order->payment_status = $manualBankTransfer ? 'manual_refund_pending' : 'refund_pending';
             }
 
             $order->save();
