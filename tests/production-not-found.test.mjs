@@ -63,13 +63,15 @@ const { title, noindex } = Astro.props;
 `);
   await mkdir(join(fixture, 'src', 'pages', 'services'), { recursive: true });
   await mkdir(join(fixture, 'src', 'components'), { recursive: true });
+  await mkdir(join(fixture, 'src', 'data'), { recursive: true });
+  await writeFile(join(fixture, 'src', 'data', 'page-guidance.json'), await readFile(join(root, 'src', 'data', 'page-guidance.json')));
   await writeFile(join(fixture, 'src', 'pages', 'services', '[slug].astro'), await readFile(join(root, 'src', 'pages', 'services', '[slug].astro')));
   await writeFile(join(fixture, 'src', 'components', 'RelatedPages.astro'), '');
   await writeFile(join(fixture, 'src', 'components', 'ContentVideos.tsx'), 'export default function ContentVideos(){return null}');
   await writeFile(join(fixture, 'src', 'service-content.css'), '');
   await writeFile(join(fixture, 'src', 'pages', 'shop', '[slug].astro'), await readFile(join(root, 'src', 'pages', 'shop', '[slug].astro')));
   await writeFile(join(fixture, 'src', 'pages', 'llms.txt.ts'), await readFile(join(root, 'src', 'pages', 'llms.txt.ts')));
-  for (const name of ['api-base.ts', 'public-api.ts', 'pricing.ts', 'variants.ts', 'dimensions.ts', 'seo.ts', 'product-discovery.ts', 'stock.ts', 'settings.ts', 'general-settings.ts', 'media.ts', 'contact-map.ts', 'service-content-layout.ts', 'public-html.ts']) {
+  for (const name of ['api-base.ts', 'public-api.ts', 'pricing.ts', 'variants.ts', 'dimensions.ts', 'seo.ts', 'product-discovery.ts', 'stock.ts', 'settings.ts', 'general-settings.ts', 'media.ts', 'contact-map.ts', 'page-guidance.ts', 'service-content-layout.ts', 'public-html.ts']) {
     await writeFile(join(fixture, 'src', 'lib', name), await readFile(join(root, 'src', 'lib', name)));
   }
   await writeFile(join(fixture, 'src', 'islands', 'ProductDetailIsland.tsx'), `import React from 'react'; export default function ProductDetailIsland({initialProduct}) { return <h1>{initialProduct.name}</h1>; }`);
