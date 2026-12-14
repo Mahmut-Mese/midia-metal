@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export { expect };
+export const seededAdmin = { email: 'admin@midiametal.com', password: 'password' };
 export const API_BASE = 'http://127.0.0.1:8013/api/v1';
 export const test = base.extend<{ isolateRateLimits: void }>({
   isolateRateLimits: [async ({ baseURL }, runTest, testInfo) => {

@@ -31,6 +31,7 @@ afterEach(cleanup);
 async function edit(overrides = {}, failFirstSave = false) {
     let attempts = 0;
     fetchMock.mockImplementation(async (url, options) => {
+      if (url === '/v1/settings') return [];
         if (url === '/admin/product-category-list') return [];
         if (options?.method === 'PUT') {
             if (failFirstSave && attempts++ === 0) throw new Error('Quantity prices could not be saved');

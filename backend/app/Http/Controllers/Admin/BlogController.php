@@ -55,7 +55,12 @@ class BlogController extends Controller
     {
         $wasPublic = $blog->active;
         $validated = $request->validated();
-        $validated['content'] = HtmlSanitizer::richText($validated['content'] ?? null);
+        if (array_key_exists('content', $validated)) {
+            $validated['content'] = HtmlSanitizer::richText($validated['content']);
+        }
+        if (array_key_exists('image', $validated) && $validated['image'] !== $blog->image && ! array_key_exists('image_alt', $validated)) {
+            $validated['image_alt'] = null;
+        }
         $blog->update($validated);
 
         if ($wasPublic || $blog->active) {

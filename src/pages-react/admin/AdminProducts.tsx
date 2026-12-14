@@ -4,6 +4,9 @@ import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { Plus, Edit2, Trash2, X, Copy, ChevronDown, ChevronRight } from "lucide-react";
 import ImageUpload from "@/components/admin/ImageUpload";
+import ProductSearchFields, { ProductPhotoAltField } from "@/components/admin/ProductSearchFields";
+import { DEFAULT_SITE_NAME } from "@/lib/seo";
+import { useSiteSettings } from "@/lib/use-site-settings";
 import ProductImage from "@/components/ProductImage";
 import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
 import VariantColumnManager from "@/components/admin/VariantColumnManager";
@@ -96,6 +99,7 @@ function CombinationAttributeInput({
 }
 
 export default function AdminProducts() {
+    const settings = useSiteSettings();
     const [products, setProducts] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [categories, setCategories] = useState<any[]>([]);
@@ -262,6 +266,9 @@ export default function AdminProducts() {
                 old_price: "",
                 image: "",
                 gallery: [],
+                image_alt_texts: {},
+                search_title: "",
+                meta_description: "",
                 description: "",
                 pdf_download_enabled: true,
                 product_category_id: "",
@@ -306,6 +313,10 @@ export default function AdminProducts() {
         setIsEditing(true);
     };
 
+    const setPhotoAlt = (url: string, alt: string) => setCurrentProduct((product: any) => ({
+        ...product, image_alt_texts: { ...product.image_alt_texts, [url]: alt },
+    }));
+
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
         try {
@@ -319,6 +330,11 @@ export default function AdminProducts() {
                 return;
             }
             const finalProduct = { ...currentProduct };
+            const photos = [finalProduct.image, ...(finalProduct.gallery || [])];
+            finalProduct.image_alt_texts = Object.fromEntries(
+                photos.filter(url => url && finalProduct.image_alt_texts?.[url]?.trim())
+                    .map(url => [url, finalProduct.image_alt_texts[url].trim()]),
+            );
             const quantityError = validateQuantityPriceTiers(finalProduct.quantity_price_tiers || []);
             setQuantityPricingError(quantityError);
             if (quantityError) {
@@ -1598,13 +1614,18 @@ export default function AdminProducts() {
                                             onChange={(url) => setCurrentProduct({ ...currentProduct, image: url })}
                                             adaptiveBackground
                                         />
+                                        {currentProduct.image && (
+                                            <ProductPhotoAltField label="Main image alt text"
+                                                value={currentProduct.image_alt_texts?.[currentProduct.image]}
+                                                onChange={alt => setPhotoAlt(currentProduct.image, alt)} />
+                                        )}
                                     </div>
                                     <div className="col-span-2">
                                         <label className="block text-sm font-medium text-gray-700 mb-2">Gallery Images</label>
-                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-3">
+                                        <div className="grid gap-4 mb-3 sm:grid-cols-2 lg:grid-cols-3">
                                             {(currentProduct.gallery || []).map((url: string, index: number) => (
-                                                <div key={index} className="relative group rounded-md border border-gray-200 overflow-hidden aspect-square">
-                                                    <ProductImage src={url} className="h-full w-full" alt={`Gallery ${index}`} />
+                                                <div key={url + index} className="relative min-w-0 rounded-md border border-gray-200 p-3">
+                                                    <ProductImage src={url} className="aspect-[2/1] w-full" alt={currentProduct.image_alt_texts?.[url] || `Gallery image ${index + 1}`} />
                                                     <button
                                                         type="button"
                                                         onClick={() => {
@@ -1612,13 +1633,16 @@ export default function AdminProducts() {
                                                             newGallery.splice(index, 1);
                                                             setCurrentProduct({ ...currentProduct, gallery: newGallery });
                                                         }}
-                                                        className="absolute top-1 right-1 bg-red-500 text-white rounded-full w-6 h-6 flex flex-col items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                                                        aria-label={`Remove gallery image ${index + 1}`}
+                                                        className="absolute top-2 right-2 bg-white text-red-700 rounded-full w-7 h-7 flex items-center justify-center shadow"
                                                     >
                                                         <X className="w-4 h-4" />
                                                     </button>
+                                                    <ProductPhotoAltField label={`Gallery image ${index + 1} alt text`}
+                                                        value={currentProduct.image_alt_texts?.[url]} onChange={alt => setPhotoAlt(url, alt)} />
                                                 </div>
                                             ))}
-                                            <div className="col-span-2 sm:col-span-1 border-2 border-dashed border-gray-300 rounded-md p-2 flex flex-col items-center justify-center">
+                                            <div className="border-2 border-dashed border-gray-300 rounded-md p-2 flex flex-col items-center justify-center">
                                                 <ImageUpload
                                                     label=""
                                                     hidePreview={true}
@@ -1629,6 +1653,8 @@ export default function AdminProducts() {
                                             </div>
                                         </div>
                                     </div>
+                                    <ProductSearchFields product={currentProduct} siteName={settings.site_name || DEFAULT_SITE_NAME}
+                                        onChange={(field, value) => setCurrentProduct({ ...currentProduct, [field]: value })} />
                                     <div className="col-span-2 sm:col-span-1">
                                         <label className="block text-sm font-medium text-gray-700">Category</label>
                                         <select

@@ -233,7 +233,9 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
 
   const { status: canReviewStatus, retry: retryReviewEligibility, markReviewed } = useReviewEligibility(id);
 
-  const allImages = product ? [product.image, ...(product.gallery || [])].filter(Boolean).map((img: unknown) => normalizeMediaUrl(img)) : [];
+  const allImages: string[] = product ? [product.image, ...(product.gallery || [])].filter(Boolean) : [];
+  const imageAlt = (index: number) => product?.image_alt_texts?.[allImages[index]]
+    || (index === 0 ? product?.name : `${product?.name} - image ${index + 1}`);
   const variantMode = getProductVariantMode(product);
   const isCombinationMode = variantMode === "combination";
   const dimensionUnit = getDimensionUnit(product?.variant_table_columns?.dimension_unit);
@@ -744,7 +746,7 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
         <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,45fr)_minmax(0,55fr)] gap-10 xl:gap-12 items-start">
           <div className="flex flex-col gap-4 max-w-[550px]">
             <div className="relative group border border-[#e1e5eb] p-8 flex items-center justify-center" style={{ backgroundColor: PRODUCT_IMAGE_BACKGROUND }}>
-              <ProductImage background={PRODUCT_IMAGE_BACKGROUND} src={allImages[mainImageIndex]} alt={product.name} className="w-full aspect-square" />
+              <ProductImage background={PRODUCT_IMAGE_BACKGROUND} src={allImages[mainImageIndex]} alt={imageAlt(mainImageIndex)} className="w-full aspect-square" />
               <button
                 aria-label="Enlarge product image"
                 onClick={() => {
@@ -767,7 +769,7 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
                     className={`border-2 transition-colors overflow-hidden ${idx === mainImageIndex ? 'border-orange' : 'border-[#e1e5eb] hover:border-[#cad4e4]'}`}
                     style={{ backgroundColor: PRODUCT_IMAGE_BACKGROUND }}
                   >
-                    <ProductImage background={PRODUCT_IMAGE_BACKGROUND} src={img} alt={idx === 0 ? product.name : `${product.name} - image ${idx + 1}`} className="w-full aspect-square" />
+                    <ProductImage background={PRODUCT_IMAGE_BACKGROUND} src={img} alt={imageAlt(idx)} className="w-full aspect-square" />
                   </button>
                 ))}
               </div>
@@ -1203,7 +1205,7 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
               className="group"
             >
               <div className="mb-5 border border-[#d5deea]" style={{ backgroundColor: PRODUCT_IMAGE_BACKGROUND }}>
-                      <ProductImage background={PRODUCT_IMAGE_BACKGROUND} src={p.image} alt={p.name} className="w-full aspect-[1.02]" imageClassName="transition-transform duration-300 group-hover:scale-[1.02]" />
+                      <ProductImage background={PRODUCT_IMAGE_BACKGROUND} src={p.image} alt={p.image_alt || p.name} className="w-full aspect-[1.02]" imageClassName="transition-transform duration-300 group-hover:scale-[1.02]" />
               </div>
               <h3 className="font-sans text-[18px] md:text-[20px] leading-tight font-semibold text-orange">
                 {getStandardizedDisplayTitle(p)}
@@ -1267,8 +1269,8 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
               )}
 
               <img
-                src={allImages[lightboxIndex]}
-                alt={product.name}
+                src={normalizeMediaUrl(allImages[lightboxIndex])}
+                alt={imageAlt(lightboxIndex)}
                 style={{ backgroundColor: PRODUCT_IMAGE_BACKGROUND }}
                 className="max-w-full max-h-[92vh] object-contain select-none shadow-2xl"
               />

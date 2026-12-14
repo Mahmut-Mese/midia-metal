@@ -79,6 +79,9 @@ export interface ProductCategory {
   slug: string;
   image: string;
   description: string;
+  meta_description?: string | null;
+  search_description?: string | null;
+  products_count?: number;
   order: number;
   active: boolean;
   created_at: string;
@@ -119,6 +122,10 @@ export interface Product extends ShippingDimensions {
   old_price: string | null;
   image: string;
   gallery: string[];
+  search_title?: string | null;
+  meta_description?: string | null;
+  image_alt?: string | null;
+  image_alt_texts?: Record<string, string> | null;
   description: string;
   product_category_id: number | null;
   pdf_download_enabled?: boolean;
@@ -151,6 +158,7 @@ export interface Product extends ShippingDimensions {
 
 /** Lightweight product card shape (e.g. related products). */
 export interface ProductSummary {
+  image_alt?: string | null;
   id: number;
   name: string;
   slug: string;

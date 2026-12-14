@@ -55,6 +55,7 @@ export default function AdminBlog() {
             post || {
                 title: "",
                 image: "",
+                image_alt: "",
                 videos: [],
                 excerpt: "",
                 content: "",
@@ -237,7 +238,22 @@ export default function AdminBlog() {
                                         <ImageUpload
                                             label="Post Image"
                                             value={currentPost.image}
-                                            onChange={(url) => setCurrentPost((record: any) => ({ ...record, image: url }))}
+                                            onChange={(url) => setCurrentPost((record: any) => ({
+                                                ...record, image: url, image_alt: url === record.image ? record.image_alt : "",
+                                            }))}
+                                        />
+                                    </div>
+                                    <div className="col-span-2">
+                                        <label htmlFor="blog-image-alt" className="block text-sm font-medium text-gray-700">Cover image alt text</label>
+                                        <input
+                                            id="blog-image-alt"
+                                            type="text"
+                                            maxLength={500}
+                                            value={currentPost.image_alt || ""}
+                                            onChange={(e) => setCurrentPost({ ...currentPost, image_alt: e.target.value })}
+                                            placeholder="Describe what the cover photograph shows"
+                                            disabled={!currentPost.image}
+                                            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2 border"
                                         />
                                     </div>
                                     <div className="col-span-2">

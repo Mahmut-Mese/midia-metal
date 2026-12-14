@@ -15,7 +15,7 @@ import { fetchPublicJson, fetchPublicRecord, PublicApiError } from '@/lib/public
 import { initialProductSelection, selectedOffer, selectedProductUrl } from '@/lib/product-discovery';
 import { fetchSettings } from '@/lib/settings';
 import { normalizeMediaUrl } from '@/lib/media';
-import { stripHtml, truncateText, buildBreadcrumbJsonLd, buildProductJsonLd } from '@/lib/seo';
+import { productSearchMetadata, buildBreadcrumbJsonLd, buildProductJsonLd } from '@/lib/seo';
 import { resolveSelectedVariantUnitPrice } from '@/lib/pricing';
 
 const siteUrl = import.meta.env.SITE;
@@ -55,9 +55,8 @@ const productPath = `/shop/${encodeURIComponent(canonicalSegment)}`;
 if (product?.slug && slug !== canonicalSegment) return Astro.redirect(productPath + Astro.url.search, 301);
 const siteName = settingsResult.status === 'fulfilled' && settingsResult.value.site_name || 'Midia Metal';
 const productName = product?.name || 'Product';
-const pageTitle = productName;
+const { title: pageTitle, description: pageDescription } = productSearchMetadata(product, siteName);
 const rawDescription = product?.description || '';
-const pageDescription = truncateText(stripHtml(rawDescription) || `View details for ${productName} from ${siteName}.`, 155);
 const productUrl = new URL(productPath, siteUrl).href;
 const selection = initialProductSelection(product, Astro.url.search);
 const facts = product?.specifications || {};
@@ -79,9 +78,9 @@ const quantityPrices = offer.price === null ? [] : (Array.isArray(product?.quant
   }))
   .filter((tier: { price: number | null }) => tier.price !== null);
 const absoluteMedia = (value: unknown) => new URL(normalizeMediaUrl(value), siteUrl).href;
-const productImages = [product?.image, ...(Array.isArray(product?.gallery) ? product.gallery : [])]
-  .filter((value) => typeof value === 'string' && value.trim())
-  .map(absoluteMedia);
+const photoUrls = [product?.image, ...(Array.isArray(product?.gallery) ? product.gallery : [])]
+  .filter((value): value is string => typeof value === 'string' && !!value.trim());
+const productImages = photoUrls.map(absoluteMedia);
 const productJsonLd = buildProductJsonLd({
   name: productName,
   description: facts['Specification review'] ? pageDescription : rawDescription || pageDescription,
@@ -110,7 +109,8 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
   settings={settingsResult.status === 'fulfilled' ? settingsResult.value : undefined}
   title={productUnavailable ? 'Product temporarily unavailable' : pageTitle}
   description={pageDescription}
-  image={product?.image}
+  image={photoUrls[0]}
+  imageAlt={product?.image_alt_texts?.[photoUrls[0]]}
   canonicalPath={productUnavailable ? undefined : productPath}
   noindex={productUnavailable}
   ogType={productUnavailable ? 'website' : 'product'}

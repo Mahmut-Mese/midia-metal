@@ -82,7 +82,22 @@ export function buildSeoTitle(title: string, siteName: string = DEFAULT_SITE_NAM
     return siteName;
   }
 
-  return title.includes(siteName) ? title : `${title} | ${siteName}`;
+  return title.toLowerCase().includes(siteName.toLowerCase()) ? title : `${title} | ${siteName}`;
+}
+
+export function productSearchMetadata(product: {
+  name?: string;
+  search_title?: string | null;
+  meta_description?: string | null;
+  description?: string | null;
+} | null, siteName: string = DEFAULT_SITE_NAME) {
+  const name = product?.name?.trim() || "Product";
+  return {
+    title: product?.search_title?.trim() || name,
+    description: product?.meta_description?.trim() || truncateText(
+      stripHtml(product?.description || "") || `View details for ${name} from ${siteName}.`, 155,
+    ),
+  };
 }
 
 export function buildBreadcrumbJsonLd(items: Array<{ name: string; url: string }>) {

@@ -47,6 +47,7 @@ export default function AdminProductCategories() {
                 name: "",
                 image: "",
                 description: "",
+                meta_description: "",
                 active: true,
                 order: 0,
             }
@@ -145,7 +146,7 @@ export default function AdminProductCategories() {
                                         </span>
                                     </td>
                                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                                        <button onClick={() => openEdit(category)} className="text-indigo-600 hover:text-indigo-900 mr-4">
+                                        <button aria-label={`Edit ${category.name}`} onClick={() => openEdit(category)} className="text-indigo-600 hover:text-indigo-900 mr-4">
                                             <Edit2 className="h-4 w-4" />
                                         </button>
                                         <button onClick={() => handleDelete(category.id)} className="text-red-600 hover:text-red-900">
@@ -171,8 +172,9 @@ export default function AdminProductCategories() {
                         <form onSubmit={handleSave} className="p-6 space-y-4">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div className="col-span-2">
-                                    <label className="block text-sm font-medium text-gray-700">Name</label>
+                                    <label htmlFor="category-name" className="block text-sm font-medium text-gray-700">Name</label>
                                     <input
+                                        id="category-name"
                                         type="text"
                                         required
                                         value={currentCategory.name}
@@ -188,13 +190,27 @@ export default function AdminProductCategories() {
                                     />
                                 </div>
                                 <div className="col-span-2">
-                                    <label className="block text-sm font-medium text-gray-700">Description</label>
+                                    <label htmlFor="category-description" className="block text-sm font-medium text-gray-700">Description</label>
                                     <textarea
+                                        id="category-description"
                                         rows={3}
                                         value={currentCategory.description || ""}
                                         onChange={(e) => setCurrentCategory({ ...currentCategory, description: e.target.value })}
                                         className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2 border"
                                     />
+                                </div>
+                                <div className="col-span-2">
+                                    <label htmlFor="category-meta-description" className="block text-sm font-medium text-gray-700">Meta description</label>
+                                    <textarea
+                                        id="category-meta-description"
+                                        rows={2}
+                                        maxLength={500}
+                                        value={currentCategory.meta_description || ""}
+                                        onChange={(e) => setCurrentCategory({ ...currentCategory, meta_description: e.target.value })}
+                                        aria-describedby="category-meta-help"
+                                        className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2 border"
+                                    />
+                                    <p id="category-meta-help" className="mt-1 text-xs text-gray-500">Summarise this category for search. Leave blank to use a short extract from its description.</p>
                                 </div>
                                 <label className="col-span-2 flex items-center">
                                     <input

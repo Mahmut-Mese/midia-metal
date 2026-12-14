@@ -27,6 +27,7 @@ afterEach(cleanup);
 async function edit(specifications: unknown = fixture.specifications, failFirstSave = false) {
   let attempts = 0;
   fetchMock.mockImplementation(async (url, options) => {
+    if (url === '/v1/settings') return [];
     if (url === '/admin/product-category-list') return [];
     if (options?.method === 'PUT') {
       if (failFirstSave && attempts++ === 0) throw new Error('Connection interrupted');

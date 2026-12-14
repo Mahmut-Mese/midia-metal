@@ -21,6 +21,7 @@ class ProductCategoryController extends Controller
             'name' => 'required|string|max:255',
             'image' => 'nullable|string',
             'description' => 'nullable|string',
+            'meta_description' => 'nullable|string|max:500',
             'active' => 'boolean',
             'order' => 'integer',
         ]);
@@ -46,6 +47,7 @@ class ProductCategoryController extends Controller
             'name' => 'required|string|max:255',
             'image' => 'nullable|string',
             'description' => 'nullable|string',
+            'meta_description' => 'nullable|string|max:500',
             'active' => 'boolean',
             'order' => 'integer',
         ]);

@@ -16,6 +16,7 @@ import { normalizeMediaUrl } from '@/lib/media';
 import AdaptiveProductImage from '@/components/AdaptiveProductImage.astro';
 import { PRODUCT_IMAGE_BACKGROUND } from '@/lib/product-image';
 import { resolveShopPriceFilter, matchesShopPrice } from '@/lib/shop-price-filter';
+import type { ProductCategory } from '@/types/product';
 
 const INITIAL_VISIBLE_COUNT = 18;
 const SHOW_MORE_COUNT = 9;
@@ -44,7 +45,8 @@ const priceFilter = resolveShopPriceFilter(rawMinPrice, rawMaxPrice);
 const filterPriceError = priceFilter.error;
 
 let products: any[] = [];
-let categories: any[] = [];
+let categories: ProductCategory[] = [];
+let enquiryCategories: ProductCategory[] = [];
 let tags: string[] = [];
 
 try {
@@ -58,7 +60,7 @@ try {
 
   const [firstPage, catsRes, tagsRes] = await Promise.all([
     fetchPublicPage(`${API}/products?${queryStr}`),
-    fetchPublicList(`${API}/product-categories`).catch(() => []),
+    fetchPublicList<ProductCategory>(`${API}/product-categories`).catch(() => []),
     fetchPublicList(`${API}/products/tags`).catch(() => []),
   ]);
   products = firstPage.data;
@@ -67,8 +69,8 @@ try {
     const next = await fetchPublicPage(`${API}/products?${queryStr}&page=${page}`);
     products = products.concat(next.data);
   }
-  categories = catsRes
-    .filter((category: any) => Number(category.products_count) > 0);
+  categories = catsRes.filter(category => Number(category.products_count) > 0);
+  enquiryCategories = catsRes.filter(category => category.slug && Number(category.products_count) === 0);
   tags = Array.isArray(tagsRes) ? tagsRes : [];
 } catch (e) {
   return temporarilyUnavailable();
@@ -198,7 +200,7 @@ const initialVisibleProducts = Math.min(INITIAL_VISIBLE_COUNT, filteredProducts.
                     <AdaptiveProductImage
                       background={PRODUCT_IMAGE_BACKGROUND}
                       src={normalizeMediaUrl(product.image)}
-                      alt={product.name}
+                      alt={product.image_alt || product.name}
                       class="w-full aspect-square"
                       imageClass="transition-transform duration-300 group-hover:scale-[1.02]"
                       width={400}
@@ -267,7 +269,7 @@ const initialVisibleProducts = Math.min(INITIAL_VISIBLE_COUNT, filteredProducts.
             <div>
               <h3 class="text-[16px] leading-none font-semibold text-primary mb-5 font-sans">Categories</h3>
               <ul class="space-y-3">
-                {categories.map((category: any) => (
+                {categories.map(category => (
                   <li>
                     <label class={`text-[15px] inline-flex items-center gap-2 transition-colors cursor-pointer ${categoryParam === category.slug ? 'text-orange font-semibold' : 'text-primary hover:text-orange'}`}>
                       <input type="radio" name="category" value={category.slug} checked={categoryParam === category.slug} onchange="this.form?.requestSubmit()" class="h-4 w-4 accent-orange" />
@@ -283,6 +285,17 @@ const initialVisibleProducts = Math.min(INITIAL_VISIBLE_COUNT, filteredProducts.
                 </li>
               </ul>
             </div>
+
+            {enquiryCategories.length > 0 && (
+              <nav aria-label="Category enquiries">
+                <h3 class="text-[16px] leading-none font-semibold text-primary mb-5 font-sans">Category enquiries</h3>
+                <ul class="space-y-3">
+                  {enquiryCategories.map(category => (
+                    <li><a class="text-[15px] text-primary underline hover:text-orange" href={`/shop/category/${encodeURIComponent(category.slug)}`}>{category.name}</a></li>
+                  ))}
+                </ul>
+              </nav>
+            )}
 
             <div>
               <div class="flex items-center justify-between gap-4 mb-5">

@@ -23,6 +23,7 @@ afterEach(cleanup);
 it.each(['default', 'selection_table'])('preserves the saved combination structure and %s layout through edit and save', async layout => {
   const fixture = { ...product, frontend_variant_layout: layout, selection_table_config: layout === 'selection_table' ? { tab_option: 'Finish' } : null };
   fetchMock.mockImplementation(async (url, options) => {
+    if (url === '/v1/settings') return [];
     if (url === '/admin/product-category-list') return [];
     if (options?.method === 'PUT') return fixture;
     return { data: [fixture] };
@@ -48,6 +49,7 @@ it.each(['default', 'selection_table'])('preserves the saved combination structu
 it.each([false, true])('lets admin change a product divider flag initially set to %s and save shipping measurements', async isDividerBar => {
   const fixture = { ...product, is_divider_bar: isDividerBar, shipping_weight_kg: 2, shipping_length_cm: 150, shipping_width_cm: 4, shipping_height_cm: 3 };
   fetchMock.mockImplementation(async (url, options) => {
+    if (url === '/v1/settings') return [];
     if (url === '/admin/product-category-list') return [];
     if (options?.method === 'PUT') return fixture;
     return { data: [fixture] };

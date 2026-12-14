@@ -15,6 +15,7 @@ import { buildBreadcrumbJsonLd, buildItemListJsonLd } from '@/lib/seo';
 import { normalizeMediaUrl } from '@/lib/media';
 import AdaptiveProductImage from '@/components/AdaptiveProductImage.astro';
 import { PRODUCT_IMAGE_BACKGROUND } from '@/lib/product-image';
+import type { ProductCategory } from '@/types/product';
 
 const siteUrl = import.meta.env.SITE;
 const API = `${getApiBase()}/v1`;
@@ -29,7 +30,7 @@ let category;
 let productsPage;
 try {
   [category, productsPage] = await Promise.all([
-    fetchPublicRecord(`${API}/product-categories/${encodeURIComponent(slug!)}`),
+    fetchPublicRecord<ProductCategory>(`${API}/product-categories/${encodeURIComponent(slug!)}`),
     fetchPublicPage(`${API}/products?${productParams}`).catch(() => { throw new Error("Category products temporarily unavailable"); }),
   ]);
 } catch (error) {
@@ -42,7 +43,7 @@ const total = productsPage.total || 0;
 if (page > lastPage) return Astro.redirect(categoryPageUrl(lastPage));
 
 const pageTitle = category?.name || 'Category';
-const pageDescription = category?.description || `Browse ${pageTitle} products from Midia Metal.`;
+const pageDescription = category.search_description || `Browse ${pageTitle} products from Midia Metal.`;
 const categoryImage = normalizeMediaUrl(category?.image, '/logo.png');
 
 // CollectionPage + ItemList JSON-LD
@@ -119,7 +120,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
                 <AdaptiveProductImage
                   background={PRODUCT_IMAGE_BACKGROUND}
                   src={normalizeMediaUrl(product.image)}
-                  alt={product.name}
+                  alt={product.image_alt || product.name}
                   class="w-full aspect-square"
                   imageClass="transition-transform duration-300 group-hover:scale-[1.02]"
                   width={400}

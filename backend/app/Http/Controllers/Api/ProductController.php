@@ -51,7 +51,7 @@ class ProductController extends Controller
         }
 
         $products = $query->paginate($perPage);
-        $products->getCollection()->each->makeHidden(['description', 'gallery']);
+        $products->getCollection()->each->makeHidden(['description', 'gallery', 'image_alt_texts', 'search_title', 'meta_description']);
 
         return response()->json($products);
     }
@@ -107,7 +107,7 @@ class ProductController extends Controller
             $related = $related->concat($extras);
         }
 
-        return response()->json($related->each->makeHidden(['description', 'gallery']));
+        return response()->json($related->each->makeHidden(['description', 'gallery', 'image_alt_texts', 'search_title', 'meta_description']));
     }
 
     public function categories()
@@ -126,6 +126,7 @@ class ProductController extends Controller
             ProductCategory::where('active', true)
                 ->where('slug', $slug)
                 ->firstOrFail()
+                ->append('search_description')
         );
     }
 
@@ -149,7 +150,7 @@ class ProductController extends Controller
                 ->where('active', true)
                 ->where('featured', true)
                 ->orderBy('order')
-                ->get()->each->makeHidden(['description', 'gallery'])
+                ->get()->each->makeHidden(['description', 'gallery', 'image_alt_texts', 'search_title', 'meta_description'])
         );
     }
 

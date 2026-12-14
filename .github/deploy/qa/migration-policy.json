@@ -93,6 +93,18 @@
     "database/migrations/2026_12_10_210100_create_dpd_pickup_orders_table.php": {
       "sha256": "09afc17c96ad4dfe68fb495486202a6455264c429ca00809ef83b03f9f3d2514",
       "rationale": "Adds an empty collection membership table for orders. Older application versions can still create orders and delete orders with cascading membership cleanup."
+    },
+    "database/migrations/2026_12_11_000000_add_search_metadata_to_products.php": {
+      "sha256": "002665f5c0ef94b477e3025890adeb84ed0211645c62b3907315265b40a741a6",
+      "rationale": "Adds three nullable fields for product search copy and image descriptions. Existing products and older writers can use their existing fields."
+    },
+    "database/migrations/2026_12_11_010000_add_meta_description_to_product_categories.php": {
+      "sha256": "82f6c2fe42f379e455b35dc3b5f010dc8d27d561e055a99cc13e781e27b06dce",
+      "rationale": "Adds an optional category search summary. Existing categories keep their descriptions and older writers can omit the new column."
+    },
+    "database/migrations/2026_12_11_010001_add_image_alt_to_blog_posts.php": {
+      "sha256": "19fbcd21561ac47b015f7c089f2bb163b01d5a73ec83b7c2c7aba587b7776f35",
+      "rationale": "Adds a nullable cover image description to blog posts. Older versions can continue publishing articles with the existing title and image fields."
     }
   }
 }

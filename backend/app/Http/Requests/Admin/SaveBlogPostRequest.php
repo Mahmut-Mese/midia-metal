@@ -23,6 +23,7 @@ class SaveBlogPostRequest extends FormRequest
         return [
             'title' => 'required|string|max:255',
             'image' => 'nullable|string',
+            'image_alt' => 'nullable|string|max:500',
             'excerpt' => 'nullable|string',
             'content' => 'nullable|string',
             ...ContentVideos::rules(),

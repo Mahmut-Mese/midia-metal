@@ -330,7 +330,7 @@ export default function ShopIsland({
                   {products.map((p) => (
                     <a href={`/shop/${p.slug}`} key={p.id} className="group">
                       <div className="bg-[#f7f8fa] mb-4">
-                        <ProductImage src={p.image} alt={p.name} className="w-full aspect-square" imageClassName="transition-transform duration-300 group-hover:scale-[1.02]" />
+                        <ProductImage src={p.image} alt={p.image_alt || p.name} className="w-full aspect-square" imageClassName="transition-transform duration-300 group-hover:scale-[1.02]" />
                       </div>
                       <h3 className="font-sans text-[16px] md:text-[20px] leading-tight font-semibold text-orange transition-colors">
                         {getStandardizedDisplayTitle(p)}

@@ -60,6 +60,7 @@ afterEach(cleanup);
 async function mountProducts(fixtures = [product()]) {
   let products = copy(fixtures);
   fetchMock.mockImplementation(async (url, options) => {
+    if (url === '/v1/settings') return [];
     if (url === '/admin/product-category-list') return [];
     if (options?.method === 'PUT') {
       const saved = JSON.parse(options.body as string);

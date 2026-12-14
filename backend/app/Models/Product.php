@@ -25,6 +25,9 @@ class Product extends Model
         'old_price',
         'image',
         'gallery',
+        'search_title',
+        'meta_description',
+        'image_alt_texts',
         'description',
         'pdf_download_enabled',
         'product_category_id',
@@ -49,6 +52,8 @@ class Product extends Model
     ];
 
     protected $attributes = ['pdf_download_enabled' => true];
+
+    protected $appends = ['image_alt'];
 
     protected $casts = [
         'pdf_download_enabled' => 'boolean',
@@ -87,6 +92,58 @@ class Product extends Model
     public function getGalleryAttribute($value)
     {
         return $this->normalizeMediaArray($value);
+    }
+
+    /** Upload URLs can have different hosts in the editor and on the storefront. */
+    public static function photoKey(string $url): string
+    {
+        $path = parse_url($url, PHP_URL_PATH) ?: '';
+        if (str_starts_with($path, '/storage/')) {
+            return $path;
+        }
+        if (str_starts_with($path, 'storage/')) {
+            return '/'.$path;
+        }
+        if (str_starts_with($path, 'uploads/')) {
+            return '/storage/'.$path;
+        }
+
+        return $url;
+    }
+
+    public function setImageAltTextsAttribute(?array $values): void
+    {
+        $stored = [];
+        foreach ($values ?? [] as $url => $alt) {
+            if (filled($alt)) {
+                $stored[self::photoKey($url)] = trim($alt);
+            }
+        }
+        $this->attributes['image_alt_texts'] = $stored ? json_encode($stored, JSON_THROW_ON_ERROR) : null;
+    }
+
+    /** Expose captions using the same URLs as image and gallery, in their current order. */
+    public function getImageAltTextsAttribute(?string $value): array
+    {
+        $stored = json_decode($value ?? '{}', true, flags: JSON_THROW_ON_ERROR);
+        if (! $stored) {
+            return [];
+        }
+        $captions = [];
+        $gallery = $this->gallery;
+        foreach (array_filter([$this->image, ...(is_array($gallery) ? $gallery : [])], 'is_string') as $url) {
+            $key = self::photoKey($url);
+            if (isset($stored[$key])) {
+                $captions[$url] = $stored[$key];
+            }
+        }
+
+        return $captions;
+    }
+
+    public function getImageAltAttribute(): ?string
+    {
+        return $this->image_alt_texts[$this->image] ?? null;
     }
 
     public function orderItems()

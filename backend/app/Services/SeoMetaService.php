@@ -245,6 +245,10 @@ class SeoMetaService
             '/<script[^>]+data-server-seo=["\']true["\'][^>]*>.*?<\/script>/is',
         ];
 
+        if (array_key_exists('image_alt', $meta)) {
+            $patterns[] = '/<meta[^>]+property=["\']og:image:alt["\'][^>]*>/i';
+            $patterns[] = '/<meta[^>]+name=["\']twitter:image:alt["\'][^>]*>/i';
+        }
         $html = preg_replace($patterns, '', $html) ?? $html;
 
         $tags = [
@@ -265,11 +269,17 @@ class SeoMetaService
             '<meta name="twitter:image" content="'.$escape($meta['image']).'">',
         ];
 
+        if (array_key_exists('image_alt', $meta)) {
+            $tags[] = '<meta property="og:image:alt" content="'.$escape($meta['image_alt'] ?: $meta['title']).'">';
+            if (filled($meta['image_alt'])) {
+                $tags[] = '<meta name="twitter:image:alt" content="'.$escape($meta['image_alt']).'">';
+            }
+        }
         foreach ($meta['jsonLd'] as $jsonLd) {
             $tags[] = '<script type="application/ld+json" data-server-seo="true">'.json_encode($jsonLd, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE).'</script>';
         }
 
-        return preg_replace('/<\/head>/i', implode("\n", $tags)."\n</head>", $html, 1) ?? $html;
+        return preg_replace_callback('/<\/head>/i', fn () => implode("\n", $tags)."\n</head>", $html, 1) ?? $html;
     }
 
     /**
@@ -427,7 +437,7 @@ class SeoMetaService
         $category = ProductCategory::where('active', true)->where('slug', $slug)->first();
         if ($category) {
             $meta['title'] = $category->name.' Products | '.$siteName;
-            $meta['description'] = $this->normalizeText($category->description ?: ('Browse '.$category->name.' products from '.$siteName.'.'));
+            $meta['description'] = $category->search_description ?? 'Browse '.$category->name.' products from '.$siteName.'.';
             $meta['image'] = $this->absoluteUrl($baseUrl, $category->image);
             $meta['jsonLd'] = [$this->breadcrumbJsonLd([
                 ['name' => 'Home', 'url' => $baseUrl.'/'],
@@ -459,10 +469,13 @@ class SeoMetaService
 
             $canonicalUrl = $this->absoluteUrl($baseUrl, 'shop/'.($product->slug ?: $identifier));
             $meta['canonical'] = $canonicalUrl;
-            $meta['title'] = $product->name.' | '.$siteName;
-            $meta['description'] = $this->normalizeText($product->description ?: ($product->category->description ?? $product->name));
+            $title = $product->search_title ?: $product->name;
+            $meta['title'] = Str::contains($title, $siteName, true) ? $title : $title.' | '.$siteName;
+            $meta['description'] = $product->meta_description ?: $this->normalizeText($product->description ?: ($product->category->description ?? $product->name));
             $meta['type'] = 'product';
-            $meta['image'] = $this->absoluteUrl($baseUrl, $product->image);
+            $photo = $product->image ?: ($product->gallery[0] ?? null);
+            $meta['image'] = $photo ? $this->absoluteUrl($baseUrl, $photo) : $defaultImage;
+            $meta['image_alt'] = $photo ? ($product->image_alt_texts[$photo] ?? null) : null;
             $stockQuantity = (int) ($product->stock_quantity ?? 0);
             $trackStock = (bool) ($product->track_stock ?? false);
             $availability = (! $trackStock || $stockQuantity > 0)
@@ -480,7 +493,7 @@ class SeoMetaService
                     '@type' => 'Product',
                     'name' => $product->name,
                     'description' => $this->normalizeText($product->description ?: $product->name, 500),
-                    'image' => [$this->absoluteUrl($baseUrl, $product->image)],
+                    'image' => $photo ? [$meta['image']] : [],
                     'sku' => $product->sku ?? (string) $product->id,
                     'brand' => [
                         '@type' => 'Brand',
@@ -588,6 +601,9 @@ class SeoMetaService
             $meta['description'] = $this->normalizeText($post->excerpt ?: $post->content ?: $post->title);
             $meta['type'] = 'article';
             $meta['image'] = $post->image ? $this->absoluteUrl($baseUrl, $post->image) : $defaultImage;
+            if ($post->image && filled($post->image_alt)) {
+                $meta['image_alt'] = $post->image_alt;
+            }
             $meta['jsonLd'] = [
                 $this->breadcrumbJsonLd([
                     ['name' => 'Home', 'url' => $baseUrl.'/'],

@@ -120,7 +120,7 @@ const itemListJsonLd = posts.length > 0
                   <a href={`/blog/${post.slug}`} class="block relative overflow-hidden bg-[#f7f8fa]">
                     <Image
                       src={post.image}
-                      alt={post.title}
+                      alt={post.image_alt || post.title}
                       width={800}
                       height={500}
                       loading={index === 0 ? "eager" : "lazy"}
@@ -244,7 +244,7 @@ const itemListJsonLd = posts.length > 0
               {recentPosts.map((post) => (
                 <li class="flex gap-3">
                   {post.image?.trim() && (
-                    <Image src={post.image} alt={post.title} width={80} height={80} loading="lazy" decoding="async" class="w-20 h-20 object-cover flex-shrink-0 bg-[#f7f8fa]" />
+                    <Image src={post.image} alt={post.image_alt || post.title} width={80} height={80} loading="lazy" decoding="async" class="w-20 h-20 object-cover flex-shrink-0 bg-[#f7f8fa]" />
                   )}
                   <div>
                     <a href={`/blog/${post.slug}`} class="text-[15px] font-semibold text-orange hover:text-orange/80 transition-colors leading-snug">
