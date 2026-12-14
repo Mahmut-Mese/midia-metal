@@ -23,7 +23,7 @@ export function preparePublicHtml(html: string): string {
     }
     if (node.tagName === "img") {
       const src = node.attrs.find(attribute => attribute.name === "src");
-      if (src && /^(?:(?:https?:)?\/\/|\/?uploads\/|storage\/)/i.test(src.value)) {
+      if (src && /^(?:(?:https?:)?\/\/|\/?uploads\/|\/?storage\/)/i.test(src.value)) {
         const local = normalizeMediaUrl(src.value, "");
         if (local.startsWith("/storage/") && local !== src.value) {
           src.value = local;

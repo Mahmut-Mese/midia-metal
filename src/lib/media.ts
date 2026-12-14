@@ -8,7 +8,7 @@ const CATALOGUE_UPLOAD_HOSTS = new Set([
   "staging-api.midiawork.com",
 ]);
 
-export const normalizeMediaUrl = (value: unknown, fallback = "/logo.png") => {
+const mediaPath = (value: unknown, fallback: string) => {
   if (typeof value !== "string") return fallback;
   const trimmed = value.trim();
   if (!trimmed) return fallback;
@@ -30,4 +30,17 @@ export const normalizeMediaUrl = (value: unknown, fallback = "/logo.png") => {
   if (trimmed.startsWith("storage/")) return `/${trimmed}`;
   if (trimmed.startsWith("/")) return trimmed;
   return `/${trimmed}`;
+};
+
+// Give public photos a stable cache key separate from pre-launch noindex responses.
+// Keep signed URLs, existing versions, external hosts and private files intact.
+export function versionCatalogueImage(path: string): string {
+  return /^\/storage\/(?:uploads|product-content)\/[^/?#]+\.(?:avif|gif|jpe?g|png|webp)$/i.test(path)
+    ? path + "?v=1"
+    : path;
+}
+
+export const normalizeMediaUrl = (value: unknown, fallback = "/logo.png") => {
+  const path = mediaPath(value, fallback);
+  return import.meta.env.MIDIA_LIVE_BUILD === true ? versionCatalogueImage(path) : path;
 };

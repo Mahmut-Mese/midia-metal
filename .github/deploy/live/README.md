@@ -9,6 +9,10 @@ together. Login, admin, account, checkout, internal searches, errors, API
 responses and private uploads retain their exclusions. Search directives do
 not restrict access to a URL.
 
+Live catalogue uploads use a stable ?v=1 image URL to avoid pre-launch
+cached headers. Keep this version stable between deployments. No change to
+the stored file path or the page canonical is needed.
+
 ## Build and check
 
 ```sh

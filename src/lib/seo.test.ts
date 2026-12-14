@@ -9,7 +9,7 @@ import {
   parseUkPostalAddress,
   stripHtml,
 } from "./seo";
-import { normalizeMediaUrl } from "./media";
+import { normalizeMediaUrl, versionCatalogueImage } from "./media";
 
 const site = "https://midiametal.com";
 const url = `${site}/shop/fixture`;
@@ -123,5 +123,25 @@ describe("media hosts", () => {
     expect(normalizeMediaUrl("https://[", "")).toBe("");
     expect(normalizeMediaUrl("https://cdn.example.com/storage/uploads/x.png")).toBe("https://cdn.example.com/storage/uploads/x.png");
     expect(normalizeMediaUrl("https://api-test.midiawork.com/other/x.png")).toBe("https://api-test.midiawork.com/other/x.png");
+  });
+});
+
+describe("catalogue image publication", () => {
+  it("versions a public image once and keeps the default build unchanged", () => {
+    for (const path of ["/storage/uploads/bowl.JPG", "/storage/product-content/sink.webp"]) {
+      expect(normalizeMediaUrl(path)).toBe(path);
+      expect(versionCatalogueImage(path)).toBe(path + "?v=1");
+      expect(versionCatalogueImage(versionCatalogueImage(path))).toBe(path + "?v=1");
+    }
+  });
+
+  it("leaves other URLs and existing query strings untouched", () => {
+    for (const path of [
+      "/storage/quotes/example.jpg", "/storage/labels/label.png", "/storage/uploads/book.pdf",
+      "/storage/uploads/x.png?size=100", "/storage/uploads/hero.jpg#detail",
+      "https://cdn.example.com/storage/uploads/x.png", "/images/photo.jpg",
+    ]) {
+      expect(versionCatalogueImage(path)).toBe(path);
+    }
   });
 });
