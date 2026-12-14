@@ -59,7 +59,12 @@ by the deployed runtime. Use `DIST_DIR` when validating a custom build directory
    alongside it as `.htaccess`. Render `web.htaccess.template` into the public
    root, replacing `@LIVE_ROOT@` with the absolute private live root. Link public
    `storage` to the live public uploads and put `storage.htaccess` in that uploads
-   directory as `.htaccess`. Do not leave the old placeholder index active.
+   directory as `.htaccess`. Install `catalogue-images.htaccess` as the child
+   `.htaccess` in `storage/app/public/uploads` and `storage/app/public/product-content`
+   for live search. These two folders contain the public catalogue images.
+   Leave the storage exclusion in place for quotes, labels and other files.
+   Check an uploaded image and an inline image for an HTTP 200 without noindex.
+   Do not leave the old placeholder index active.
 6. Atomically point `.midia-live/current` to the prepared release and touch its
    `frontend/tmp/restart.txt`. Keep the previous release and document-root backup.
    Check the public health endpoint for the expected release. If Hostinger still
@@ -74,7 +79,7 @@ by the deployed runtime. Use `DIST_DIR` when validating a custom build directory
    pages should return index, follow on live. Check that admin, account, cart,
    API and error responses still return noindex. Verify QA stays excluded.
    Install the storage rules before removing the old web root's blanket
-   exclusion. Restore both files together when rolling back.
+   exclusion. Restore the corresponding web and storage rules together when rolling back.
 
 ## Daily DPD pickups
 
@@ -124,4 +129,4 @@ URLs against the final domain. Preserve existing payment, email and shipping
 behavior unless separately configured; publishing does not enable those services.
 
 No automated main-domain deployment or database provisioning is installed by
-these templates. Keep indexing disabled until explicitly requested otherwise.
+these templates. Keep QA and local builds excluded from search.

@@ -1,0 +1,7 @@
+# Only public catalogue image directories receive this file.
+<IfModule mod_headers.c>
+    <FilesMatch "(?i)\.(avif|gif|jpe?g|png|webp)$">
+        Header always unset X-Robots-Tag
+        Header unset X-Robots-Tag
+    </FilesMatch>
+</IfModule>
