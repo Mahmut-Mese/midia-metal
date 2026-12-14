@@ -160,7 +160,7 @@ class ShippingOptionsTest extends TestCase
         Http::preventStrayRequests();
         Log::spy();
         $product = Product::factory()->create([
-            'shipping_class' => 'standard', 'is_divider_bar' => false,
+            'shipping_class' => 'standard',
             'shipping_weight_kg' => 2, 'shipping_length_cm' => 30,
             'shipping_width_cm' => 20, 'shipping_height_cm' => 10,
         ]);
@@ -184,7 +184,7 @@ class ShippingOptionsTest extends TestCase
     {
         $product = Product::factory()->create([
             'name' => 'Extraction canopy', 'shipping_class' => 'freight',
-            'is_divider_bar' => false, 'shipping_weight_kg' => 0,
+            'shipping_weight_kg' => 0,
             'shipping_length_cm' => 0, 'shipping_width_cm' => 0, 'shipping_height_cm' => 0,
         ]);
 

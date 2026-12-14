@@ -8,16 +8,8 @@ class CarrierRoutingPolicy
     // The agreed DPD Local tariff applies an oversize surcharge above one metre.
     private const DPD_STANDARD_MAX_LENGTH_CM = 100;
 
-    public function route(array $parcel, bool $isDividerBar, string $shippingClass = 'standard'): string
+    public function route(array $parcel, string $shippingClass = 'standard'): string
     {
-        if ($isDividerBar) {
-            if (! $this->accepts('fedex', $parcel)) {
-                throw new ShippingQuoteException('fedex_parcel_limits_exceeded', 'A divider bar exceeds the FedEx parcel limits. Please contact us for a delivery quote.', 'fedex');
-            }
-
-            return 'fedex';
-        }
-
         if ($shippingClass === 'freight') {
             return 'palletways';
         }

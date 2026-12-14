@@ -283,7 +283,6 @@ export default function AdminProducts() {
                 shipping_width_cm: null,
                 shipping_height_cm: null,
                 shipping_class: "standard",
-                is_divider_bar: false,
                 ships_separately: false,
                 order: 0,
                 specifications: {},
@@ -417,7 +416,7 @@ export default function AdminProducts() {
             finalProduct.shipping_length_cm = normalizeShippingNumber(finalProduct.shipping_length_cm);
             finalProduct.shipping_width_cm = normalizeShippingNumber(finalProduct.shipping_width_cm);
             finalProduct.shipping_height_cm = normalizeShippingNumber(finalProduct.shipping_height_cm);
-            finalProduct.is_divider_bar = Boolean(finalProduct.is_divider_bar);
+            delete finalProduct.is_divider_bar;
             if (finalProduct.shipping_class !== "freight") {
                 finalProduct.freight_delivery_price = null;
             } else {
@@ -1800,19 +1799,6 @@ export default function AdminProducts() {
                                     </div>
                                     <fieldset className="col-span-2 space-y-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
                                         <legend className="px-1 text-sm font-semibold text-[#10275c]">Shipping</legend>
-                                        <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
-                                            <input
-                                                type="checkbox"
-                                                checked={Boolean(currentProduct.is_divider_bar)}
-                                                onChange={(event) => setCurrentProduct({ ...currentProduct, is_divider_bar: event.target.checked })}
-                                                aria-describedby="divider-bar-shipping-help"
-                                                className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
-                                            />
-                                            Divider bar — ship with FedEx
-                                        </label>
-                                        <p id="divider-bar-shipping-help" className="text-xs text-gray-600">
-                                            Standard parcels use DPD. Long parcels use FedEx when eligible. Heavy or bulky items can use Palletways. Tick this box to send a divider bar with FedEx at any length within its limits.
-                                        </p>
                                         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                                             <label className="text-sm text-gray-700">
                                                 Product weight (kg)

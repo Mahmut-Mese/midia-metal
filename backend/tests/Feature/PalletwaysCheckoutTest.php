@@ -82,7 +82,7 @@ class PalletwaysCheckoutTest extends TestCase
     private function product(array $extra = []): Product
     {
         return Product::factory()->create(array_replace([
-            'active' => true, 'is_divider_bar' => false, 'price' => '£50.00', 'shipping_class' => 'freight',
+            'active' => true, 'price' => '£50.00', 'shipping_class' => 'freight',
             'shipping_length_cm' => 100, 'shipping_width_cm' => 90, 'shipping_height_cm' => 80, 'shipping_weight_kg' => 200,
         ], $extra));
     }

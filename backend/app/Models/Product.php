@@ -43,7 +43,6 @@ class Product extends Model
         'shipping_width_cm',
         'shipping_height_cm',
         'shipping_class',
-        'is_divider_bar',
         'ships_separately',
         'freight_delivery_price',
         'specifications',
@@ -52,6 +51,8 @@ class Product extends Model
     ];
 
     protected $attributes = ['pdf_download_enabled' => true];
+
+    protected $hidden = ['is_divider_bar'];
 
     protected $appends = ['image_alt'];
 
@@ -72,7 +73,6 @@ class Product extends Model
         'shipping_width_cm' => 'float',
         'shipping_height_cm' => 'float',
         'ships_separately' => 'boolean',
-        'is_divider_bar' => 'boolean',
         'freight_delivery_price' => 'float',
         'specifications' => 'array',
         'variants' => 'array',

@@ -137,8 +137,6 @@ export interface Product extends ShippingDimensions {
   stock_quantity: number;
   track_stock: boolean;
   shipping_class: ShippingClass | string | null;
-  /** Divider bars are shipped exclusively with FedEx. */
-  is_divider_bar: boolean;
   ships_separately: boolean;
   freight_delivery_price: number | null;
   specifications: Record<string, string> | null;

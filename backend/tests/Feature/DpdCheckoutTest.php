@@ -66,7 +66,7 @@ class DpdCheckoutTest extends TestCase
 
     private function product(): Product
     {
-        return Product::factory()->create(['active' => true, 'is_divider_bar' => false, 'price' => '£50.00',
+        return Product::factory()->create(['active' => true, 'price' => '£50.00',
             'shipping_class' => 'standard', 'shipping_weight_kg' => 2, 'shipping_length_cm' => 30,
             'shipping_width_cm' => 20, 'shipping_height_cm' => 10]);
     }
@@ -287,7 +287,7 @@ class DpdCheckoutTest extends TestCase
         $this->fakeServices();
         config(['services.shipping.carriers.palletways.pricebook_enabled' => false]);
         $body = $this->requestBody($this->product());
-        $pallet = Product::factory()->create(['is_divider_bar' => false, 'shipping_class' => 'freight',
+        $pallet = Product::factory()->create(['shipping_class' => 'freight',
             'shipping_weight_kg' => 75, 'shipping_length_cm' => 100, 'shipping_width_cm' => 90, 'shipping_height_cm' => 80]);
         $body['items'][] = ['product_id' => $pallet->id, 'quantity' => 1];
         $this->postJson('/api/v1/shipping/options', $body)->assertUnprocessable()

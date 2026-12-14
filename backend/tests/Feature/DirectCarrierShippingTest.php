@@ -39,7 +39,7 @@ class DirectCarrierShippingTest extends TestCase
         return Product::factory()->create(array_replace([
             'price' => '£50.00', 'shipping_weight_kg' => 2, 'shipping_length_cm' => 30,
             'shipping_width_cm' => 20, 'shipping_height_cm' => 10,
-            'shipping_class' => 'standard', 'is_divider_bar' => false,
+            'shipping_class' => 'standard',
         ], $attributes));
     }
 
@@ -47,7 +47,7 @@ class DirectCarrierShippingTest extends TestCase
     {
         $products = [
             $this->product(),
-            $this->product(['is_divider_bar' => true, 'shipping_length_cm' => 80, 'shipping_width_cm' => 5, 'shipping_height_cm' => 5]),
+            $this->product(['shipping_length_cm' => 175, 'shipping_width_cm' => 5, 'shipping_height_cm' => 5]),
             $this->product(['shipping_class' => 'freight', 'shipping_weight_kg' => 75, 'shipping_length_cm' => 110, 'shipping_width_cm' => 70, 'shipping_height_cm' => 90]),
         ];
 
@@ -274,7 +274,7 @@ class DirectCarrierShippingTest extends TestCase
                 'ratedShipmentDetails' => [['rateType' => 'ACCOUNT', 'currency' => 'GBP', 'totalNetFedExCharge' => 10]],
             ]]]]),
         ]);
-        $items = [['product_id' => $this->product(['is_divider_bar' => true])->id, 'quantity' => 1]];
+        $items = [['product_id' => $this->product(['shipping_length_cm' => 130])->id, 'quantity' => 1]];
         $quote = $this->quote($items);
         $gateway = app(DirectCarrierGateway::class);
         $this->assertTrue($gateway->matchesEnvironment($quote));

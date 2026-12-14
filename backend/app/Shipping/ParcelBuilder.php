@@ -90,13 +90,12 @@ class ParcelBuilder
 
             $profile['carrier'] = $this->routingPolicy->route(
                 $this->applyPackagingAllowance($this->createDraftParcel($profile)),
-                $profile['is_divider_bar'],
                 $profile['shipping_class'],
             );
             if ($profile['carrier'] === 'palletways' && ! $profile['complete_measurements']) {
                 throw new ShippingQuoteException('shipping_measurements_missing', 'The weight and dimensions for "'.$product->name.'" need to be confirmed before pallet delivery can be priced. Please contact us for a delivery quote.', 'palletways');
             }
-            if ($profile['carrier'] === 'fedex' && ! $profile['is_divider_bar'] && ! $profile['complete_measurements']) {
+            if ($profile['carrier'] === 'fedex' && ! $profile['complete_measurements']) {
                 throw new ShippingQuoteException('shipping_measurements_missing', 'The weight and dimensions for "'.$product->name.'" need to be confirmed before FedEx delivery can be priced. Please contact us for a delivery quote.', 'fedex');
             }
             $profile['shipping_class'] = $profile['carrier'] === 'palletways' ? 'freight' : 'standard';
@@ -235,7 +234,6 @@ class ParcelBuilder
             'product_id' => $product->id,
             'complete_measurements' => $completeMeasurements,
             'product_name' => $product->name,
-            'is_divider_bar' => (bool) $product->is_divider_bar,
             'shipping_class' => $shippingClass,
             'ships_separately' => $shipsSeparately,
             'weight_kg' => $weight,
@@ -286,7 +284,7 @@ class ParcelBuilder
      */
     private function canAddUnit(array $parcel, array $unit): bool
     {
-        if ($parcel['carrier'] !== $unit['carrier'] || $parcel['units'][0]['is_divider_bar'] !== $unit['is_divider_bar']) {
+        if ($parcel['carrier'] !== $unit['carrier']) {
             return false;
         }
 

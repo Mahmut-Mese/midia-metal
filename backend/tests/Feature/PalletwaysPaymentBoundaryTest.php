@@ -54,7 +54,7 @@ class PalletwaysPaymentBoundaryTest extends TestCase
         $this->gateway = new StripeGatewayFake;
         $this->app->instance(StripeGateway::class, $this->gateway);
         $this->product = Product::factory()->tracked(3)->create([
-            'price' => '£50.00', 'active' => true, 'shipping_class' => 'freight', 'is_divider_bar' => false,
+            'price' => '£50.00', 'active' => true, 'shipping_class' => 'freight',
             'shipping_length_cm' => 100, 'shipping_width_cm' => 90, 'shipping_height_cm' => 80,
             'shipping_weight_kg' => 200, 'variants' => null,
         ]);

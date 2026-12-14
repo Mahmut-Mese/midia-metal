@@ -46,8 +46,8 @@ it.each(['default', 'selection_table'])('preserves the saved combination structu
   ]));
 });
 
-it.each([false, true])('lets admin change a product divider flag initially set to %s and save shipping measurements', async isDividerBar => {
-  const fixture = { ...product, is_divider_bar: isDividerBar, shipping_weight_kg: 2, shipping_length_cm: 150, shipping_width_cm: 4, shipping_height_cm: 3 };
+it('saves shipping measurements without displaying or resubmitting a legacy divider flag', async () => {
+  const fixture = { ...product, is_divider_bar: true, shipping_weight_kg: 2, shipping_length_cm: 150, shipping_width_cm: 4, shipping_height_cm: 3 };
   fetchMock.mockImplementation(async (url, options) => {
     if (url === '/v1/settings') return [];
     if (url === '/admin/product-category-list') return [];
@@ -56,13 +56,14 @@ it.each([false, true])('lets admin change a product divider flag initially set t
   });
   render(<AdminProducts />);
   fireEvent.click(await screen.findByRole('button', { name: 'Edit QA matrix' }));
-  const divider = screen.getByRole('checkbox', { name: 'Divider bar — ship with FedEx' });
-  expect(divider).toHaveProperty('checked', isDividerBar);
-  fireEvent.click(divider);
+  expect(screen.queryByRole('checkbox', { name: /divider bar/i })).not.toBeInTheDocument();
+  expect(screen.queryByText(/send a divider bar with FedEx/i)).not.toBeInTheDocument();
   fireEvent.change(screen.getByRole('spinbutton', { name: 'Product weight (kg)' }), { target: { value: '3.25' } });
   fireEvent.change(screen.getByRole('spinbutton', { name: 'Product length (cm)' }), { target: { value: '175' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save Product' }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(true));
   const [, options] = fetchMock.mock.calls.find(([, request]) => request?.method === 'PUT')!;
-  expect(JSON.parse(options!.body as string)).toMatchObject({ is_divider_bar: !isDividerBar, shipping_weight_kg: 3.25, shipping_length_cm: 175 });
+  const saved = JSON.parse(options!.body as string);
+  expect(saved).not.toHaveProperty('is_divider_bar');
+  expect(saved).toMatchObject({ shipping_weight_kg: 3.25, shipping_length_cm: 175 });
 });

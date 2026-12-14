@@ -7,7 +7,6 @@ use App\Models\Product;
 use App\Shipping\ParcelBuilder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\DataProvider;
-use RuntimeException;
 use Tests\TestCase;
 
 class CarrierRoutingTest extends TestCase
@@ -34,7 +33,6 @@ class CarrierRoutingTest extends TestCase
             'shipping_width_cm' => 20,
             'shipping_height_cm' => 10,
             'shipping_class' => 'standard',
-            'is_divider_bar' => false,
         ], $attributes));
     }
 
@@ -135,31 +133,32 @@ class CarrierRoutingTest extends TestCase
         $this->assertTrue($separate['parcel_summary']['contains_separate_parcels']);
     }
 
-    public function test_divider_bars_use_fedex_even_when_they_exceed_dpd_or_have_a_freight_class(): void
+    #[DataProvider('dividerProfiles')]
+    public function test_legacy_divider_flag_does_not_override_normal_routing(array $profile, string $expectedCarrier): void
     {
-        $plan = $this->plan($this->product([
-            'is_divider_bar' => true, 'shipping_class' => 'freight',
-            'shipping_length_cm' => 270, 'shipping_width_cm' => 10, 'shipping_height_cm' => 10,
-        ]));
+        $product = $this->product(['is_divider_bar' => true, ...$profile]);
+        $this->assertTrue((bool) $product->fresh()->getRawOriginal('is_divider_bar'));
 
-        $this->assertSame('fedex', $plan['parcels'][0]['carrier']);
-        $this->assertNull($plan['freight_plan']);
+        $this->assertSame($expectedCarrier, $this->plan($product)['parcels'][0]['carrier']);
     }
 
-    public function test_divider_bars_over_fedex_limits_require_a_quote_without_falling_back_to_palletways(): void
+    public static function dividerProfiles(): array
     {
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('divider bar exceeds the FedEx parcel limits');
-        $this->plan($this->product(['is_divider_bar' => true, 'shipping_weight_kg' => 68]));
+        return [
+            'short bar' => [['shipping_length_cm' => 80], 'dpd'],
+            'catalogue bar' => [['shipping_length_cm' => 250, 'shipping_width_cm' => 3, 'shipping_height_cm' => 0.09, 'shipping_weight_kg' => 1], 'fedex'],
+            'explicit pallet delivery' => [['shipping_length_cm' => 110, 'shipping_class' => 'freight'], 'palletways'],
+            'too heavy for FedEx' => [['shipping_length_cm' => 110, 'shipping_weight_kg' => 68], 'palletways'],
+        ];
     }
 
-    public function test_divider_quantity_splits_at_fedex_limits(): void
+    public function test_long_items_split_at_fedex_weight_limits(): void
     {
-        $plan = $this->plan($this->product(['is_divider_bar' => true, 'shipping_weight_kg' => 35]), 2);
+        $plan = $this->plan($this->product(['shipping_length_cm' => 120, 'shipping_weight_kg' => 35]), 2);
         $this->assertSame(['fedex', 'fedex'], array_column($plan['parcels'], 'carrier'));
     }
 
-    public function test_automatic_fedex_parcels_split_at_the_girth_limit_and_pack_apart_from_dividers(): void
+    public function test_dividers_can_share_fedex_parcels_with_other_products_within_the_girth_limit(): void
     {
         $rail = $this->product(['shipping_length_cm' => 240, 'shipping_width_cm' => 20, 'shipping_height_cm' => 11]);
         $divider = $this->product(['is_divider_bar' => true, 'shipping_length_cm' => 120, 'shipping_width_cm' => 2, 'shipping_height_cm' => 2]);
@@ -168,17 +167,15 @@ class CarrierRoutingTest extends TestCase
             ['product_id' => $divider->id, 'quantity' => 1],
         ]);
 
-        $this->assertSame(['fedex', 'fedex', 'fedex'], array_column($plan['parcels'], 'carrier'));
+        $this->assertSame(['fedex', 'fedex'], array_column($plan['parcels'], 'carrier'));
         $this->assertNull($plan['freight_plan']);
-        foreach ($plan['parcels'] as $parcel) {
-            $this->assertCount(1, $parcel['items']);
-            $this->assertSame(1, $parcel['items'][0]['quantity']);
-        }
+        $this->assertSame([$rail->id, $divider->id], array_column($plan['parcels'][0]['items'], 'product_id'));
+        $this->assertSame([$rail->id], array_column($plan['parcels'][1]['items'], 'product_id'));
     }
 
     public function test_a_long_item_with_a_missing_measurement_requires_a_quote(): void
     {
-        $product = $this->product(['shipping_length_cm' => 210, 'shipping_width_cm' => 0]);
+        $product = $this->product(['is_divider_bar' => true, 'shipping_length_cm' => 210, 'shipping_width_cm' => 0]);
         $this->postJson('/api/v1/shipping/options', [
             'shipping_postcode' => 'IG6 3UG',
             'items' => [['product_id' => $product->id, 'quantity' => 1]],
@@ -191,7 +188,7 @@ class CarrierRoutingTest extends TestCase
     public function test_mixed_orders_keep_all_three_carriers_separate(): void
     {
         $ordinary = $this->product();
-        $divider = $this->product(['is_divider_bar' => true]);
+        $divider = $this->product(['shipping_length_cm' => 175]);
         $freight = $this->product(['shipping_class' => 'freight', 'freight_delivery_price' => 150]);
         $plan = app(ParcelBuilder::class)->buildForCheckoutItems([
             ['product_id' => $ordinary->id, 'quantity' => 2],
@@ -267,17 +264,18 @@ class CarrierRoutingTest extends TestCase
 
         $product->update(['shipping_class' => 'freight']);
         $this->assertSame('palletways', $this->plan($product)['parcels'][0]['carrier']);
-        $product->update(['is_divider_bar' => true]);
-        $this->assertSame('fedex', $this->plan($product)['parcels'][0]['carrier']);
     }
 
-    public function test_admin_can_save_and_change_explicit_divider_classification(): void
+    public function test_admin_product_api_ignores_and_hides_legacy_divider_flag(): void
     {
         $this->actingAs(AdminUser::factory()->create(), 'sanctum');
         $payload = ['name' => 'Divider', 'price_on_request' => true, 'variants' => [], 'is_divider_bar' => true];
-        $created = $this->postJson('/api/admin/products', $payload)->assertCreated()->assertJsonPath('is_divider_bar', true);
-        $this->putJson('/api/admin/products/'.$created->json('id'), array_replace($payload, ['is_divider_bar' => false]))
-            ->assertOk()->assertJsonPath('is_divider_bar', false);
-        $this->assertFalse(Product::findOrFail($created->json('id'))->is_divider_bar);
+        $created = $this->postJson('/api/admin/products', $payload)->assertCreated()->assertJsonMissingPath('is_divider_bar');
+        $this->assertDatabaseHas('products', ['id' => $created->json('id'), 'is_divider_bar' => false]);
+
+        $legacy = $this->product(['is_divider_bar' => true]);
+        $this->putJson('/api/admin/products/'.$legacy->id, array_replace($payload, ['is_divider_bar' => false, 'shipping_length_cm' => 80]))
+            ->assertOk()->assertJsonMissingPath('is_divider_bar');
+        $this->assertDatabaseHas('products', ['id' => $legacy->id, 'is_divider_bar' => true, 'shipping_length_cm' => 80]);
     }
 }
