@@ -68,7 +68,7 @@ In **Admin → Orders → Shipping**, staff select **Mark ready for pickup** onc
 
 When DPD explicitly rejects a booking, staff can correct the reported problem and mark the order ready again. If a booking or cancellation is interrupted and its outcome is unknown, the order shows **Needs review**. Check the collection with DPD before reconciling the record. The scheduler skips these orders to prevent duplicate visits.
 
-Deploy the two pickup migrations with the backend and run the Laravel scheduler every minute using the host's existing cron or scheduler worker. For a cron installation, the command is `cd /path/to/backend && php artisan schedule:run`. Verify that `php artisan schedule:list` includes `shipping:book-dpd-pickups` and that the host actually invokes the scheduler. The application sets the London timezone on the job, including British Summer Time.
+Deploy the two pickup migrations with the backend. Follow the [live deployment instructions](../.github/deploy/live/README.md#daily-dpd-pickups) to set up the UK time check on the UTC host. The live script invokes the DPD command directly. On deployments using Laravel's scheduler instead, the callback runs in the PHP process because the live CLI disables `proc_open`. Use only one scheduling method. Verify the host run and check Admin Orders for a booked pickup with a collection date and reference.
 
 ## Primary documentation checked
 

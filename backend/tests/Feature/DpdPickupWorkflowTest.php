@@ -9,9 +9,12 @@ use App\Shipping\BookingNotCreated;
 use App\Shipping\DpdCollectionClient;
 use App\Shipping\DpdPickupOrders;
 use Carbon\CarbonImmutable;
+use Illuminate\Console\Events\ScheduledTaskFailed;
+use Illuminate\Console\Scheduling\CallbackEvent;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Mockery\MockInterface;
@@ -185,9 +188,38 @@ class DpdPickupWorkflowTest extends TestCase
         $this->assertDatabaseCount('dpd_pickups', 2);
     }
 
+    public function test_scheduler_dispatches_ready_parcels_in_process_only_once(): void
+    {
+        $order = $this->readyOrder();
+        $this->carrier->expects('availableDates')->andReturn([$this->slot('2026-12-10')]);
+        $this->carrier->expects('book')->with('2026-12-10', '13:55', '17:00', 1, 1.25)->andReturn($this->receipt());
+
+        $this->artisan('schedule:run')->assertSuccessful();
+        $this->artisan('schedule:run')->assertSuccessful();
+
+        $this->assertSame('booked', $order->dpdPickupOrder()->sole()->status);
+        $this->assertSame('REF1234', DpdPickup::sole()->reference);
+    }
+
+    public function test_scheduler_reports_failed_booking_and_does_not_repeat_it(): void
+    {
+        Event::fake([ScheduledTaskFailed::class]);
+        $this->readyOrder();
+        $this->carrier->expects('availableDates')->andThrow(new BookingNotCreated('Unable to get collection dates.'));
+        $this->carrier->shouldNotReceive('book');
+
+        $this->artisan('schedule:run')->run();
+        $this->artisan('schedule:run')->run();
+
+        Event::assertDispatchedTimes(ScheduledTaskFailed::class, 1);
+        $this->assertSame('failed', DpdPickup::sole()->status);
+    }
+
     public function test_scheduler_runs_at_1355_london_in_winter_and_summer(): void
     {
-        $event = collect(app(Schedule::class)->events())->sole(fn ($item) => str_contains((string) $item->command, 'shipping:book-dpd-pickups'));
+        $event = collect(app(Schedule::class)->events())->sole(fn ($item) => $item->getSummaryForDisplay() === 'shipping:book-dpd-pickups');
+        $this->assertInstanceOf(CallbackEvent::class, $event);
+        $this->assertTrue($event->withoutOverlapping);
         foreach (['2026-12-10 13:55', '2026-06-10 12:55'] as $utc) {
             $scheduled = CarbonImmutable::parse($utc, 'UTC');
             $this->travelTo($scheduled);

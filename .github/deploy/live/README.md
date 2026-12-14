@@ -68,6 +68,28 @@ by the deployed runtime. Use `DIST_DIR` when validating a custom build directory
    sitemap, API, login/CSRF, uploaded image and product PDF. Confirm main-domain
    canonical URLs and `noindex` headers, and verify QA remains operational.
 
+## Daily DPD pickups
+
+Install [dpd-pickup.sh](./dpd-pickup.sh) as a private, owner-readable
+`.midia-live/shared/dpd-pickup.sh` outside the web root. The script follows
+`current` across releases. In hPanel use two daily Custom entries,
+`55 12 * * *` and `55 13 * * *` (UTC), with this same command in each.
+Replace `ACCOUNT` with the live username.
+
+```sh
+/bin/sh /home/ACCOUNT/domains/midiametal.com/.midia-live/shared/dpd-pickup.sh
+```
+
+The script checks the server's Europe/London clock. At 13:55 local time it
+runs the existing DPD Artisan command directly, avoiding PHP's disabled
+`proc_open`. The other invocation exits with a skip message, as does
+**Run now** outside 13:55. Remove any older direct DPD timer and avoid
+running this alongside another scheduler that handles DPD.
+
+Check each entry's last run and output in hPanel. In Admin Orders, look
+for a booked collection date and reference. These entries only handle DPD
+pickups and do not run tracking or Palletways.
+
 ## Environment
 
 Frontend (private `frontend/.env`):
