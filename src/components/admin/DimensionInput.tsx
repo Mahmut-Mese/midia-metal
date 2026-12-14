@@ -3,13 +3,14 @@ import { dimensionInputLimits, fromCentimetres, toCentimetres, type DimensionUni
 
 type DimensionInputProps = {
     valueCm: unknown;
+    fallbackCm?: unknown;
     unit: DimensionUnit;
     label: string;
     onChangeCm: (value: number | null) => void;
     className?: string;
 };
 
-export default function DimensionInput({ valueCm, unit, label, onChangeCm, className }: DimensionInputProps) {
+export default function DimensionInput({ valueCm, fallbackCm, unit, label, onChangeCm, className }: DimensionInputProps) {
     const [draft, setDraft] = useState(() => String(fromCentimetres(valueCm, unit) ?? ''));
 
     useEffect(() => {
@@ -28,7 +29,7 @@ export default function DimensionInput({ valueCm, unit, label, onChangeCm, class
                 onChangeCm(toCentimetres(value, unit));
             }}
             className={className}
-            placeholder="base"
+            placeholder={String(fromCentimetres(fallbackCm, unit) ?? '')}
         />
     );
 }

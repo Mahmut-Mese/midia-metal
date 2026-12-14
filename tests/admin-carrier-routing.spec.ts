@@ -1,6 +1,6 @@
 import { test, expect, API_BASE } from './support/fixtures';
 
-test('admin saves automatic routing for a divider bar and a mixed basket uses three carriers', async ({ page }) => {
+test('admin edits variant measurements without a product shipping panel and a mixed basket uses three carriers', async ({ page }) => {
   // The harness starts a fresh SQLite database and explicitly enables test shipping.
   // No developer catalogue or live carrier account is used by this regression.
   const adminApi = API_BASE.replace(/\/v1$/, '/admin');
@@ -21,24 +21,36 @@ test('admin saves automatic routing for a divider bar and a mixed basket uses th
     return response.json();
   }
 
-  const divider = await createProduct('Carrier regression divider bar', { shipping_class: 'freight' });
+  const divider = await createProduct('Carrier regression divider bar', { shipping_length_cm: 80 });
   const standard = await createProduct('Carrier regression small item', {});
   const oversized = await createProduct('Carrier regression large item', {
     shipping_weight_kg: 50, shipping_length_cm: 130, shipping_width_cm: 80, shipping_height_cm: 80,
   });
 
   await page.goto('/admin/products');
-  await page.getByRole('button', { name: `Edit ${divider.name}`, exact: true }).click();
-  const shippingClass = page.getByRole('combobox', { name: 'Shipping class', exact: true });
-  const dividerCheckbox = page.getByRole('checkbox', { name: /divider bar/i });
-  await expect(shippingClass).toHaveValue('freight');
-  await expect(dividerCheckbox).toHaveCount(0);
-  await page.getByRole('spinbutton', { name: 'Product weight (kg)', exact: true }).fill('3.25');
-  await page.getByRole('spinbutton', { name: 'Product length (cm)', exact: true }).fill('175');
-  await page.getByRole('spinbutton', { name: 'Product width (cm)', exact: true }).fill('4');
-  await page.getByRole('spinbutton', { name: 'Product height (cm)', exact: true }).fill('3');
-  await page.getByRole('checkbox', { name: 'Pack separately', exact: true }).check();
-  await shippingClass.selectOption('standard');
+  const shippingPanel = page.getByRole('group', { name: 'Shipping', exact: true });
+  await page.getByRole('button', { name: 'Add Product', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'New Product' })).toBeVisible();
+  await expect(shippingPanel).toHaveCount(0);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  const editDivider = page.getByRole('button', { name: `Edit ${divider.name}`, exact: true });
+  await editDivider.click();
+  const row = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Clone', exact: true }) });
+  const weight = row.getByRole('spinbutton', { name: 'Weight (kg)' });
+  const length = row.getByRole('spinbutton', { name: 'Length (cm)' });
+  const width = row.getByRole('spinbutton', { name: 'Width (cm)' });
+  const height = row.getByRole('spinbutton', { name: 'Height (cm)' });
+  const ownParcel = row.getByRole('checkbox');
+  await expect(length).toHaveAttribute('placeholder', '80');
+  await expect(shippingPanel).toHaveCount(0);
+  await expect(page.getByRole('checkbox', { name: /divider bar/i })).toHaveCount(0);
+  await weight.fill('3.25');
+  await length.fill('175');
+  await width.fill('4');
+  await height.fill('3');
+  await ownParcel.check();
+  await row.getByRole('combobox').selectOption('standard');
 
   const saveResponse = page.waitForResponse(response =>
     response.url().endsWith(`/api/admin/products/${divider.id}`) && response.request().method() === 'PUT');
@@ -48,24 +60,28 @@ test('admin saves automatic routing for a divider bar and a mixed basket uses th
   const saved = await savedResponse.json();
   expect(saved).not.toHaveProperty('is_divider_bar');
   expect(saved).toMatchObject({
+    shipping_weight_kg: 2, shipping_length_cm: 80, shipping_width_cm: 20, shipping_height_cm: 10,
+    ships_separately: false, shipping_class: 'standard',
+  });
+  expect(saved.variants[0]).toMatchObject({
     shipping_weight_kg: 3.25, shipping_length_cm: 175,
     shipping_width_cm: 4, shipping_height_cm: 3, ships_separately: true, shipping_class: 'standard',
   });
 
   await page.reload();
-  await page.getByRole('button', { name: `Edit ${divider.name}`, exact: true }).click();
-  await expect(shippingClass).toHaveValue('standard');
-  await expect(dividerCheckbox).toHaveCount(0);
-  await expect(page.getByRole('spinbutton', { name: 'Product weight (kg)', exact: true })).toHaveValue('3.25');
-  await expect(page.getByRole('spinbutton', { name: 'Product length (cm)', exact: true })).toHaveValue('175');
-  await expect(page.getByRole('spinbutton', { name: 'Product width (cm)', exact: true })).toHaveValue('4');
-  await expect(page.getByRole('spinbutton', { name: 'Product height (cm)', exact: true })).toHaveValue('3');
-  await expect(page.getByRole('checkbox', { name: 'Pack separately', exact: true })).toBeChecked();
+  await editDivider.click();
+  await expect(weight).toHaveValue('3.25');
+  await expect(length).toHaveValue('175');
+  await expect(width).toHaveValue('4');
+  await expect(height).toHaveValue('3');
+  await expect(ownParcel).toBeChecked();
+  await expect(row.getByRole('combobox')).toHaveValue('standard');
+  await expect(shippingPanel).toHaveCount(0);
 
   const optionsResponse = await page.request.post(`${API_BASE}/shipping/options`, { data: {
     shipping_address_line1: '123 High Street', shipping_city: 'London', shipping_postcode: 'SW1A 1AA', shipping_country: 'GB',
-    items: [divider, standard, oversized].map(product => ({
-      product_id: product.id, quantity: 1, selected_variants: { Size: { option: 'Size', value: 'Standard' } },
+    items: [saved, standard, oversized].map(product => ({
+      product_id: product.id, quantity: 1, selected_variants: { Size: { option: 'Size', value: product.variants[0].value } },
     })),
   } });
   expect(optionsResponse.ok(), await optionsResponse.text()).toBeTruthy();

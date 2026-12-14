@@ -278,6 +278,7 @@ export default function AdminProducts() {
                 featured: false,
                 track_stock: false,
                 stock_quantity: "",
+                // Keep product defaults explicit so the first variant cannot impose its settings on other rows.
                 shipping_weight_kg: null,
                 shipping_length_cm: null,
                 shipping_width_cm: null,
@@ -356,6 +357,7 @@ export default function AdminProducts() {
 
             finalProduct.price = formatPriceForStorage(finalProduct.price);
             finalProduct.old_price = finalProduct.old_price ? formatPriceForStorage(finalProduct.old_price) : "";
+            delete finalProduct.is_divider_bar;
             delete finalProduct.legacy_variants_draft;
             delete finalProduct.combination_variants_draft;
             delete finalProduct.legacy_variant_option_draft;
@@ -410,18 +412,6 @@ export default function AdminProducts() {
                     toast.error("Add at least one simple option row before saving.");
                     return;
                 }
-            }
-
-            finalProduct.shipping_weight_kg = normalizeShippingNumber(finalProduct.shipping_weight_kg);
-            finalProduct.shipping_length_cm = normalizeShippingNumber(finalProduct.shipping_length_cm);
-            finalProduct.shipping_width_cm = normalizeShippingNumber(finalProduct.shipping_width_cm);
-            finalProduct.shipping_height_cm = normalizeShippingNumber(finalProduct.shipping_height_cm);
-            delete finalProduct.is_divider_bar;
-            if (finalProduct.shipping_class !== "freight") {
-                finalProduct.freight_delivery_price = null;
-            } else {
-                const fdp = parseFloat(String(finalProduct.freight_delivery_price ?? ""));
-                finalProduct.freight_delivery_price = isNaN(fdp) || fdp < 0 ? null : fdp;
             }
 
             if (finalProduct.id) {
@@ -1182,10 +1172,11 @@ export default function AdminProducts() {
                         type="number"
                         min={0.01}
                         step="0.001"
+                        aria-label="Weight (kg)"
                         value={variant.shipping_weight_kg ?? ""}
                         onChange={(event) => updateSizeVariantField(index, "shipping_weight_kg", normalizeShippingNumber(event.target.value))}
                         className={`w-16 ${baseInputClass}`}
-                        placeholder="base"
+                        placeholder={String(currentProduct.shipping_weight_kg ?? "")}
                     />
                 );
             case "shipping_length_cm":
@@ -1194,6 +1185,7 @@ export default function AdminProducts() {
                 return (
                     <DimensionInput
                         valueCm={variant[columnKey]}
+                        fallbackCm={currentProduct[columnKey]}
                         unit={dimensionUnit}
                         label={DIMENSION_FIELD_LABELS[columnKey]}
                         onChangeCm={(value) => updateSizeVariantField(index, columnKey, value)}
@@ -1207,7 +1199,7 @@ export default function AdminProducts() {
                         onChange={(event) => updateSizeVariantField(index, "shipping_class", event.target.value)}
                         className={`w-24 ${baseInputClass}`}
                     >
-                        <option value="">Use base</option>
+                        <option value="">Default</option>
                         {SHIPPING_CLASS_OPTIONS.map((option) => (
                             <option key={option.value} value={option.value}>{option.label}</option>
                         ))}
@@ -1284,10 +1276,11 @@ export default function AdminProducts() {
                         type="number"
                         min={0.01}
                         step="0.001"
+                        aria-label="Weight (kg)"
                         value={newSizeVariant.shipping_weight_kg}
                         onChange={(event) => setNewSizeVariant((prev) => ({ ...prev, shipping_weight_kg: event.target.value }))}
                         className={`w-16 ${baseInputClass}`}
-                        placeholder="base"
+                        placeholder={String(currentProduct.shipping_weight_kg ?? "")}
                     />
                 );
             case "shipping_length_cm":
@@ -1296,6 +1289,7 @@ export default function AdminProducts() {
                 return (
                     <DimensionInput
                         valueCm={newSizeVariant[columnKey]}
+                        fallbackCm={currentProduct[columnKey]}
                         unit={dimensionUnit}
                         label={DIMENSION_FIELD_LABELS[columnKey]}
                         onChangeCm={(value) => setNewSizeVariant((prev) => ({ ...prev, [columnKey]: value === null ? "" : String(value) }))}
@@ -1309,7 +1303,7 @@ export default function AdminProducts() {
                         onChange={(event) => setNewSizeVariant((prev) => ({ ...prev, shipping_class: event.target.value }))}
                         className={`w-24 ${baseInputClass}`}
                     >
-                        <option value="">Use base</option>
+                        <option value="">Default</option>
                         {SHIPPING_CLASS_OPTIONS.map((option) => (
                             <option key={option.value} value={option.value}>{option.label}</option>
                         ))}
@@ -1797,55 +1791,6 @@ export default function AdminProducts() {
                                             </span>
                                         </label>
                                     </div>
-                                    <fieldset className="col-span-2 space-y-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
-                                        <legend className="px-1 text-sm font-semibold text-[#10275c]">Shipping</legend>
-                                        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                                            <label className="text-sm text-gray-700">
-                                                Product weight (kg)
-                                                <input
-                                                    type="number" min="0.001" max="999.999" step="0.001"
-                                                    value={currentProduct.shipping_weight_kg ?? ""}
-                                                    onChange={(event) => setCurrentProduct({ ...currentProduct, shipping_weight_kg: normalizeShippingNumber(event.target.value) })}
-                                                    className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2 text-sm"
-                                                />
-                                            </label>
-                                            {([['shipping_length_cm', 'length'], ['shipping_width_cm', 'width'], ['shipping_height_cm', 'height']] as const).map(([field, axis]) => (
-                                                <label key={field} className="text-sm text-gray-700">
-                                                    Product {axis} ({dimensionUnit})
-                                                    <DimensionInput
-                                                        valueCm={currentProduct[field]}
-                                                        unit={dimensionUnit}
-                                                        label={`Product ${axis}`}
-                                                        onChangeCm={(value) => setCurrentProduct({ ...currentProduct, [field]: value })}
-                                                        className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2 text-sm"
-                                                    />
-                                                </label>
-                                            ))}
-                                        </div>
-                                        <p className="text-xs text-gray-600">Variant measurements override these values. Packaging allowance is added when calculating delivery.</p>
-                                        <div className="flex flex-wrap items-center gap-4">
-                                            <label className="text-sm text-gray-700">
-                                                Shipping class
-                                                <select
-                                                    value={currentProduct.shipping_class || "standard"}
-                                                    onChange={(event) => setCurrentProduct({ ...currentProduct, shipping_class: event.target.value })}
-                                                    className="ml-2 rounded-md border border-gray-300 bg-white p-2 text-sm"
-                                                >
-                                                    <option value="standard">Automatic carrier selection</option>
-                                                    <option value="freight">Pallet delivery</option>
-                                                </select>
-                                            </label>
-                                            <label className="flex items-center gap-2 text-sm text-gray-700">
-                                                <input
-                                                    type="checkbox"
-                                                    checked={Boolean(currentProduct.ships_separately)}
-                                                    onChange={(event) => setCurrentProduct({ ...currentProduct, ships_separately: event.target.checked })}
-                                                    className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
-                                                />
-                                                Pack separately
-                                            </label>
-                                        </div>
-                                    </fieldset>
                                     <div className="col-span-2 flex gap-6">
                                         <label className="flex items-center">
                                             <input
@@ -2206,11 +2151,11 @@ export default function AdminProducts() {
                                                                                             ))}
                                                                                             <td className="px-2 py-2"><input type="text" disabled={Boolean(currentProduct?.price_on_request)} value={variant.price ?? ""} onChange={(event) => updateCombinationVariantField(index, "price", event.target.value)} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" placeholder={currentProduct.price || "£0.00"} /></td>
                                                                                             <td className="px-2 py-2"><input type="number" min={0} value={variant.stock ?? ""} onChange={(event) => updateCombinationVariantField(index, "stock", normalizeVariantStock(event.target.value))} className="w-16 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" /></td>
-                                                                                            <td className="px-2 py-2"><input type="number" min={0.01} step="0.001" value={variant.shipping_weight_kg ?? ""} onChange={(event) => updateCombinationVariantField(index, "shipping_weight_kg", normalizeShippingNumber(event.target.value))} className="w-16 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" placeholder="base" /></td>
-                                                                                            <td className="px-2 py-2"><DimensionInput valueCm={variant.shipping_length_cm} unit={dimensionUnit} label="Length" onChangeCm={(value) => updateCombinationVariantField(index, "shipping_length_cm", value)} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" /></td>
-                                                                                            <td className="px-2 py-2"><DimensionInput valueCm={variant.shipping_width_cm} unit={dimensionUnit} label="Width" onChangeCm={(value) => updateCombinationVariantField(index, "shipping_width_cm", value)} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" /></td>
-                                                                                            <td className="px-2 py-2"><DimensionInput valueCm={variant.shipping_height_cm} unit={dimensionUnit} label="Height" onChangeCm={(value) => updateCombinationVariantField(index, "shipping_height_cm", value)} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" /></td>
-                                                                                            <td className="px-2 py-2"><select value={variant.shipping_class ?? ""} onChange={(event) => updateCombinationVariantField(index, "shipping_class", event.target.value)} className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none"><option value="">Use base</option>{SHIPPING_CLASS_OPTIONS.map((option) => (<option key={option.value} value={option.value}>{option.label}</option>))}</select></td>
+                                                                                            <td className="px-2 py-2"><input type="number" min={0.01} step="0.001" aria-label="Weight (kg)" value={variant.shipping_weight_kg ?? ""} onChange={(event) => updateCombinationVariantField(index, "shipping_weight_kg", normalizeShippingNumber(event.target.value))} className="w-16 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" placeholder={String(currentProduct.shipping_weight_kg ?? "")} /></td>
+                                                                                            <td className="px-2 py-2"><DimensionInput valueCm={variant.shipping_length_cm} fallbackCm={currentProduct.shipping_length_cm} unit={dimensionUnit} label="Length" onChangeCm={(value) => updateCombinationVariantField(index, "shipping_length_cm", value)} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" /></td>
+                                                                                            <td className="px-2 py-2"><DimensionInput valueCm={variant.shipping_width_cm} fallbackCm={currentProduct.shipping_width_cm} unit={dimensionUnit} label="Width" onChangeCm={(value) => updateCombinationVariantField(index, "shipping_width_cm", value)} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" /></td>
+                                                                                            <td className="px-2 py-2"><DimensionInput valueCm={variant.shipping_height_cm} fallbackCm={currentProduct.shipping_height_cm} unit={dimensionUnit} label="Height" onChangeCm={(value) => updateCombinationVariantField(index, "shipping_height_cm", value)} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" /></td>
+                                                                                            <td className="px-2 py-2"><select value={variant.shipping_class ?? ""} onChange={(event) => updateCombinationVariantField(index, "shipping_class", event.target.value)} className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none"><option value="">Default</option>{SHIPPING_CLASS_OPTIONS.map((option) => (<option key={option.value} value={option.value}>{option.label}</option>))}</select></td>
                                                                                             <td className="px-2 py-2"><label className="flex items-center gap-2 text-xs text-gray-600"><input type="checkbox" checked={Boolean(variant.ships_separately)} onChange={(event) => updateCombinationVariantField(index, "ships_separately", event.target.checked)} className="rounded border-gray-300 text-[#eb5c10] focus:ring-[#eb5c10]" /><span>Yes</span></label></td>
                                                                                             <td className="px-2 py-2 text-right"><div className="flex items-center justify-end gap-1"><button type="button" onClick={() => cloneVariantAtIndex(index)} className="inline-flex items-center gap-1 rounded border border-gray-200 px-2 py-1 text-[11px] font-medium text-gray-600 hover:bg-gray-50"><Copy className="w-3.5 h-3.5" />Clone</button><button type="button" onClick={() => removeVariantAtIndex(index)} className="inline-flex items-center gap-1 rounded border border-red-200 px-2 py-1 text-[11px] font-medium text-red-500 hover:bg-red-50"><Trash2 className="w-3.5 h-3.5" />Remove</button></div></td>
                                                                                         </tr>
@@ -2297,20 +2242,21 @@ export default function AdminProducts() {
                                                                             type="number"
                                                                             min={0.01}
                                                                             step="0.001"
+                                                                            aria-label="Weight (kg)"
                                                                             value={newCombinationVariant.shipping_weight_kg}
                                                                             onChange={(event) => setNewCombinationVariant((prev) => ({ ...prev, shipping_weight_kg: event.target.value }))}
                                                                             className="w-16 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none"
-                                                                            placeholder="base"
+                                                                            placeholder={String(currentProduct.shipping_weight_kg ?? "")}
                                                                         />
                                                                     </td>
                                                                     <td className="px-2 py-2">
-                                                                        <DimensionInput valueCm={newCombinationVariant.shipping_length_cm} unit={dimensionUnit} label="Length" onChangeCm={(value) => setNewCombinationVariant((prev) => ({ ...prev, shipping_length_cm: value === null ? "" : String(value) }))} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" />
+                                                                        <DimensionInput valueCm={newCombinationVariant.shipping_length_cm} fallbackCm={currentProduct.shipping_length_cm} unit={dimensionUnit} label="Length" onChangeCm={(value) => setNewCombinationVariant((prev) => ({ ...prev, shipping_length_cm: value === null ? "" : String(value) }))} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" />
                                                                     </td>
                                                                     <td className="px-2 py-2">
-                                                                        <DimensionInput valueCm={newCombinationVariant.shipping_width_cm} unit={dimensionUnit} label="Width" onChangeCm={(value) => setNewCombinationVariant((prev) => ({ ...prev, shipping_width_cm: value === null ? "" : String(value) }))} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" />
+                                                                        <DimensionInput valueCm={newCombinationVariant.shipping_width_cm} fallbackCm={currentProduct.shipping_width_cm} unit={dimensionUnit} label="Width" onChangeCm={(value) => setNewCombinationVariant((prev) => ({ ...prev, shipping_width_cm: value === null ? "" : String(value) }))} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" />
                                                                     </td>
                                                                     <td className="px-2 py-2">
-                                                                        <DimensionInput valueCm={newCombinationVariant.shipping_height_cm} unit={dimensionUnit} label="Height" onChangeCm={(value) => setNewCombinationVariant((prev) => ({ ...prev, shipping_height_cm: value === null ? "" : String(value) }))} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" />
+                                                                        <DimensionInput valueCm={newCombinationVariant.shipping_height_cm} fallbackCm={currentProduct.shipping_height_cm} unit={dimensionUnit} label="Height" onChangeCm={(value) => setNewCombinationVariant((prev) => ({ ...prev, shipping_height_cm: value === null ? "" : String(value) }))} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" />
                                                                     </td>
                                                                     <td className="px-2 py-2">
                                                                         <select
@@ -2318,7 +2264,7 @@ export default function AdminProducts() {
                                                                             onChange={(event) => setNewCombinationVariant((prev) => ({ ...prev, shipping_class: event.target.value }))}
                                                                             className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none"
                                                                         >
-                                                                            <option value="">Use base</option>
+                                                                            <option value="">Default</option>
                                                                             {SHIPPING_CLASS_OPTIONS.map((option) => (
                                                                                 <option key={option.value} value={option.value}>{option.label}</option>
                                                                             ))}

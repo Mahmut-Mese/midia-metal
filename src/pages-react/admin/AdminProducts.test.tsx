@@ -46,8 +46,12 @@ it.each(['default', 'selection_table'])('preserves the saved combination structu
   ]));
 });
 
-it('saves shipping measurements without displaying or resubmitting a legacy divider flag', async () => {
-  const fixture = { ...product, is_divider_bar: true, shipping_weight_kg: 2, shipping_length_cm: 150, shipping_width_cm: 4, shipping_height_cm: 3 };
+it('keeps existing product defaults when editing variant measurements without the Shipping panel', async () => {
+  const defaults = {
+    shipping_weight_kg: 22, shipping_length_cm: 250, shipping_width_cm: 125, shipping_height_cm: 9,
+    shipping_class: 'standard', ships_separately: false,
+  };
+  const fixture = { ...product, ...defaults, is_divider_bar: true };
   fetchMock.mockImplementation(async (url, options) => {
     if (url === '/v1/settings') return [];
     if (url === '/admin/product-category-list') return [];
@@ -56,14 +60,19 @@ it('saves shipping measurements without displaying or resubmitting a legacy divi
   });
   render(<AdminProducts />);
   fireEvent.click(await screen.findByRole('button', { name: 'Edit QA matrix' }));
+  expect(screen.queryByRole('group', { name: 'Shipping' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('spinbutton', { name: /^Product (weight|length|width|height)/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('combobox', { name: 'Shipping class' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('checkbox', { name: 'Pack separately' })).not.toBeInTheDocument();
   expect(screen.queryByRole('checkbox', { name: /divider bar/i })).not.toBeInTheDocument();
-  expect(screen.queryByText(/send a divider bar with FedEx/i)).not.toBeInTheDocument();
-  fireEvent.change(screen.getByRole('spinbutton', { name: 'Product weight (kg)' }), { target: { value: '3.25' } });
-  fireEvent.change(screen.getByRole('spinbutton', { name: 'Product length (cm)' }), { target: { value: '175' } });
+  fireEvent.change(screen.getAllByRole('spinbutton', { name: 'Weight (kg)' })[0], { target: { value: '3.25' } });
+  fireEvent.change(screen.getAllByRole('spinbutton', { name: 'Length (cm)' })[0], { target: { value: '175' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save Product' }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(true));
   const [, options] = fetchMock.mock.calls.find(([, request]) => request?.method === 'PUT')!;
   const saved = JSON.parse(options!.body as string);
   expect(saved).not.toHaveProperty('is_divider_bar');
-  expect(saved).toMatchObject({ shipping_weight_kg: 3.25, shipping_length_cm: 175 });
+  expect(saved).toMatchObject(defaults);
+  expect(saved.variants[0]).toMatchObject({ shipping_weight_kg: 3.25, shipping_length_cm: 175 });
+  expect(saved.variants[1]).toMatchObject({ shipping_weight_kg: 1, shipping_length_cm: 10 });
 });

@@ -192,17 +192,25 @@ describe('product measurement units', () => {
 
   it.each<Mode>(['legacy', 'combination'])('keeps empty %s dimension overrides null through unit switches and editing', async mode => {
     const fixture = product(mode);
-    Object.assign(fixture.variants[0], { shipping_length_cm: null, shipping_width_cm: null, shipping_height_cm: null });
+    Object.assign(fixture.variants[0], { shipping_weight_kg: null, shipping_length_cm: null, shipping_width_cm: null, shipping_height_cm: null });
     await mountProducts([fixture]);
+    const weight = screen.getAllByRole('spinbutton', { name: 'Weight (kg)' })[0];
+    expect(weight).toHaveValue(null);
+    expect(weight).toHaveAttribute('placeholder', '2.75');
     changeUnit('m');
     expect(existingDimension('Length', 'm')).toHaveValue(null);
+    expect(existingDimension('Length', 'm')).toHaveAttribute('placeholder', '1');
     expect(draftDimension('Length', 'm')).toHaveValue(null);
+    expect(draftDimension('Length', 'm')).toHaveAttribute('placeholder', '1');
     fireEvent.change(existingDimension('Length', 'm'), { target: { value: '1' } });
     fireEvent.change(existingDimension('Length', 'm'), { target: { value: '' } });
     changeUnit('mm');
     for (const axis of ['Length', 'Width', 'Height'] as const) expect(existingDimension(axis, 'mm')).toHaveValue(null);
+    expect(existingDimension('Length', 'mm')).toHaveAttribute('placeholder', '1000');
+    expect(existingDimension('Width', 'mm')).toHaveAttribute('placeholder', '500');
+    expect(existingDimension('Height', 'mm')).toHaveAttribute('placeholder', '200');
     const saved = await saveProduct();
-    expect(saved.variants[0]).toMatchObject({ shipping_length_cm: null, shipping_width_cm: null, shipping_height_cm: null, stock: 7 });
-    expect(saved.shipping_length_cm).toBe(100);
+    expect(saved.variants[0]).toMatchObject({ shipping_weight_kg: null, shipping_length_cm: null, shipping_width_cm: null, shipping_height_cm: null, stock: 7 });
+    expect(saved).toMatchObject({ shipping_weight_kg: 2.75, shipping_length_cm: 100, shipping_class: 'freight', ships_separately: true });
   });
 });
