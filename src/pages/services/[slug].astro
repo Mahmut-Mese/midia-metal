@@ -10,6 +10,7 @@ import '@/service-content.css';
 import { fetchPublicList, fetchPublicRecord, PublicApiError, temporarilyUnavailable } from '@/lib/public-api';
 import { preparePublicHtml } from '@/lib/public-html';
 import RelatedPages from '@/components/RelatedPages.astro';
+import { guidanceFor } from '@/lib/page-guidance';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import ContentVideos from '@/components/ContentVideos';
 import { fetchSettings } from '@/lib/settings';
@@ -22,6 +23,7 @@ const siteUrl = import.meta.env.SITE;
 const API = `${getApiBase()}/v1`;
 
 const { slug } = Astro.params;
+const guide = guidanceFor('/services/' + slug);
 
 let service;
 let services;
@@ -43,7 +45,7 @@ const contentLayout = serviceContentLayout(service.content);
 
 // Handle missing service (shouldn't happen with SSR redirect above, but be safe)
 const pageTitle = service?.title || 'Service';
-const pageDescription = service?.excerpt || `${pageTitle} service from Midia Metal - commercial kitchen ventilation and stainless steel fabrication.`;
+const pageDescription = guide?.description || service?.excerpt || `${pageTitle} service from Midia Metal - commercial kitchen ventilation and stainless steel fabrication.`;
 
 // Cache headers: CDN caches for 10 min
 Astro.response.headers.set('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=3600');
@@ -62,7 +64,7 @@ const serviceJsonLd = buildServiceJsonLd({
 
 <BaseLayout
   settings={settings}
-  title={pageTitle}
+  title={guide?.title || pageTitle}
   description={pageDescription}
   image={service?.image}
   canonicalPath={`/services/${slug}`}

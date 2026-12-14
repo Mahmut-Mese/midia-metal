@@ -13,7 +13,13 @@ const SERVICES = [
     "Custom Fabrication",
 ];
 
-const QuoteForm = () => {
+interface QuoteFormProps {
+    example?: string;
+    exampleHeading?: string;
+    article?: { href: string; label: string };
+}
+
+const QuoteForm = ({ example, exampleHeading, article }: QuoteFormProps) => {
     const [form, setForm] = useState({ name: "", email: "", phone: "", service: "", description: "" });
     const [files, setFiles] = useState<File[]>([]);
     const [submitting, setSubmitting] = useState(false);
@@ -130,9 +136,16 @@ const QuoteForm = () => {
 
                     <div>
                         <label htmlFor="quote-description" className="block text-[13px] font-semibold text-primary mb-2">Your Requirements *</label>
+                        {example && (
+                            <details className="mb-3 text-sm text-[#485876]">
+                                <summary className="cursor-pointer font-semibold text-primary">{exampleHeading}</summary>
+                                <p className="pt-2 leading-6">{example}</p>
+                            </details>
+                        )}
                         <textarea id="quote-description" required value={form.description} onChange={e => update("description", e.target.value)}
                             rows={6} className="w-full border border-[#cad4e4] bg-[#eaf0f3] px-4 py-3 text-sm outline-none focus:border-orange resize-none"
                             placeholder="Specify the products or services required, quantities, dimensions and preferred finish. For installation work, include the site location and relevant kitchen layout details." />
+                        {article && <a className="inline-block mt-2 text-sm text-primary underline underline-offset-4" href={article.href}>{article.label}</a>}
                     </div>
 
                     <div>

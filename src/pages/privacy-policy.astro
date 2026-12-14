@@ -10,9 +10,11 @@ export const prerender = false;
  *
  * Original: src/islands/LegalIsland.tsx
  */
+import RelatedPages from '@/components/RelatedPages.astro';
+import { guidanceFor } from '@/lib/page-guidance';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { buildBreadcrumbJsonLd } from '@/lib/seo';
-import { fetchSettings, getPageTitle, getPageDescription } from '@/lib/settings';
+import { fetchSettings } from '@/lib/settings';
 
 const siteUrl = import.meta.env.SITE;
 
@@ -21,12 +23,13 @@ const settings = await fetchSettings();
 
 const title = settings['privacy_policy_title'] || 'Privacy Policy';
 const content = settings['privacy_policy_content'] || '';
+const guide = guidanceFor('/privacy-policy')!;
 ---
 
 <BaseLayout
   settings={settings}
-  title={getPageTitle(settings, 'privacy_policy_title', 'Privacy Policy')}
-  description={getPageDescription(settings, undefined, 'Read about how Midia Metal collects, uses and protects your personal data.')}
+  title={guide.title}
+  description={guide.description}
   canonicalPath="/privacy-policy"
   structuredData={[
     buildBreadcrumbJsonLd([
@@ -42,6 +45,7 @@ const content = settings['privacy_policy_content'] || '';
           {title}
         </h1>
         <div set:html={content} />
+        <RelatedPages path="/privacy-policy" inline />
       </div>
     </section>
   </div>

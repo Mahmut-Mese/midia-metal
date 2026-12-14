@@ -1,0 +1,26 @@
+{
+  "Ventilation": {
+    "label": "Canopy and extraction projects",
+    "text": "The cooking-line installation shows a continuous canopy and filter bank above the appliances.",
+    "href": "/portfolio/cooking-line-canopy-installation",
+    "link": "View the cooking-line canopy project"
+  },
+  "Cladding": {
+    "label": "Wall cladding projects",
+    "text": "The serving-hatch installation shows fitted panels returning around an opening and central column.",
+    "href": "/portfolio/kitchen-canopy-and-wall-cladding",
+    "link": "View the serving-hatch cladding project"
+  },
+  "Installation": {
+    "label": "Canopy and wall cladding installations",
+    "text": "Explore the cooking-line canopy and the fitted canopy and cladding around a serving hatch.",
+    "href": "/portfolio/cooking-line-canopy-installation",
+    "link": "View a canopy installation"
+  },
+  "Custom Work": {
+    "label": "Bespoke kitchen fabrication projects",
+    "text": "See an illuminated commercial kitchen pass and the preparation worktop beneath it from three angles.",
+    "href": "/portfolio/central-kitchen-pass-and-preparation-island",
+    "link": "View the preparation island and service pass"
+  }
+}

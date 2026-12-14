@@ -6,9 +6,11 @@
  * visit paints complete HTML immediately without waiting for the Shop island.
  */
 import { fetchPublicPage, fetchPublicList, temporarilyUnavailable } from '@/lib/public-api';
+import RelatedPages from '@/components/RelatedPages.astro';
+import { guidanceFor } from '@/lib/page-guidance';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { getApiBase } from '@/lib/api-base';
-import { fetchSettings, getPageTitle, getPageDescription } from '@/lib/settings';
+import { fetchSettings } from '@/lib/settings';
 import { buildBreadcrumbJsonLd, buildItemListJsonLd } from '@/lib/seo';
 import { getStandardizedDisplayPrice, getStandardizedDisplayTitle, shouldShowOldPrice } from '@/lib/pricing';
 import { getAvailableStock } from '@/lib/stock';
@@ -30,8 +32,9 @@ const siteUrl = import.meta.env.SITE;
 const API = `${getApiBase()}/v1`;
 
 const settings = await fetchSettings();
-const pageTitle = getPageTitle(settings, undefined, 'Shop');
-const pageDescription = getPageDescription(settings, undefined, 'Browse our range of commercial kitchen equipment, ventilation systems, and stainless steel products.');
+const guide = guidanceFor('/shop')!;
+const pageTitle = guide.title!;
+const pageDescription = guide.description!;
 
 const searchParams = Astro.url.searchParams;
 const searchParam = searchParams.get('search') || '';
@@ -157,13 +160,16 @@ const initialVisibleProducts = Math.min(INITIAL_VISIBLE_COUNT, filteredProducts.
 >
   <noscript><style is:inline>[data-product-card] { display: block !important } [data-shop-pagination] { display: none }</style></noscript>
   <div class="min-h-screen bg-[#eaf0f3]">
-    <h1 class="container mx-auto px-4 lg:px-8 pt-8 font-sans text-3xl font-semibold text-primary">Shop</h1>
+    <h1 class="container mx-auto px-4 lg:px-8 pt-8 font-sans text-3xl font-semibold text-primary">{guide.heading}</h1>
+    <div class="container mx-auto px-4 lg:px-8 mt-3">
+      <p class="max-w-4xl text-base leading-7 text-[#485876]">{guide.intro}</p>
+    </div>
     <form
       method="GET"
       data-shop-catalogue
       data-initial-visible-count={INITIAL_VISIBLE_COUNT}
       data-show-more-count={SHOW_MORE_COUNT}
-      class="container mx-auto px-4 lg:px-8 pt-16 md:pt-20 pb-20 md:pb-24"
+      class="container mx-auto px-4 lg:px-8 pt-8 pb-10"
     >
       <button type="submit" hidden>Apply filters</button>
       <div class="shop-layout grid gap-6 md:gap-8 lg:gap-10 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_370px]">
@@ -342,6 +348,7 @@ const initialVisibleProducts = Math.min(INITIAL_VISIBLE_COUNT, filteredProducts.
     <span>Page {pageNumber} of {pageCount}</span>
     {pageNumber < pageCount && <a class="underline" rel="next" href={pagePath(pageNumber + 1)}>Next page</a>}
   </nav>}
+  <RelatedPages path="/shop" />
 </BaseLayout>
 
 <script>

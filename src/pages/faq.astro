@@ -8,14 +8,15 @@ export const prerender = true;
  * Uses native <details>/<summary> for accordion — zero client-side JS.
  */
 import { fetchPublicList, temporarilyUnavailable } from '@/lib/public-api';
+import RelatedPages from '@/components/RelatedPages.astro';
+import { guidanceFor } from '@/lib/page-guidance';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { getApiBase } from '@/lib/api-base';
 import { buildBreadcrumbJsonLd, buildFaqPageJsonLd } from '@/lib/seo';
-import { fetchSettings, getPageTitle, getPageDescription } from '@/lib/settings';
+import { fetchSettings, getPageTitle } from '@/lib/settings';
 
 const settings = await fetchSettings();
 const pageTitle = getPageTitle(settings, 'faq_page_title', 'Frequently Asked Questions');
-const pageDescription = getPageDescription(settings, undefined, 'Frequently Asked Questions about Midia Metal\'s products, services, delivery, and returns.');
 
 const siteUrl = import.meta.env.SITE;
 const API_BASE = getApiBase();
@@ -28,12 +29,13 @@ try {
 } catch (err) {
   return temporarilyUnavailable();
 }
+const guide = guidanceFor('/faq')!;
 ---
 
 <BaseLayout
   settings={settings}
-  title={pageTitle}
-  description={pageDescription}
+  title={guide.title}
+  description={guide.description}
   canonicalPath="/faq"
   structuredData={[
     buildBreadcrumbJsonLd([
@@ -46,9 +48,10 @@ try {
   <div class="min-h-screen bg-[#eaf0f3]">
     <section class="container mx-auto px-4 lg:px-8 pt-16 md:pt-24 pb-20 md:pb-28 max-w-4xl">
       <div class="bg-white border border-[#cad4e4] p-8 md:p-12">
-        <h1 class="font-sans text-[32px] md:text-[42px] leading-tight font-semibold text-orange mb-10">
+        <h1 class="font-sans text-[32px] md:text-[42px] leading-tight font-semibold text-orange mb-4">
           {pageTitle}
         </h1>
+        <p class="mb-8 leading-7 text-[#485876]">{guide.intro}</p>
 
         <div class="space-y-10">
           {faqs.length === 0 ? (
@@ -68,6 +71,7 @@ try {
             </div>
           )}
         </div>
+        <RelatedPages path="/faq" inline />
       </div>
     </section>
   </div>

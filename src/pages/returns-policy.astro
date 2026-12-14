@@ -10,9 +10,11 @@ export const prerender = false;
  *
  * Original: src/islands/LegalIsland.tsx
  */
+import RelatedPages from '@/components/RelatedPages.astro';
+import { guidanceFor } from '@/lib/page-guidance';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { buildBreadcrumbJsonLd } from '@/lib/seo';
-import { fetchSettings, getPageTitle, getPageDescription } from '@/lib/settings';
+import { fetchSettings } from '@/lib/settings';
 
 const siteUrl = import.meta.env.SITE;
 
@@ -21,12 +23,13 @@ const settings = await fetchSettings();
 
 const title = settings['returns_refunds_title'] || 'Returns & Refunds';
 const content = settings['returns_refunds_content'] || '';
+const guide = guidanceFor('/returns-policy')!;
 ---
 
 <BaseLayout
   settings={settings}
-  title={getPageTitle(settings, 'returns_refunds_title', 'Returns & Refunds')}
-  description={getPageDescription(settings, undefined, 'Our returns and refunds policy for standard and custom fabricated products.')}
+  title={guide.title}
+  description={guide.description}
   canonicalPath="/returns-policy"
   structuredData={[
     buildBreadcrumbJsonLd([
@@ -42,6 +45,7 @@ const content = settings['returns_refunds_content'] || '';
           {title}
         </h1>
         <div set:html={content} />
+        <RelatedPages path="/returns-policy" inline />
       </div>
     </section>
   </div>

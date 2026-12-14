@@ -10,6 +10,7 @@
  *   5. Use inline SVGs instead of lucide-react icons
  *   6. Use `class` instead of `className`
  */
+import RelatedPages from '@/components/RelatedPages.astro';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { resolveServiceSlug } from '@/lib/service-destination';
 import { fetchPublicJson } from '@/lib/public-api';
@@ -312,4 +313,5 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
   <script is:inline>
     console.log('hello world');
   </script>
+  <RelatedPages path="/" />
 </BaseLayout>

@@ -8,6 +8,7 @@
  *   3. Mount ContactForm island for the interactive form
  *   4. Render Google Maps iframe as static HTML
  */
+import RelatedPages from '@/components/RelatedPages.astro';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import ContactForm from '@/islands/ContactForm';
 import { buildBreadcrumbJsonLd, buildBusinessJsonLdFromSettings } from '@/lib/seo';
@@ -147,4 +148,5 @@ const contactMapSearchUrl = getGoogleMapsSearchUrl(contactAddress);
       </section>
     )}
   </div>
+  <RelatedPages path="/contact" />
 </BaseLayout>

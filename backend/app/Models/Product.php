@@ -79,6 +79,11 @@ class Product extends Model
         'variant_table_columns' => 'array',
     ];
 
+    public function publicProductCode(): ?string
+    {
+        return empty($this->specifications['Specification review']) ? $this->product_code : null;
+    }
+
     public function category()
     {
         return $this->belongsTo(ProductCategory::class, 'product_category_id');

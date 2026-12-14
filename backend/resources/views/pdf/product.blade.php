@@ -47,7 +47,7 @@
     </style>
 </head>
 <body>
-    @php($publicCode = empty(($product->specifications ?? [])['Specification review']) ? $product->product_code : null)
+    @php($publicCode = $product->publicProductCode())
     <footer>Midia Metal · Product information · {{ \Illuminate\Support\Str::limit($publicCode ?: $product->name, 55) }}</footer>
     <table class="document-header"><tbody><tr>
         <td>

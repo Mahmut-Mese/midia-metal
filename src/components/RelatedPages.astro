@@ -1,6 +1,10 @@
 ---
 import { relatedPages } from "@/lib/related-pages";
-const path = Astro.props.path;
+import { guidanceFor } from "@/lib/page-guidance";
+
+interface Props { path: string; inline?: boolean }
+const { path, inline = false } = Astro.props;
+const guide = guidanceFor(path);
 const links = relatedPages(path);
 if (path === '/blog/commercial-kitchen-canopies-ductwork') {
   links.push({ href: 'https://www.hse.gov.uk/pubns/cais10.htm', label: 'HSE guidance on ventilation in catering kitchens' });
@@ -8,9 +12,23 @@ if (path === '/blog/commercial-kitchen-canopies-ductwork') {
 if (path === '/shop/category/stainless-steel-sheets' || path === '/shop/category/stainless-steel-sheet-430-grade') {
   links.push({ href: 'https://bssa.org.uk/bssa_articles/selection-of-stainless-steels-for-the-food-processing-industries/', label: 'Stainless steel selection guidance from the BSSA' });
 }
+// Prefer the reviewed anchor when two recommendations share a destination.
+const recommendations = [...(guide?.links ?? []), ...links.filter(link =>
+  !guide?.links?.some(item => item.href === link.href)
+)];
 ---
-{links.length > 0 && <nav aria-label="Related pages" class="container mx-auto px-4 lg:px-8 py-8">
-  <ul class="flex flex-wrap gap-x-8 gap-y-3">
-    {links.map(link => <li><a class="text-primary underline underline-offset-4 hover:text-orange" href={link.href}>{link.label}</a></li>)}
-  </ul>
-</nav>}
+{(guide?.text || recommendations.length > 0) && (
+  <aside class={inline ? "mt-7" : "container mx-auto px-4 lg:px-8 py-10"}>
+    <div class:list={["border-t border-[#cad4e4] pt-5", !inline && "max-w-5xl"]}>
+      {guide?.subheading && <h2 class="font-sans text-xl font-semibold text-primary leading-snug">{guide.subheading}</h2>}
+      {guide?.text && <p class="mt-2 text-[15px] leading-7 text-[#485876] whitespace-pre-line">{guide.text}</p>}
+      {recommendations.length > 0 && (
+        <nav aria-label="Related pages" class:list={[guide?.text && "mt-4"]}>
+          <ul class="flex flex-wrap gap-x-7 gap-y-3">
+            {recommendations.map(link => <li><a class="text-sm font-semibold text-primary underline underline-offset-4 hover:text-orange" href={link.href}>{link.label}</a></li>)}
+          </ul>
+        </nav>
+      )}
+    </div>
+  </aside>
+)}
