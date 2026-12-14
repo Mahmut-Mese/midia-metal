@@ -156,6 +156,7 @@ const initialVisibleProducts = Math.min(INITIAL_VISIBLE_COUNT, filteredProducts.
   title={pageNumber > 1 ? `${pageTitle} – Page ${pageNumber}` : pageTitle}
   description={pageDescription}
   canonicalPath={canonicalPath}
+  noindex={Boolean(searchParam)}
   structuredData={[breadcrumbJsonLd, ...(itemListJsonLd ? [itemListJsonLd] : [])]}
 >
   <noscript><style is:inline>[data-product-card] { display: block !important } [data-shop-pagination] { display: none }</style></noscript>

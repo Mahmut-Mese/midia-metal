@@ -3,9 +3,7 @@
 Options -Indexes
 RewriteEngine On
 
-<IfModule mod_headers.c>
-    Header always set X-Robots-Tag "noindex, nofollow"
-</IfModule>
+# Astro sets page-specific directives. PHP and storage keep their own exclusions.
 
 RewriteCond %{HTTP_HOST} !^(www\.)?midiametal\.com$ [NC]
 RewriteRule ^ - [R=404,L]

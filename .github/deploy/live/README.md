@@ -1,10 +1,13 @@
-# Main-domain deployment with indexing disabled
+# Main-domain deployment and search indexing
 
 These files deploy `https://midiametal.com` using Astro/Node 22 and Laravel/PHP
 8.3 on the same Hostinger website. They do not change the existing QA pipeline.
-Public requests remain marked `X-Robots-Tag: noindex, nofollow`, including errors,
-API responses, redirects and static files. The site is publicly accessible;
-`noindex` is a search-engine instruction, not access control.
+Only the live build can enable search. Set MIDIA_SEARCH_INDEXING=enabled in
+the private live frontend environment and restart the worker. Leaving it unset
+keeps pages excluded. The layout sets the robots meta tag and HTTP header
+together. Login, admin, account, checkout, internal searches, errors, API
+responses and private uploads retain their exclusions. Search directives do
+not restrict access to a URL.
 
 ## Build and check
 
@@ -46,7 +49,7 @@ by the deployed runtime. Use `DIST_DIR` when validating a custom build directory
    release name and source commit (40 lowercase hexadecimal characters):
 
    ```json
-   {"repository":"Mahmut-Mese/midia-metal","domain":"midiametal.com","release":"live-20261205220000","source_commit":"<40-character Git SHA>"}
+   {"repository":"Mahmut-Mese/midia-metal","domain":"midiametal.com","release":"live-20261205220000","source_commit":"<40-character Git SHA>","indexing_enabled":true}
    ```
 
    Also record the deployed source changes and artifact checksum when the build
@@ -66,7 +69,12 @@ by the deployed runtime. Use `DIST_DIR` when validating a custom build directory
    database migration rollback requires a separate reviewed decision.
 7. Verify HTTPS and www redirects, `/_live/health`, homepage, shop, product,
    sitemap, API, login/CSRF, uploaded image and product PDF. Confirm main-domain
-   canonical URLs and `noindex` headers, and verify QA remains operational.
+   canonical URLs and the directive for each route. Check that both sitemap
+   feeds return 200 and that robots.txt links to the sitemap index. Public
+   pages should return index, follow on live. Check that admin, account, cart,
+   API and error responses still return noindex. Verify QA stays excluded.
+   Install the storage rules before removing the old web root's blanket
+   exclusion. Restore both files together when rolling back.
 
 ## Daily DPD pickups
 
@@ -98,6 +106,7 @@ Frontend (private `frontend/.env`):
 API_BACKEND_URL=https://midiametal.com
 NODE_ENV=production
 MIDIA_RUNTIME_AUTOSTART=enabled
+MIDIA_SEARCH_INDEXING=enabled
 MIDIA_RELEASE=live-20261205220000
 MIDIA_COMMIT=<40-character Git SHA>
 HOST=127.0.0.1

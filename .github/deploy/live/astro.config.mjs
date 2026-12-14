@@ -39,6 +39,8 @@ export default defineConfig({
     ...baseConfig.vite,
     define: {
       ...baseConfig.vite?.define,
+      // Only this server build may opt in through its private runtime environment.
+      'import.meta.env.MIDIA_LIVE_BUILD': 'true',
       'import.meta.env.PUBLIC_API_URL': JSON.stringify('/api'),
     },
     resolve: {

@@ -18,6 +18,7 @@ import ToasterIsland from '@/islands/ToasterIsland';
 import { fetchSettings } from '@/lib/settings';
 import { normalizeMediaUrl } from '@/lib/media';
 import { buildSeoTitle } from '@/lib/seo';
+import { indexingEnabled, pageRobots } from '@/lib/search-indexing';
 import 'sonner/dist/styles.css';
 import '@/index.css';
 import '@/content-sections.css';
@@ -29,7 +30,7 @@ interface Props {
   image?: string;
   imageAlt?: string | null;
   canonicalPath?: string;
-  /** Kept for route classes that must stay out of search after launch; the whole site is noindex for now. */
+  /** Keep private pages and error states out of search on all deployments. */
   noindex?: boolean;
   structuredData?: object[];
   ogType?: 'website' | 'article' | 'product';
@@ -49,6 +50,7 @@ const {
   image = siteLogo,
   imageAlt,
   canonicalPath,
+  noindex = false,
   structuredData = [],
   ogType = 'website',
   articlePublishedTime,
@@ -57,6 +59,8 @@ const {
   productCurrency = 'GBP',
 } = Astro.props;
 
+const robots = pageRobots(indexingEnabled, Astro.response.status, canonicalPath, noindex);
+Astro.response.headers.set('X-Robots-Tag', robots);
 const siteUrl = import.meta.env.SITE;
 const fullTitle = buildSeoTitle(title, siteName);
 const canonicalUrl = canonicalPath ? `${siteUrl}${canonicalPath}` : undefined;
@@ -80,8 +84,7 @@ const twitterHandle = (() => {
     <meta name="description" content={description} />
     <meta name="author" content={siteName} />
     <meta name="theme-color" content="#10275c" />
-    <!-- Keep the public launch out of search until indexing is explicitly enabled. -->
-    <meta name="robots" content="noindex, nofollow" />
+    <meta name="robots" content={robots} />
     {canonicalUrl && <link rel="canonical" href={canonicalUrl} />}
 
     <!-- Favicon -->

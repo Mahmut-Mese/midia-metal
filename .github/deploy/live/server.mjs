@@ -18,7 +18,7 @@ export function validateRuntimeEnvironment(env) {
   if (!/^[a-f0-9]{40}$/.test(env.MIDIA_COMMIT || '')) {
     throw new Error('Live requires a full MIDIA_COMMIT SHA.');
   }
-  return { release: env.MIDIA_RELEASE, commit: env.MIDIA_COMMIT };
+  return { release: env.MIDIA_RELEASE, commit: env.MIDIA_COMMIT, indexingEnabled: env.MIDIA_SEARCH_INDEXING === 'enabled' };
 }
 
 function json(req, res, status, payload) {
@@ -26,6 +26,7 @@ function json(req, res, status, payload) {
   if (res.headersSent) { res.destroy(); return; }
   const body = Buffer.from(JSON.stringify(payload));
   res.writeHead(status, {
+    'X-Robots-Tag': 'noindex, nofollow',
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'Content-Length': body.length,
@@ -38,7 +39,6 @@ export function createLiveHandler(astroHandler, identity) {
   if (typeof astroHandler !== 'function') throw new TypeError('An Astro request handler is required.');
   const compress = compression({ threshold: 1024, level: 6 });
   return (req, res) => {
-    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.setHeader('X-Midia-Release', identity.release);
     res.setHeader('X-Midia-Commit', identity.commit);
     let pathname;
@@ -47,6 +47,10 @@ export function createLiveHandler(astroHandler, identity) {
     } catch {
       json(req, res, 400, { message: 'Invalid request path.' });
       return;
+    }
+    // Admin HTML is prerendered and bypasses the Astro page middleware.
+    if (!identity.indexingEnabled || /^\/admin(?:\/|$)/i.test(pathname)) {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     }
     if (/^\/(?:api|sanctum|storage)(?:\/|$)/i.test(pathname)) {
       // PHP must receive these paths before Node. Never proxy to our own hostname:

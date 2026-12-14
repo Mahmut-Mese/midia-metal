@@ -105,6 +105,7 @@ const itemListJsonLd = posts.length > 0
   title={pageCopy?.title || pageCopy?.label || (page > 1 ? blogHeading + ' – Page ' + page : guide.title)}
   description={pageCopy?.description || pageCopy?.text || guide.description}
   canonicalPath={canonicalPath}
+  noindex={Boolean(search)}
   structuredData={[
     buildBreadcrumbJsonLd([
       { name: 'Home', url: `${siteUrl}/` },

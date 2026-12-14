@@ -9,7 +9,7 @@ import ts from 'typescript';
 import config from './astro.config.mjs';
 import { createLiveHandler, LIVE_ORIGIN, validateRuntimeEnvironment } from './server.mjs';
 
-const identity = { release: 'live-20261205220000', commit: 'a'.repeat(40) };
+const identity = { release: 'live-20261205220000', commit: 'a'.repeat(40), indexingEnabled: false };
 const environment = { API_BACKEND_URL: LIVE_ORIGIN, MIDIA_RELEASE: identity.release, MIDIA_COMMIT: identity.commit };
 const source = await readFile(new URL('./api-base.ts', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -83,8 +83,29 @@ test('ordinary routes reach Astro while errors return no private diagnostics', a
   assert.equal((await send('/%zz')).status, 400);
 });
 
+test('search launch leaves public routes to Astro and excludes admin, errors and health', async () => {
+  const server = createServer(createLiveHandler((req, res) => {
+    if (req.url === '/broken') throw new Error('fixture');
+    res.end('OK');
+  }, { ...identity, indexingEnabled: true }));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const requestPath = path => send(path, { port: server.address().port });
+  try {
+    for (const path of ['/', '/shop', '/services/ventilation', '/robots.txt', '/sitemap-index.xml']) {
+      assert.equal((await requestPath(path)).headers['x-robots-tag'], undefined, path);
+    }
+    for (const path of ['/admin', '/admin/login', '/_live/health', '/broken', '/api', '/%zz']) {
+      assert.equal((await requestPath(path)).headers['x-robots-tag'], 'noindex, nofollow', path);
+    }
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test('runtime requires the Live origin and traceable identity; fixture mode is forbidden', () => {
   assert.deepEqual(validateRuntimeEnvironment(environment), identity);
+  assert.equal(validateRuntimeEnvironment({ ...environment, MIDIA_SEARCH_INDEXING: 'true' }).indexingEnabled, false);
+  assert.equal(validateRuntimeEnvironment({ ...environment, MIDIA_SEARCH_INDEXING: 'enabled' }).indexingEnabled, true);
   for (const API_BACKEND_URL of [undefined, 'http://midiametal.com', 'https://example.com', 'http://127.0.0.1:8000', `${LIVE_ORIGIN}/api`, `${LIVE_ORIGIN}?x=1`]) {
     assert.throws(() => validateRuntimeEnvironment({ ...environment, API_BACKEND_URL }), /API_BACKEND_URL/);
   }
@@ -123,6 +144,7 @@ test('SSR API origin has no default; only explicit build fixtures can use loopba
 
 test('Live config fixes browser requests and content rendering to the intended environment', () => {
   assert.equal(config.site, LIVE_ORIGIN);
+  assert.equal(config.vite.define['import.meta.env.MIDIA_LIVE_BUILD'], 'true');
   assert.deepEqual(config.image.domains, ['midiametal.com']);
   assert.equal(config.vite.define['import.meta.env.PUBLIC_API_URL'], JSON.stringify('/api'));
   assert.deepEqual(config.vite.server.proxy, {});

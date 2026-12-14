@@ -1,5 +1,5 @@
 # Midia Metal crawler rules.
-# Pages also send "noindex, nofollow" until search indexing is enabled for launch.
+# Public pages use their own robots directives. Private routes stay excluded.
 # A crawler follows only the most specific group that names it, so every group repeats the private paths.
 
 # Search engines and AI answer/search assistants (they cite and link to pages).

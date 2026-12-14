@@ -11,12 +11,17 @@
  * only runs for SSR pages.
  */
 import { defineMiddleware } from 'astro:middleware';
+import { indexingEnabled, noIndex } from './lib/search-indexing';
 
 export const onRequest = defineMiddleware(async (context, next) => {
   const response = await next();
 
-  // The website is public, but search indexing has not been enabled for launch.
-  response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+  // The layout opts in eligible HTML. Keep unclassified HTML and errors excluded.
+  const unclassifiedHtml = response.headers.get('Content-Type')?.includes('text/html')
+    && !response.headers.has('X-Robots-Tag');
+  if (!indexingEnabled || response.status >= 400 || unclassifiedHtml) {
+    response.headers.set('X-Robots-Tag', noIndex);
+  }
 
   if (/^\/shop(?:\/|$)/.test(context.url.pathname)) {
     response.headers.set('Cache-Control', 'no-store');
