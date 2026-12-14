@@ -10,9 +10,11 @@ export const prerender = false;
  *
  * Original: src/islands/LegalIsland.tsx
  */
+import RelatedPages from '@/components/RelatedPages.astro';
+import { guidanceFor } from '@/lib/page-guidance';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { buildBreadcrumbJsonLd } from '@/lib/seo';
-import { fetchSettings, getPageDescription } from '@/lib/settings';
+import { fetchSettings } from '@/lib/settings';
 
 const siteUrl = import.meta.env.SITE;
 
@@ -22,12 +24,13 @@ const settings = await fetchSettings();
 const configuredTitle = settings['cookies_page_title']?.trim();
 const title = !configuredTitle || /^(cookies page|cookies policy)$/i.test(configuredTitle) ? 'Cookie Policy' : configuredTitle;
 const content = settings['cookies_page_content'] || '';
+const guide = guidanceFor('/cookies')!;
 ---
 
 <BaseLayout
   settings={settings}
-  title={title}
-  description={getPageDescription(settings, undefined, 'Learn about how Midia Metal uses cookies on our website.')}
+  title={guide.title}
+  description={guide.description}
   canonicalPath="/cookies"
   structuredData={[
     buildBreadcrumbJsonLd([
@@ -43,6 +46,7 @@ const content = settings['cookies_page_content'] || '';
           {title}
         </h1>
         <div set:html={content} />
+        <RelatedPages path="/cookies" inline />
       </div>
     </section>
   </div>

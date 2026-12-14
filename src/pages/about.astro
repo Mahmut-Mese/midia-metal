@@ -8,6 +8,7 @@
  *
  * Original: src/islands/AboutIsland.tsx
  */
+import RelatedPages from '@/components/RelatedPages.astro';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { buildBreadcrumbJsonLd, buildBusinessJsonLdFromSettings } from '@/lib/seo';
 import { fetchSettings, getPageTitle, getPageDescription } from '@/lib/settings';
@@ -127,6 +128,7 @@ const values = [
     </section>
 
     <!-- CTA Banner -->
+    <RelatedPages path="/about" />
     <section class="bg-gradient-to-r from-[#0c63a4] to-[#1296df]">
       <div class="container mx-auto px-4 lg:px-8 py-9 md:py-11 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
         <h3 class="max-w-xl font-sans text-[32px] md:text-[40px] leading-[1.1] font-semibold text-white whitespace-pre-line">

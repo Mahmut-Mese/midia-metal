@@ -10,9 +10,11 @@ export const prerender = false;
  *
  * Original: src/islands/LegalIsland.tsx
  */
+import RelatedPages from '@/components/RelatedPages.astro';
+import { guidanceFor } from '@/lib/page-guidance';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { buildBreadcrumbJsonLd } from '@/lib/seo';
-import { fetchSettings, getPageTitle, getPageDescription } from '@/lib/settings';
+import { fetchSettings } from '@/lib/settings';
 
 const siteUrl = import.meta.env.SITE;
 
@@ -21,12 +23,13 @@ const settings = await fetchSettings();
 
 const title = settings['terms_conditions_title'] || 'Terms & Conditions';
 const content = settings['terms_conditions_content'] || '';
+const guide = guidanceFor('/terms-of-service')!;
 ---
 
 <BaseLayout
   settings={settings}
-  title={getPageTitle(settings, 'terms_conditions_title', 'Terms & Conditions')}
-  description={getPageDescription(settings, undefined, 'Terms and conditions for using the Midia Metal website and services.')}
+  title={guide.title}
+  description={guide.description}
   canonicalPath="/terms-of-service"
   structuredData={[
     buildBreadcrumbJsonLd([
@@ -42,6 +45,7 @@ const content = settings['terms_conditions_content'] || '';
           {title}
         </h1>
         <div set:html={content} />
+        <RelatedPages path="/terms-of-service" inline />
       </div>
     </section>
   </div>

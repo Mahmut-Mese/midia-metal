@@ -8,6 +8,7 @@ export const prerender = false;
  */
 import { fetchPublicRecord, fetchPublicPage, PublicApiError, temporarilyUnavailable } from '@/lib/public-api';
 import RelatedPages from '@/components/RelatedPages.astro';
+import { guidanceFor } from '@/lib/page-guidance';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { getApiBase } from '@/lib/api-base';
 import { getStandardizedDisplayPrice, getStandardizedDisplayTitle } from '@/lib/pricing';
@@ -42,8 +43,10 @@ const lastPage = Math.max(1, productsPage.last_page || 1);
 const total = productsPage.total || 0;
 if (page > lastPage) return Astro.redirect(categoryPageUrl(lastPage));
 
+const guide = guidanceFor(categoryPageUrl(page));
+const nextLabel = guidanceFor(categoryPageUrl(page + 1))?.pagination || 'Next';
 const pageTitle = category?.name || 'Category';
-const pageDescription = category.search_description || `Browse ${pageTitle} products from Midia Metal.`;
+const pageDescription = guide?.description || category.search_description || `Browse ${pageTitle} products from Midia Metal.`;
 const categoryImage = normalizeMediaUrl(category?.image, '/logo.png');
 
 // CollectionPage + ItemList JSON-LD
@@ -68,7 +71,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
 ---
 
 <BaseLayout
-  title={page > 1 ? `${pageTitle} – Page ${page}` : pageTitle}
+  title={guide?.title || (page > 1 ? `${pageTitle} – Page ${page}` : pageTitle)}
   description={pageDescription}
   image={categoryImage}
   canonicalPath={categoryPageUrl(page)}
@@ -104,12 +107,13 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
             {category.name}
           </h1>
           <p class="text-[15px] leading-8 text-[#6f7c95]">{category.description}</p>
+          {products.length === 0 && <RelatedPages path={categoryPath} inline />}
         </div>
       </div>
     </section>
 
     <!-- Products grid -->
-    <section id="category-products" class="container mx-auto px-4 lg:px-8 pb-20 md:pb-24">
+    {(products.length > 0 || !guide?.text) && <section id="category-products" class="container mx-auto px-4 lg:px-8 pb-20 md:pb-24">
       <h2 class="font-sans text-[34px] md:text-[46px] leading-none font-semibold text-[#10275c] mb-8">Products</h2>
 
       {products.length > 0 ? (
@@ -145,13 +149,13 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
       {lastPage > 1 && (
         <nav aria-label="Product pagination" class="mt-10 flex flex-wrap items-center justify-between gap-4 text-sm text-primary">
           <p>Page {page} of {lastPage} · {total} products</p>
-          <div class="flex gap-3">
+          <div class="flex flex-wrap gap-3">
             {page > 1 && <a rel="prev" href={`${categoryPageUrl(page - 1)}#category-products`} class="border border-[#cad4e4] bg-white px-4 py-3 hover:border-orange">Previous</a>}
-            {page < lastPage && <a rel="next" href={`${categoryPageUrl(page + 1)}#category-products`} class="border border-[#cad4e4] bg-white px-4 py-3 hover:border-orange">Next</a>}
+            {page < lastPage && <a rel="next" href={`${categoryPageUrl(page + 1)}#category-products`} class="border border-[#cad4e4] bg-white px-4 py-3 hover:border-orange">{nextLabel}</a>}
           </div>
         </nav>
       )}
-    </section>
+    </section>}
   </div>
-  <RelatedPages path={`/shop/category/${slug}`} />
+  {products.length > 0 && <RelatedPages path={categoryPath} />}
 </BaseLayout>

@@ -19,6 +19,7 @@
  */
 import { Image } from 'astro:assets';
 import { fetchPublicList, temporarilyUnavailable } from '@/lib/public-api';
+import RelatedPages from '@/components/RelatedPages.astro';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { getApiBase } from '@/lib/api-base';
 import { normalizeMediaUrl } from '@/lib/media';
@@ -230,4 +231,5 @@ const itemListJsonLd = services.length > 0
     </section>
 
   </div>
+  <RelatedPages path="/services" />
 </BaseLayout>

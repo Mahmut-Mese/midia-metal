@@ -12,6 +12,7 @@ import { Image } from 'astro:assets';
 import { fetchPublicPage, fetchPublicList, fetchPublicRecord, PublicApiError, temporarilyUnavailable } from '@/lib/public-api';
 import { preparePublicHtml } from '@/lib/public-html';
 import RelatedPages from '@/components/RelatedPages.astro';
+import { guidanceFor } from '@/lib/page-guidance';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import ContentVideos from '@/components/ContentVideos';
 import { getApiBase } from '@/lib/api-base';
@@ -24,6 +25,7 @@ const API = `${getApiBase()}/v1`;
 const settings = await fetchSettings();
 
 const { slug } = Astro.params;
+const guide = guidanceFor('/blog/' + slug);
 
 // Cache headers: CDN caches for 10 min (blog content changes less often)
 Astro.response.headers.set('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=3600');
@@ -47,7 +49,7 @@ if (post.slug && post.slug !== slug) return Astro.redirect(`/blog/${encodeURICom
 const allPosts = postsPage.data;
 // Handle missing post
 const pageTitle = post?.title || 'Blog Post';
-const pageDescription = post?.excerpt || `${pageTitle} - Read this article from Midia Metal's blog.`;
+const pageDescription = guide?.description || post?.excerpt || `${pageTitle} - Read this article from Midia Metal's blog.`;
 
 // Compute prev/next navigation
 const currentIndex = allPosts.findIndex((item: any) => item.slug === post?.slug || String(item.id) === String(post?.id));
@@ -61,7 +63,7 @@ const publisherName = settings.site_name || 'Midia Metal';
 const byline = publicByline(post.author, publisherName).name;
 const blogPostingJsonLd = buildBlogPostingJsonLd({
   headline: pageTitle,
-  description: post?.excerpt,
+  description: pageDescription,
   image: post?.image ? normalizeMediaUrl(post.image) : undefined,
   datePublished: publishedDate,
   dateModified: post?.updated_at || publishedDate,
@@ -74,7 +76,7 @@ const blogPostingJsonLd = buildBlogPostingJsonLd({
 
 <BaseLayout
   settings={settings}
-  title={pageTitle}
+  title={guide?.title || pageTitle}
   description={pageDescription}
   image={post?.image}
   imageAlt={post?.image ? post.image_alt : undefined}

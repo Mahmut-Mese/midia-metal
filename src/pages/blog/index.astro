@@ -17,10 +17,12 @@ export const prerender = false;
  */
 import { Image } from 'astro:assets';
 import { fetchPublicPage, fetchPublicList, temporarilyUnavailable } from '@/lib/public-api';
+import RelatedPages from '@/components/RelatedPages.astro';
+import { guidanceFor } from '@/lib/page-guidance';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { getApiBase } from '@/lib/api-base';
 import { buildBreadcrumbJsonLd, buildItemListJsonLd } from '@/lib/seo';
-import { fetchSettings, getPageTitle, getPageDescription } from '@/lib/settings';
+import { fetchSettings } from '@/lib/settings';
 
 const siteUrl = import.meta.env.SITE;
 const API_BASE = getApiBase();
@@ -77,6 +79,12 @@ if (page > lastPage) return Astro.redirect(blogPageUrl(Math.max(1, lastPage)));
 const savedHeading = (settings.blog_hero_title || '').trim();
 const blogHeading = !savedHeading || /^blog edit$/i.test(savedHeading) ? 'Commercial kitchen fabrication guides' : savedHeading;
 
+const guide = guidanceFor('/blog')!;
+const topicFor = (name: string) => guidanceFor('/blog?' + new URLSearchParams({ category: name }));
+const selectedTopics = selectedCategories.map(topicFor).filter(topic => !!topic);
+const pageCopy = guidanceFor(canonicalPath);
+const nextLabel = guidanceFor(blogPageUrl(page + 1))?.pagination || 'Next';
+
 // ItemList JSON-LD for blog listing
 const blogUrl = `${siteUrl}${canonicalPath}`;
 const itemListJsonLd = posts.length > 0
@@ -94,8 +102,8 @@ const itemListJsonLd = posts.length > 0
 
 <BaseLayout
   settings={settings}
-  title={page > 1 ? `${blogHeading} – Page ${page}` : blogHeading}
-  description={getPageDescription(settings, undefined, 'Read insights on commercial kitchen ventilation, stainless steel fabrication, canopy systems, hygiene, and maintenance from Midia Metal.')}
+  title={pageCopy?.title || pageCopy?.label || (page > 1 ? blogHeading + ' – Page ' + page : guide.title)}
+  description={pageCopy?.description || pageCopy?.text || guide.description}
   canonicalPath={canonicalPath}
   structuredData={[
     buildBreadcrumbJsonLd([
@@ -107,10 +115,20 @@ const itemListJsonLd = posts.length > 0
 >
   <div class="min-h-screen bg-[#eaf0f3]">
     <h1 class="container mx-auto px-4 lg:px-8 pt-8 font-sans text-3xl font-semibold text-primary">{blogHeading}</h1>
-    <section data-blog-catalogue class="container mx-auto px-4 lg:px-8 pt-16 md:pt-20 pb-20 md:pb-24">
+    <div class="container mx-auto px-4 lg:px-8 mt-3">
+      <p class="max-w-4xl text-base leading-7 text-[#485876]">{guide.intro}</p>
+    </div>
+    <section data-blog-catalogue class="container mx-auto px-4 lg:px-8 pt-8 pb-10">
       <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_370px] gap-8 lg:gap-10">
         <!-- Main Content -->
         <div data-blog-results aria-live="polite" aria-atomic="true">
+          {selectedTopics.map(topic => (
+            <div class="mb-6">
+              <h2 class="text-xl font-semibold text-primary">{topic.label}</h2>
+              <p class="mt-2 text-[#485876] leading-7">{topic.text}</p>
+              <a href={topic.href} class="mt-2 inline-block font-semibold text-primary underline underline-offset-4">{topic.link}</a>
+            </div>
+          ))}
           <p class="text-[13px] text-[#647089] mb-8">Showing {firstResult}–{lastResult} of {total} articles</p>
           {posts.length > 0 ? (
             <div class="space-y-10">
@@ -177,7 +195,7 @@ const itemListJsonLd = posts.length > 0
             <nav aria-label="Blog pagination" class="mt-10 flex flex-wrap items-center gap-3">
               {page > 1 && <a href={blogPageUrl(page - 1)} rel="prev" class="border border-[#d1dbe8] px-4 py-2 text-primary hover:text-orange">Previous</a>}
               <span class="text-sm text-[#58657f]">Page {page} of {lastPage}</span>
-              {page < lastPage && <a href={blogPageUrl(page + 1)} rel="next" class="border border-[#d1dbe8] px-4 py-2 text-primary hover:text-orange">Next</a>}
+              {page < lastPage && <a href={blogPageUrl(page + 1)} rel="next" class="border border-[#d1dbe8] px-4 py-2 text-primary hover:text-orange">{nextLabel}</a>}
             </nav>
           )}
         </div>
@@ -230,7 +248,7 @@ const itemListJsonLd = posts.length > 0
                       ]}
                     >
                       <span aria-hidden="true" class="text-[12px]">{selectedCategories.includes(category.category) ? '✓' : '•'}</span>
-                      {category.category} ({category.count})
+                      {topicFor(category.category)?.label || category.category} ({category.count})
                     </button>
                   </form>
                 </li>
@@ -262,6 +280,7 @@ const itemListJsonLd = posts.length > 0
       </div>
     </section>
   </div>
+  <RelatedPages path="/blog" />
 </BaseLayout>
 
 <script>

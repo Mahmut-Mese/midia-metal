@@ -10,11 +10,13 @@ export const prerender = false;
  *   3. Mount PortfolioFilter island for interactive category filtering + project grid
  */
 import { fetchPublicList, temporarilyUnavailable } from '@/lib/public-api';
+import RelatedPages from '@/components/RelatedPages.astro';
+import { guidanceFor } from '@/lib/page-guidance';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import PortfolioFilter from '@/islands/PortfolioFilter';
 import { getApiBase } from '@/lib/api-base';
 import { buildBreadcrumbJsonLd, buildItemListJsonLd } from '@/lib/seo';
-import { fetchSettings, getPageTitle, getPageDescription } from '@/lib/settings';
+import { fetchSettings } from '@/lib/settings';
 import { portfolioExcerpt } from '@/lib/portfolio-description';
 
 const siteUrl = import.meta.env.SITE;
@@ -55,12 +57,13 @@ const itemListJsonLd = projects.length > 0
       })),
     })
   : null;
+const guide = guidanceFor('/portfolio')!;
 ---
 
 <BaseLayout
   settings={settings}
-  title={getPageTitle(settings, undefined, 'Portfolio')}
-  description={getPageDescription(settings, undefined, 'View recent commercial kitchen ventilation, stainless steel fabrication, canopy installation, and custom metalwork projects completed by Midia Metal.')}
+  title={guide.title}
+  description={guide.description}
   canonicalPath="/portfolio"
   structuredData={[
     buildBreadcrumbJsonLd([
@@ -72,7 +75,11 @@ const itemListJsonLd = projects.length > 0
 >
   <div class="min-h-screen bg-[#eaf0f3]">
     <h1 class="container mx-auto px-4 lg:px-8 pt-8 font-sans text-3xl font-semibold text-primary">{t("portfolio_hero_title", "Portfolio")}</h1>
+    <div class="container mx-auto px-4 lg:px-8 mt-3">
+      <p class="max-w-4xl text-base leading-7 text-[#485876]">{guide.intro}</p>
+    </div>
     <!-- Portfolio Filter + Project Grid (React island — needs filter state) -->
+    <RelatedPages path="/portfolio" />
     <PortfolioFilter categories={categories} projects={projects} client:idle />
 
     <!-- CTA Banner (pure static) -->

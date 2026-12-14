@@ -1,24 +1,35 @@
 import { useState } from "react";
 import portfolioImageAlt from "@/data/portfolio-image-alt.json";
+import topics from "@/data/portfolio-topics.json";
 
 const imageAltByUrl: Record<string, string> = portfolioImageAlt;
+const topicByName: Record<string, typeof topics.Ventilation> = topics;
 
 type Category = { id: number; name: string };
 type Project = { id: number; slug: string; title: string; image: string; excerpt?: string; portfolio_category?: { name: string } };
 
 export default function PortfolioFilter({ categories, projects }: { categories: Category[]; projects: Project[] }) {
   const [active, setActive] = useState("All");
-  const filtered = active === "All" ? projects : projects.filter((p) => p.portfolio_category?.name === active);
+  const topic = topicByName[active];
+  // A single installation can also illustrate a ventilation or cladding project.
+  const filtered = active === "All" ? projects : projects.filter((p) =>
+    p.portfolio_category?.name === active || topic?.href === "/portfolio/" + p.slug
+  );
 
   return (
     <>
-      <section className="container mx-auto px-4 lg:px-8 pt-16 md:pt-20 pb-6 md:pb-8">
+      <section className="container mx-auto px-4 lg:px-8 pb-6 md:pb-8">
         <div className="flex flex-wrap justify-center gap-2">
-          <button onClick={() => setActive("All")} className={`h-10 px-5 text-[13px] font-semibold transition-colors border ${active === "All" ? "bg-[#10275c] text-white border-[#10275c]" : "bg-[#eef2f6] text-[#10275c] border-[#cfd8e6] hover:bg-orange hover:border-orange hover:text-white"}`}>All</button>
+          <button aria-pressed={active === "All"} onClick={() => setActive("All")} className={`min-h-10 px-4 py-2 text-[13px] font-semibold transition-colors border ${active === "All" ? "bg-[#10275c] text-white border-[#10275c]" : "bg-[#eef2f6] text-[#10275c] border-[#cfd8e6] hover:bg-orange hover:border-orange hover:text-white"}`}>All</button>
           {categories.map((cat) => (
-            <button key={cat.id} onClick={() => setActive(cat.name)} className={`h-10 px-5 text-[13px] font-semibold transition-colors border ${active === cat.name ? "bg-[#10275c] text-white border-[#10275c]" : "bg-[#eef2f6] text-[#10275c] border-[#cfd8e6] hover:bg-orange hover:border-orange hover:text-white"}`}>{cat.name}</button>
+            <button key={cat.id} aria-pressed={active === cat.name} onClick={() => setActive(cat.name)} className={`min-h-10 px-4 py-2 text-[13px] font-semibold transition-colors border ${active === cat.name ? "bg-[#10275c] text-white border-[#10275c]" : "bg-[#eef2f6] text-[#10275c] border-[#cfd8e6] hover:bg-orange hover:border-orange hover:text-white"}`}>{topicByName[cat.name]?.label || cat.name}</button>
           ))}
         </div>
+        {topic && filtered.some(p => topic.href === "/portfolio/" + p.slug) && (
+          <p className="mt-5 text-center text-[15px] leading-7 text-[#485876]" aria-live="polite">
+            {topic.text} <a className="text-primary font-semibold underline underline-offset-4" href={topic.href}>{topic.link}</a>
+          </p>
+        )}
       </section>
 
       <section className="container mx-auto px-4 lg:px-8 pb-20 md:pb-24">

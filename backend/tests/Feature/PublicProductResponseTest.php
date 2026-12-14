@@ -6,12 +6,30 @@ use App\Models\Customer;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\ProductReview;
+use App\Services\ProductPdf;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class PublicProductResponseTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_a_code_under_review_stays_in_admin_but_out_of_the_storefront_and_pdf_filename(): void
+    {
+        $fan = Product::factory()->featured()->create([
+            'name' => 'Axial fan', 'product_code' => 'CHECK-ME',
+            'specifications' => ['Specification review' => 'Confirm the model plate.'],
+        ]);
+        $other = Product::factory()->create(['product_code' => 'VALID-123']);
+        foreach (['/api/v1/products', '/api/v1/products/featured', "/api/v1/products/{$other->id}/related", "/api/v1/products/{$fan->id}"] as $url) {
+            $this->getJson($url)->assertOk()->assertDontSee('CHECK-ME');
+        }
+        $this->getJson("/api/v1/products/{$other->id}")->assertJsonPath('product_code', 'VALID-123');
+        $this->mock(ProductPdf::class)->shouldReceive('render')->once()->andReturn('%PDF-sample');
+        $this->get("/api/v1/products/{$fan->id}/pdf")->assertOk()
+            ->assertHeader('Content-Disposition', 'attachment; filename="axial-fan-product-information.pdf"');
+        $this->assertSame('CHECK-ME', $fan->fresh()->product_code);
+    }
 
     public function test_latest_products_are_sorted_before_pagination_with_filters_preserved(): void
     {

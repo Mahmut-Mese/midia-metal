@@ -12,6 +12,14 @@ use Illuminate\Http\Request;
 
 class ProductController extends Controller
 {
+    private function listing(Product $product): array
+    {
+        $item = $product->makeHidden(['description', 'gallery', 'image_alt_texts', 'search_title', 'meta_description'])->toArray();
+        $item['product_code'] = $product->publicProductCode();
+
+        return $item;
+    }
+
     public function index(Request $request)
     {
         $request->validate([
@@ -51,7 +59,7 @@ class ProductController extends Controller
         }
 
         $products = $query->paginate($perPage);
-        $products->getCollection()->each->makeHidden(['description', 'gallery', 'image_alt_texts', 'search_title', 'meta_description']);
+        $products->through($this->listing(...));
 
         return response()->json($products);
     }
@@ -74,6 +82,7 @@ class ProductController extends Controller
         }
 
         $payload = $product->toArray();
+        $payload['product_code'] = $product->publicProductCode();
         $payload['share_url'] = $shareUrl;
         $payload['share_links'] = [
             'facebook' => 'https://www.facebook.com/sharer/sharer.php?u='.urlencode($shareUrl),
@@ -107,7 +116,7 @@ class ProductController extends Controller
             $related = $related->concat($extras);
         }
 
-        return response()->json($related->each->makeHidden(['description', 'gallery', 'image_alt_texts', 'search_title', 'meta_description']));
+        return response()->json($related->map($this->listing(...)));
     }
 
     public function categories()
@@ -150,7 +159,7 @@ class ProductController extends Controller
                 ->where('active', true)
                 ->where('featured', true)
                 ->orderBy('order')
-                ->get()->each->makeHidden(['description', 'gallery', 'image_alt_texts', 'search_title', 'meta_description'])
+                ->get()->map($this->listing(...))
         );
     }
 

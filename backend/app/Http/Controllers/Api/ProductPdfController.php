@@ -15,7 +15,7 @@ class ProductPdfController extends Controller
         $product = Product::with('category')->where('active', true)->where('pdf_download_enabled', true)
             ->where(fn ($query) => $query->where('id', $id)->orWhere('slug', $id))->firstOrFail();
 
-        $filename = (Str::slug($product->product_code ?: $product->name) ?: 'product-'.$product->id).'-product-information.pdf';
+        $filename = (Str::slug($product->publicProductCode() ?: $product->name) ?: 'product-'.$product->id).'-product-information.pdf';
 
         return response($pdf->render($product, $this->siteOrigin($request)), 200, [
             'Content-Type' => 'application/pdf',
