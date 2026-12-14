@@ -2,19 +2,19 @@ import type { Page } from '@playwright/test';
 import { expect, seededAdmin, test as appTest } from './support/fixtures';
 
 const test = appTest.extend<{ reader: Page; recordsToDelete: string[] }>({
-  reader: async ({ browser, baseURL }, use) => {
+  reader: async ({ browser, baseURL }, provide) => {
     const reader = await browser.newPage({ baseURL, javaScriptEnabled: false });
     await reader.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
     try {
-      await use(reader);
+      await provide(reader);
     } finally {
       await reader.close();
     }
   },
-  recordsToDelete: async ({ page }, use) => {
+  recordsToDelete: async ({ page }, provide) => {
     const paths: string[] = [];
     try {
-      await use(paths);
+      await provide(paths);
     } finally {
       for (const path of paths) {
         expect((await page.request.delete(path)).ok()).toBeTruthy();
