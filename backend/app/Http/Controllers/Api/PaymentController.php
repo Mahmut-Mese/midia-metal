@@ -8,6 +8,7 @@ use App\Models\CustomerPaymentMethod;
 use App\Services\PaymentVerificationException;
 use App\Services\StripeCheckoutContext;
 use App\Services\StripeGateway;
+use App\Shipping\PalletwaysDeliveryDetails;
 use App\Shipping\ShippingManager;
 use App\Support\CheckoutCalculator;
 use Illuminate\Http\Request;
@@ -57,6 +58,22 @@ class PaymentController extends Controller
             $validated['shipping_option_token'] ?? null,
             ShippingManager::checkoutAddress($validated),
         );
+
+        // The server-issued quote also identifies Palletways in mixed baskets.
+        $deliveryPhone = null;
+        if (isset($totals['shipping_option']['carrier_options']['palletways'])) {
+            $delivery = $request->validate([
+                'shipping_address_line1' => 'required|string|max:255',
+                'shipping_city' => 'required|string|max:255',
+                'shipping_county' => 'required|string|max:255',
+                'customer_phone' => ['bail', 'required', 'string', 'max:255', static function ($attribute, $value, $fail) {
+                    if (PalletwaysDeliveryDetails::phoneDigits($value) === '') {
+                        $fail('Enter a valid delivery phone number with 7 to 15 digits.');
+                    }
+                }],
+            ]);
+            $deliveryPhone = $delivery['customer_phone'];
+        }
 
         $amountInPence = (int) round($totals['total'] * 100);
         if ($amountInPence <= 0) {
@@ -121,7 +138,7 @@ class PaymentController extends Controller
         return response()->json([
             'client_secret' => $intent->client_secret,
             'payment_intent_id' => $intent->id,
-            'payment_token' => $this->context->issue($intent->id, $fingerprint, $totals['shipping_option']),
+            'payment_token' => $this->context->issue($intent->id, $fingerprint, $totals['shipping_option'], $deliveryPhone),
             'amount' => $totals['total'],
         ]);
     }

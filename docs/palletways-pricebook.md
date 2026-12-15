@@ -50,11 +50,24 @@ For the 300 mm LONGWELL fan to IG6 3UG, one mini quarter pallet on Economy costs
 
 ## Booking and acceptance
 
-Only delivery consignments (`Type=D`) are generated. Admin booking sends the documented form POST with JSON in `data` and `commit=true`. With the QA confirmation flag false, `Confirm=no` creates a **portal draft**, not a job sent to the depot. Admin displays this distinction. No carrier notification subscriptions or collections are created implicitly.
+Checkout requires a delivery contact, a valid phone number, street, town, county and postcode before starting payment on any order that includes Palletways. A new booking requires a paid delivery order in pending or processing status. A partially refunded order remains eligible only while some of the payment is retained.
+
+Admin creates delivery consignments (`Type=D`) with JSON in `data` and `commit=true`. A portal draft saves a real record with `Confirm=no`. **Book and send to depot** uses `Confirm=yes` and may incur charges. Neither action requests a separate collection.
+
+### Testing a portal draft
+
+1. Keep `PALLETWAYS_CONFIRM_BOOKINGS=false` for QA. Use a dedicated paid test order containing only Palletways items. A mixed order can book other carriers.
+2. Choose **Create Palletways draft** in Admin Orders. This action forces `Confirm=no` even on accounts set to send jobs directly to the depot.
+3. Match the saved consignment reference in the Palletways portal. Check the service, address, pallet count and labels. **Delete the draft in the portal before confirming dispatch.** If it has already been sent, contact the depot immediately.
+4. Verify deletion and retain the reference. The shop keeps the booking ID to prevent duplicates, so retire this test order. Record the portal deletion when the order is cancelled or refunded.
+
+### Booking recovery
 
 Before submission, validate the selected billing units and service against the stored parcel plan, and recheck service availability. Persist a unique reference before the POST and the returned Pallet Connect response ID before label retrieval. Explicit format/validation rejection permits a corrected retry; a timeout, malformed response or unmatched acknowledgement requires reconciliation and cannot automatically create a duplicate job. Retrying a confirmed booking only retrieves documents.
 
-Labels use the Pallet Connect response ID and are saved privately. Palletways must enable thermal printing on the account; the API supports its thermal media, not arbitrary A4 labels. The admin PDF review notice remains because the carrier can return an error inside a PDF. Tracking resolves the separate tracking ID via `constatusbyid`, then fetches `getNotes/trackingid`; IDs remain strings to preserve precision. Unknown status codes retain the existing state until a depot-approved status map is configured.
+Labels use the Pallet Connect response ID and are saved privately. Palletways must enable thermal printing on the account. Use **Retrieve Palletways labels** if a download failed. Inspect each PDF before printing because it can contain a carrier error. Use **Refresh Palletways labels** to replace an error PDF using the same saved consignment ID.
+
+Tracking resolves the separate tracking ID via `constatusbyid`, then fetches `getNotes/trackingid`. IDs remain strings to preserve precision. Only depot-approved codes change shipping status. The app processes notes chronologically and retains image attachments without allowing them to hide proof of delivery.
 
 Validation-only checks use `commit=false`, regardless of the manifest's confirmation flag:
 

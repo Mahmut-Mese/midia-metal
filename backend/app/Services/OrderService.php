@@ -42,7 +42,13 @@ class OrderService
      */
     public function place(array $validated, ?Customer $authenticatedCustomer = null): Order
     {
-        $fingerprint = $this->checkoutContext->validate($validated, $authenticatedCustomer);
+        $context = $this->checkoutContext->validatedContext($validated, $authenticatedCustomer);
+        $fingerprint = $context['fingerprint'];
+        // Keep the delivery contact validated before payment, including on
+        // retries. Older intents and other carriers still use the submitted phone.
+        if (isset($context['delivery_phone'])) {
+            $validated['customer_phone'] = $context['delivery_phone'];
+        }
         $intentId = $validated['stripe_payment_intent_id'];
         if ($existing = Order::where('stripe_payment_intent_id', $intentId)->first()) {
             return $existing;
@@ -56,7 +62,7 @@ class OrderService
             $validated['fulfilment_method'] ?? 'delivery',
             $validated['shipping_option_token'] ?? null,
             ShippingManager::checkoutAddress($validated),
-            $this->checkoutContext->authorizedShippingOption($validated, $authenticatedCustomer),
+            $context['shipping_option'] ?? null,
         );
 
         $subtotal = $totals['subtotal'];

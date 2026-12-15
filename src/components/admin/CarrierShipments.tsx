@@ -29,10 +29,11 @@ interface Props {
   orderId: number;
   shipments?: CarrierShipment[];
   mode?: "mock" | "live";
+  cancellationHandled?: boolean;
   summary?: Pick<CarrierShipment, "carrier" | "service" | "status" | "tracking_number">;
 }
 
-export default function CarrierShipments({ orderId, shipments, mode, summary }: Props) {
+export default function CarrierShipments({ orderId, shipments, mode, summary, cancellationHandled }: Props) {
   if (!Array.isArray(shipments) || shipments.length === 0) return null;
   const displayedSummary = shipments.length === 1 ? summary : undefined;
 
@@ -65,11 +66,11 @@ export default function CarrierShipments({ orderId, shipments, mode, summary }: 
                 {shipment.tracking_number && shipment.tracking_number !== displayedSummary?.tracking_number && (
                   <p className="break-all text-[#10275c]">Tracking: {shipment.tracking_number}</p>
                 )}
-                {shipment.requires_confirmation && <p className="mt-2 text-sm text-amber-800">Draft booking: review and confirm this consignment in the Palletways portal before dispatch. It has not been sent to the depot.</p>}
+                {shipment.requires_confirmation && !cancellationHandled && <p className="mt-2 text-sm text-amber-800">Palletways portal draft. Delete it in the portal to discard it. Confirm it there only when ready for dispatch.</p>}
                 {shipment.carrier_status_code && <p className="mt-1 text-xs text-gray-600">Carrier status code: {shipment.carrier_status_code}</p>}
                 {(shipment.tracking_detail || shipment.provider_status) && <p className="mt-1 text-sm text-gray-700">Carrier update: {shipment.tracking_detail || shipment.provider_status}</p>}
                 {shipment.label_review_required && <p className="mt-2 text-sm text-amber-800">Open and check this PDF before printing. Palletways can return an error message inside a PDF.</p>}
-                {mode !== "mock" && shipment.status !== "voided" && (shipment.provider === "dpd" || shipment.provider === "palletways") && (
+                {mode !== "mock" && shipment.status !== "voided" && (shipment.provider === "dpd" || (shipment.provider === "palletways" && !shipment.requires_confirmation && !cancellationHandled)) && (
                   <p className="mt-2 text-sm text-gray-700">{shipment.provider === "dpd"
                     ? "To cancel, use your DPD account or contact your account representative."
                     : "To cancel, contact your Palletways depot with this consignment number."}</p>

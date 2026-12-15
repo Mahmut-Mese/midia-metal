@@ -72,6 +72,7 @@ export interface SelectedShippingOption {
   service: string;
   rate: number;
   token: string;
+  carrier_options?: Record<string, unknown>;
   estimated_delivery_date?: string;
   estimated_delivery_window_start?: string;
   estimated_delivery_window_end?: string;

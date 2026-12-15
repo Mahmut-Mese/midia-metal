@@ -67,6 +67,18 @@ class Order extends Model
 
     protected $hidden = ['dpdPickupOrder'];
 
+    public function attributesToArray(): array
+    {
+        // Customer order endpoints serialize the model directly. Staff evidence
+        // is returned separately by AdminOrderResource.
+        $attributes = parent::attributesToArray();
+        if (is_array($attributes['shipping_metadata'] ?? null)) {
+            unset($attributes['shipping_metadata']['palletways_cancellation']);
+        }
+
+        return $attributes;
+    }
+
     public function isClickAndCollect(): bool
     {
         return ($this->shipping_metadata['fulfilment_method'] ?? $this->shipping_metadata['fulfillment_method'] ?? 'delivery') === 'click_collect';

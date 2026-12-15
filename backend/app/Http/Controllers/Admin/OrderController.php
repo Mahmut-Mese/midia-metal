@@ -9,12 +9,15 @@ use App\Services\CustomerOrderRequestNotificationService;
 use App\Services\CustomerOrderStatusNotificationService;
 use App\Services\StripeGateway;
 use App\Services\StripeRefundAccounting;
+use App\Shipping\PalletwaysCancellation;
 use App\Shipping\ShippingManager;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Stripe\Exception\ApiErrorException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 class OrderController extends Controller
 {
@@ -104,6 +107,9 @@ class OrderController extends Controller
     {
         return DB::transaction(function () use ($order) {
             $order = Order::query()->lockForUpdate()->findOrFail($order->id);
+            if (PalletwaysCancellation::forOrder($order)['required'] ?? false) {
+                return response()->json(['message' => 'Resolve the Palletways cancellation before deleting this order.'], 409);
+            }
             $entry = $order->dpdPickupOrder()->lockForUpdate()->first();
             $pastDelivery = $entry?->status === 'booked' && $order->status === 'delivered'
                 && $entry->pickup?->collection_date !== null
@@ -115,6 +121,23 @@ class OrderController extends Controller
 
             return response()->json(['message' => 'Order deleted']);
         }, 3);
+    }
+
+    public function recordPalletwaysCancellation(Request $request, Order $order, PalletwaysCancellation $cancellation)
+    {
+        $input = $request->validate([
+            'token' => 'required|string|size:64',
+            'response' => 'required|string|max:500',
+        ]);
+        try {
+            $order = $cancellation->record($order, $input['token'], $input['response'], $request->user()->id);
+        } catch (LockTimeoutException) {
+            return response()->json(['message' => 'Another shipping action is in progress. Refresh the order and try again.'], 409);
+        } catch (ConflictHttpException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 409);
+        }
+
+        return new AdminOrderResource($order->load(['items', 'customerRequests']));
     }
 
     public function refund(Request $request, Order $order, StripeGateway $gateway, StripeRefundAccounting $refundAccounting)
@@ -165,8 +188,10 @@ class OrderController extends Controller
                     $newStatus === 'refund_pending' ? 'refund_processing' : ($isFullRefund ? 'refund_completed' : 'partial_refund_completed'),
                 );
 
-                // Void the shipping label on full refund
-                if ($isFullRefund && ($order->shipping_shipment_id || ! empty(data_get($order->shipping_metadata, 'shipments')))) {
+                // Palletways requires manual intervention. Leave mixed carrier
+                // groups intact and make the outstanding action visible.
+                $manualCancellation = PalletwaysCancellation::forOrder($order)['required'] ?? false;
+                if ($isFullRefund && ! $manualCancellation && ($order->shipping_shipment_id || ! empty(data_get($order->shipping_metadata, 'shipments')))) {
                     try {
                         $this->shippingManager->voidShipment($order);
                     } catch (\Throwable $e) {
@@ -175,7 +200,9 @@ class OrderController extends Controller
                 }
 
                 return response()->json([
-                    'message' => 'Refund processed successfully.',
+                    'message' => $manualCancellation
+                        ? 'Refund processed. Palletways still needs manual cancellation. Check the shipping details.'
+                        : 'Refund processed successfully.',
                     'order' => new AdminOrderResource($order->fresh(['items', 'customerRequests'])),
                 ]);
             }

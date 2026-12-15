@@ -22,6 +22,7 @@ class CarrierOperationsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['services.shipping.carriers.palletways.booking_enabled' => true]);
         Http::preventStrayRequests();
         Storage::fake('local');
         Storage::fake('public');
@@ -48,7 +49,7 @@ class CarrierOperationsTest extends TestCase
         ], $carriers, array_keys($carriers));
         $router = $this->router();
         $quote = $router->quote([], [], ['parcels' => $parcels])[0];
-        $order = Order::factory()->create(['status' => 'processing', 'shipping_metadata' => ['selected_delivery_option' => $quote]]);
+        $order = Order::factory()->paid()->create(['status' => 'processing', 'shipping_metadata' => ['selected_delivery_option' => $quote]]);
         $order->update($router->createLabel($order, ['parcels' => $parcels]));
 
         return $order->fresh();
@@ -65,6 +66,27 @@ class CarrierOperationsTest extends TestCase
             $this->assertStringContainsString('Cancel DPD shipments', $exception->getMessage());
         }
         $this->assertSame($before, $order->refresh()->shipping_metadata);
+        Http::assertNothingSent();
+    }
+
+    public function test_disabled_palletways_blocks_the_first_mixed_booking_before_charging_another_carrier(): void
+    {
+        config(['services.shipping.mock' => false, 'services.shipping.carriers.palletways.booking_enabled' => false]);
+        $router = $this->router();
+        $context = ['parcels' => [
+            ['carrier' => 'fedex', 'reference' => 'first', 'weight' => 4],
+            ['carrier' => 'palletways', 'reference' => 'second', 'weight' => 120],
+        ]];
+        $quote = $router->quote([], [], $context)[0];
+        $order = Order::factory()->paid()->create(['shipping_metadata' => ['selected_delivery_option' => $quote]]);
+        try {
+            $router->createLabel($order, $context);
+            $this->fail('A disabled Palletways account must block the mixed booking.');
+        } catch (BookingNotCreated $exception) {
+            $this->assertStringContainsString('not enabled', $exception->getMessage());
+        }
+        $this->assertArrayNotHasKey('booking_attempts', $order->refresh()->shipping_metadata);
+        $this->assertSame([], Storage::disk('local')->allFiles());
         Http::assertNothingSent();
     }
 
@@ -153,6 +175,42 @@ class CarrierOperationsTest extends TestCase
         $this->postJson($url)->assertOk();
         Http::assertSentCount(1);
         Http::assertSent(fn (Request $request) => $request->method() === 'GET' && str_contains($request->url(), '/getLabelsById/99999918050857'));
+    }
+
+    public function test_admin_can_replace_an_error_pdf_once_per_consignment_and_failed_refresh_preserves_the_saved_document(): void
+    {
+        config(['services.shipping.carriers.palletways.api_key' => 'private-test-key']);
+        $order = $this->order(['palletways', 'palletways']);
+        $metadata = $order->shipping_metadata;
+        $path = 'shipping-labels/palletways/old.pdf';
+        Storage::disk('local')->put($path, '%PDF-1.7 simulated error');
+        foreach ($metadata['shipments'] as &$shipment) {
+            $shipment['shipment_id'] = '99999918050857';
+            $shipment['label_path'] = $path;
+            $shipment['label_review_required'] = true;
+        }
+        unset($shipment);
+        $order->update(['shipping_metadata' => $metadata]);
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $url = '/api/admin/orders/'.$order->id.'/shipping/palletways/labels';
+        Http::fake(['api.palletways.com/getLabelsById/99999918050857*' => Http::sequence()
+            ->push('Not ready')
+            ->push('%PDF-1.7 corrected label')]);
+
+        $this->postJson($url, ['force_refresh' => 'invalid'])->assertUnprocessable()->assertJsonValidationErrors('force_refresh');
+        $this->postJson($url, ['force_refresh' => false])->assertOk();
+        Http::assertNothingSent();
+        $this->postJson($url, ['force_refresh' => true])->assertUnprocessable();
+        $this->assertSame($path, $order->refresh()->shipping_metadata['shipments'][0]['label_path']);
+        Storage::disk('local')->assertExists($path);
+        $records = $this->postJson($url, ['force_refresh' => true])->assertOk()->json('shipping_metadata.shipments');
+        $this->assertNotSame($path, $records[0]['label_path']);
+        $this->assertSame($records[0]['label_path'], $records[1]['label_path']);
+        $this->assertSame('%PDF-1.7 corrected label', Storage::disk('local')->get($records[0]['label_path']));
+        $this->assertTrue($records[0]['label_review_required']);
+        $this->postJson($url)->assertOk();
+        Http::assertSentCount(2);
+        Http::assertNotSent(fn (Request $request) => $request->method() !== 'GET');
     }
 
     public function test_tracking_poll_is_bounded_and_skips_completed_or_unbooked_orders(): void

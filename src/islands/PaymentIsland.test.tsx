@@ -93,6 +93,30 @@ it('accepts an old business draft without a company name and excludes retired fi
   expect(JSON.parse(sessionStorage.getItem('checkoutForm')!)).toEqual({ ...draft, postcode: '' });
 });
 
+it('sends the same validated pallet contact and address for payment and order confirmation', async () => {
+  $coupon.set(null);
+  const draft = JSON.parse(sessionStorage.getItem('checkoutForm')!);
+  draft.shipping_county = 'Greater London';
+  draft.selectedShippingOption.carrier_options = { palletways: { service_code: 'B' } };
+  sessionStorage.setItem('checkoutForm', JSON.stringify(draft));
+  vi.mocked(apiFetch).mockImplementation(async endpoint => {
+    if (endpoint === '/v1/payment/intent') return { ...setup, amount: 19 };
+    if (endpoint === '/v1/payment/status') return { status: 'succeeded' };
+    if (endpoint === '/v1/orders') throw new Error('Simulated response timeout');
+    throw new Error(`Unexpected request: ${endpoint}`);
+  });
+  render(<PaymentIsland />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Complete order confirmation' }));
+  await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path === '/v1/orders')).toBe(true));
+  for (const endpoint of ['/v1/payment/intent', '/v1/orders']) {
+    const [, request] = vi.mocked(apiFetch).mock.calls.find(([path]) => path === endpoint)!;
+    expect(JSON.parse(request!.body as string)).toMatchObject({
+      customer_phone: draft.phone, shipping_address_line1: draft.shipping_address, shipping_city: draft.shipping_city,
+      shipping_county: draft.shipping_county, billing_county: draft.shipping_county, shipping_option_token: draft.shippingOptionToken,
+    });
+  }
+});
+
 it.each([false, true])('preserves a confirmed legacy payment only when the remaining checkout still matches (changed: %s)', async changed => {
   $coupon.set(null);
   vi.mocked(apiFetch).mockImplementation(async endpoint => {

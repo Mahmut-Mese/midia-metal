@@ -4,6 +4,8 @@ namespace App\Http\Resources;
 
 use App\Models\Order;
 use App\Shipping\DpdPickupOrders;
+use App\Shipping\PalletwaysCancellation;
+use App\Shipping\PalletwaysGateway;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -30,8 +32,18 @@ class AdminOrderResource extends JsonResource
         $readiness = DpdPickupOrders::readiness($order);
         $summary = $readiness['summary'];
         $canQueue = ! $entry || in_array($entry->status, ['failed', 'cancelled'], true);
+        $palletways = config('services.shipping.carriers.palletways');
+        $hasPalletways = data_get($order->shipping_metadata, 'selected_delivery_option.carrier_options.palletways') !== null;
 
         return array_merge($order->toArray(), [
+            'palletways_cancellation' => PalletwaysCancellation::forOrder($order),
+            'palletways_booking_mode' => $hasPalletways ? match (true) {
+                config('services.shipping.mock') && app()->environment('local', 'testing') => 'mock',
+                ! ($palletways['booking_enabled'] ?? false) => 'disabled',
+                (bool) ($palletways['confirm_bookings'] ?? false) => 'confirm',
+                default => 'draft',
+            } : null,
+            'can_book_palletways' => $hasPalletways && PalletwaysGateway::canBook($order),
             'can_mark_dpd_ready' => $summary !== null && $canQueue,
             'dpd_ready_warning' => $canQueue || $entry->status === 'ready' ? $readiness['warning'] : null,
             'dpd_pickup' => $entry ? [

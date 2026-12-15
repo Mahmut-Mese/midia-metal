@@ -247,10 +247,12 @@ function PaymentIsland() {
     if (stored) {
       try {
         const parsed = normalizeCheckoutForm(JSON.parse(stored));
-        if (Object.keys(getCheckoutErrors(parsed)).length) throw new Error('Invalid checkout details');
+        const previous = readCheckoutSession();
+        // A payment already started before the carrier rules changed must
+        // remain recoverable. The server checks all new payment attempts.
+        if (Object.keys(getCheckoutErrors(parsed, previous?.setup ? null : parsed.selectedShippingOption)).length) throw new Error('Invalid checkout details');
         sessionStorage.setItem("checkoutForm", JSON.stringify(parsed));
         setCheckoutForm(parsed);
-        const previous = readCheckoutSession();
         if (previous) {
           const [payload] = JSON.parse(previous.key);
           setMethod(payload.payment_method === "bank_transfer" ? "bank" : "card");

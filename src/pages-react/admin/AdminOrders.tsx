@@ -7,9 +7,17 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import CarrierShipments, { carrierDisplayName, shippingStatusLabel } from "@/components/admin/CarrierShipments";
 import DpdPickupControls, { dpdPickupStatus } from "@/components/admin/DpdPickupControls";
-import type { CarrierShipment, DpdPickup } from "@/types/order";
+import PalletwaysCancellationPanel from "@/components/admin/PalletwaysCancellationPanel";
+import type { CarrierShipment, DpdPickup, PalletwaysCancellation } from "@/types/order";
 
-type AdminOrder = Record<string, any> & { dpd_pickup?: DpdPickup | null; can_mark_dpd_ready?: boolean; dpd_ready_warning?: string | null };
+type AdminOrder = Record<string, any> & {
+  dpd_pickup?: DpdPickup | null;
+  can_mark_dpd_ready?: boolean;
+  dpd_ready_warning?: string | null;
+  palletways_booking_mode?: "disabled" | "draft" | "confirm" | "mock" | null;
+  can_book_palletways?: boolean;
+  palletways_cancellation?: PalletwaysCancellation | null;
+};
 
 const shippingButton = "h-auto min-h-10 min-w-0 whitespace-normal rounded-lg font-semibold";
 const primaryShippingButton = `${shippingButton} bg-[#10275c] text-white hover:bg-[#1b3879]`;
@@ -44,7 +52,7 @@ const getFulfilmentMethod = (order?: AdminOrder | null): "delivery" | "click_col
     : "delivery";
 
 const hasTrackableShipment = (order: AdminOrder) => {
-  if (getFulfilmentMethod(order) !== "delivery") return false;
+  if (getFulfilmentMethod(order) !== "delivery" || order.palletways_cancellation) return false;
   const shipments: CarrierShipment[] = order.shipping_metadata?.shipments ?? [];
   return shipments.length
     ? shipments.some(shipment => shipment.status !== "voided" && (shipment.tracking_number || shipment.shipment_id))
@@ -86,12 +94,12 @@ export default function AdminOrders() {
   const [trackingSync, setTrackingSync] = useState<"updating" | "failed" | null>(null);
   const [showReadyWarning, setShowReadyWarning] = useState(false);
   const { sort, toggleSort } = useTableSort("created_at", "desc");
-  const [shippingBusy, setShippingBusy] = useState<"label" | "retrieve" | "void" | "pickup" | null>(null);
+  const [shippingBusy, setShippingBusy] = useState<"label" | "retrieve" | "void" | "pickup" | "record" | null>(null);
   const [pickupNeedsRefresh, setPickupNeedsRefresh] = useState<number | null>(null);
   const [refunding, setRefunding] = useState(false);
   const [bankRefundRequest, setBankRefundRequest] = useState<any>(null);
   const [bankRefundAcknowledged, setBankRefundAcknowledged] = useState(false);
-  const [reviewingBankRefund, setReviewingBankRefund] = useState(false);
+  const [reviewingRequest, setReviewingRequest] = useState(false);
 
   const loadOrders = useCallback(async () => {
     const request = ++requestSequence.current;
@@ -236,8 +244,16 @@ export default function AdminOrders() {
     }
   };
 
-  const handleCreateShippingLabel = async () => {
-    if (!viewingOrder) return;
+  const handleCreateShippingLabel = async (draftOnly = false) => {
+    if (!viewingOrder || shippingDisabled || bookingWarning || (draftOnly && !palletwaysOnly)) return;
+    if (newPalletwaysBooking && !simulatedShipping) {
+      const message = draftOnly
+        ? "Save a Palletways portal draft? It will stay in the portal until you delete or confirm it."
+        : palletwaysMode === "confirm"
+          ? "Send this consignment to the Palletways depot now? Charges may apply. You must contact the depot to cancel."
+          : "Create a Palletways portal draft and book the other carriers? Other carriers may charge for their bookings.";
+      if (!window.confirm(message)) return;
+    }
 
     const visit = modalVisit.current;
     setShowReadyWarning(false);
@@ -245,12 +261,14 @@ export default function AdminOrders() {
     try {
       const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}/shipping/label`, {
         method: "POST",
+        body: draftOnly ? JSON.stringify({ palletways_draft: true }) : undefined,
       });
       await applyOrderResponse(updated);
       if (updated.dpd_ready_warning) {
         toast.warning(updated.dpd_ready_warning);
       } else {
-        toast.success("Shipping label created");
+        toast.success(updated.shipping_metadata?.palletways_booking?.state === "draft"
+          ? "Palletways draft saved. Review it in the portal." : "Shipping label created");
       }
       if (hasTrackableShipment(updated)) {
         try {
@@ -262,6 +280,10 @@ export default function AdminOrders() {
       await loadOrders();
     } catch (error: any) {
       toast.error(error?.message || "Failed to create shipping label");
+      // A booking ID may have been saved even if the PDF request failed.
+      if (newPalletwaysBooking && modalVisit.current === visit) {
+        await syncOrderModal(viewingOrder.id, true);
+      }
     } finally {
       setShippingBusy(null);
     }
@@ -289,10 +311,14 @@ export default function AdminOrders() {
   };
 
   const handleRetrievePalletwaysLabels = async () => {
-    if (!viewingOrder) return;
+    if (!viewingOrder || shippingDisabled) return;
+    if (replacePalletwaysLabels && !window.confirm("Download fresh PDFs for the saved Palletways consignments? This replaces the stored labels without booking again.")) return;
     setShippingBusy("retrieve");
     try {
-      const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}/shipping/palletways/labels`, { method: "POST" });
+      const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}/shipping/palletways/labels`, {
+        method: "POST",
+        body: replacePalletwaysLabels ? JSON.stringify({ force_refresh: true }) : undefined,
+      });
       await applyOrderResponse(updated);
       await loadOrders();
       toast.success("Palletways labels retrieved. Open and check each PDF before printing.");
@@ -303,8 +329,25 @@ export default function AdminOrders() {
     }
   };
 
+  const recordPalletwaysCancellation = async (response: string) => {
+    if (!viewingOrder?.palletways_cancellation?.required || shippingDisabled) return;
+    setShippingBusy("record");
+    try {
+      const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}/shipping/palletways/cancellation`, {
+        method: "POST", body: JSON.stringify({ token: viewingOrder.palletways_cancellation.token, response }),
+      });
+      await applyOrderResponse(updated);
+      await loadOrders();
+      toast.success("Palletways cancellation recorded");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not save the Palletways cancellation.");
+    } finally {
+      setShippingBusy(null);
+    }
+  };
+
   const handleRefund = async (amount?: number) => {
-    if (!viewingOrder) return;
+    if (!viewingOrder || shippingDisabled) return;
     if (!confirm(`Are you sure you want to process a ${amount ? `partial refund of £${amount}` : "full refund"} for this order via Stripe?`)) return;
 
     setRefunding(true);
@@ -315,7 +358,8 @@ export default function AdminOrders() {
       });
       await applyOrderResponse(res.order);
       await loadOrders();
-      toast.success(res.message || "Refund processed successfully");
+      if (res.order.palletways_cancellation?.required) toast.warning(res.message);
+      else toast.success(res.message || "Refund processed successfully");
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : "Failed to process refund");
     } finally {
@@ -324,7 +368,7 @@ export default function AdminOrders() {
   };
 
   const confirmBankRefund = async () => {
-    if (!viewingOrder || refunding) return;
+    if (!viewingOrder || shippingDisabled) return;
     setRefunding(true);
     try {
       const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}/confirm-bank-refund`, { method: "POST" });
@@ -339,7 +383,7 @@ export default function AdminOrders() {
   };
 
   const handleReviewRequest = async (requestId: number, requestStatus: "approved" | "rejected", acknowledgeBankRefund = false) => {
-    if (!viewingOrder) return;
+    if (!viewingOrder || shippingDisabled) return;
 
     const request = viewingOrder.customer_requests?.find((item: any) => item.id === requestId);
     const requiresManualRefundAcknowledgement = requestStatus === "approved"
@@ -355,7 +399,7 @@ export default function AdminOrders() {
     }
 
     try {
-      if (requiresManualRefundAcknowledgement) setReviewingBankRefund(true);
+      setReviewingRequest(true);
       await apiFetch(`/admin/messages/${requestId}/request-status`, {
         method: "PUT",
         body: JSON.stringify({ request_status: requestStatus }),
@@ -372,7 +416,7 @@ export default function AdminOrders() {
     } catch (error: any) {
       toast.error(error?.message || "Failed to review request");
     } finally {
-      if (requiresManualRefundAcknowledgement) setReviewingBankRefund(false);
+      setReviewingRequest(false);
     }
   };
 
@@ -402,13 +446,26 @@ export default function AdminOrders() {
     (deliveryOption?.parcels ?? shippingMetadata?.parcels)?.length ?? 0,
     (deliveryOption?.parcel_summary ?? shippingMetadata?.parcel_summary)?.parcel_count ?? 0,
   );
-  const needsShippingLabel = labelledParcelCount < expectedParcelCount || Boolean(viewingOrder?.dpd_ready_warning);
-  const simulatedShipping = shippingMetadata?.mode === "mock";
+  const palletwaysMode = viewingOrder?.palletways_booking_mode;
+  const simulatedShipping = (shippingMetadata?.mode ?? deliveryOption?.mode) === "mock" || palletwaysMode === "mock";
+  const palletwaysRecords = shipments.filter(shipment => shipment.provider === "palletways" && shipment.shipment_id && shipment.status !== "voided");
+  const hasPalletways = Boolean(deliveryOption?.carrier_options?.palletways || palletwaysMode);
+  const palletwaysOnly = hasPalletways && Object.keys(deliveryOption?.carrier_options ?? {}).length === 1;
+  const newPalletwaysBooking = hasPalletways && !palletwaysRecords.length;
+  const canRetrievePalletwaysLabels = !simulatedShipping && palletwaysRecords.length > 0;
+  const replacePalletwaysLabels = canRetrievePalletwaysLabels && palletwaysRecords.every(row => row.label_path);
+  const needsShippingLabel = (labelledParcelCount < expectedParcelCount || Boolean(viewingOrder?.dpd_ready_warning))
+    && !(palletwaysOnly && canRetrievePalletwaysLabels);
+  const bookingWarning = !hasPalletways || !needsShippingLabel ? null
+    : !viewingOrder?.can_book_palletways ? "New Palletways bookings require payment and an active delivery order."
+    : !newPalletwaysBooking ? null
+    : shippingMetadata?.booking_attempts?.palletways === "pending" ? "Check the previous booking with the depot before retrying."
+    : !palletwaysMode || palletwaysMode === "disabled" ? "Palletways booking is disabled for this account."
+    : null;
   const canMarkPickupReady = Boolean(viewingOrder?.can_mark_dpd_ready && !viewingOrder.dpd_ready_warning);
   const showReadyAction = viewingOrder && pickupNeedsRefresh !== viewingOrder.id && (canMarkPickupReady || viewingOrder.dpd_ready_warning);
-  const shippingDisabled = shippingBusy !== null || trackingSync === "updating";
+  const shippingDisabled = shippingBusy !== null || trackingSync === "updating" || refunding || reviewingRequest;
   const canCancelShipments = shipments.some(shipment => shipment.status !== "voided" && (simulatedShipping || shipment.provider === "fedex"));
-  const canRetrievePalletwaysLabels = !simulatedShipping && shipments.some(shipment => shipment.provider === "palletways" && shipment.shipment_id && shipment.status !== "voided");
 
   const handleDownloadShippingLabel = () => {
     if (!viewingOrder) return;
@@ -522,6 +579,9 @@ export default function AdminOrders() {
                     </span>
                     {(order.dpd_pickup || order.can_mark_dpd_ready || order.dpd_ready_warning) && (
                       <p className="mt-1 text-xs text-gray-700">DPD pickup · {dpdPickupStatus(order.dpd_pickup, order.dpd_ready_warning)}</p>
+                    )}
+                    {order.palletways_cancellation?.required && (
+                      <p className="mt-1 text-xs font-semibold text-amber-800">Palletways cancellation required</p>
                     )}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
@@ -665,17 +725,17 @@ export default function AdminOrders() {
                     </div>
                   </dl>
                   {viewingOrder.payment_status === "manual_refund_pending" && isBankTransferPayment(viewingOrder.payment_method) && !viewingOrder.stripe_payment_intent_id && (
-                    <Button type="button" variant="outline" onClick={confirmBankRefund} disabled={refunding}>Confirm bank refund sent</Button>
+                    <Button type="button" variant="outline" onClick={confirmBankRefund} disabled={shippingDisabled}>Confirm bank refund sent</Button>
                   )}
                   {viewingOrder.stripe_payment_intent_id && (viewingOrder.payment_status === "paid" || viewingOrder.payment_status === "partially_refunded") && (
                     <div className="pt-2 border-t border-gray-100 flex flex-col gap-2">
                       <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Stripe Actions</p>
-                      <button type="button" onClick={() => handleRefund()} disabled={refunding}
+                      <button type="button" onClick={() => handleRefund()} disabled={shippingDisabled}
                         className="inline-flex items-center justify-center gap-2 rounded-md bg-red-50 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50">
                         {refunding ? <RefreshCcw className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
                         Full Refund via Stripe
                       </button>
-                      <button type="button" disabled={refunding}
+                      <button type="button" disabled={shippingDisabled}
                         onClick={() => {
                           const amt = prompt("Enter partial refund amount (£):");
                           if (amt) handleRefund(parseFloat(amt));
@@ -757,6 +817,7 @@ export default function AdminOrders() {
                           <div className="flex flex-wrap gap-3 pt-2">
                             <button
                               type="button"
+                              disabled={shippingDisabled}
                               onClick={() => handleReviewRequest(request.id, "approved")}
                               className="inline-flex items-center rounded-md bg-orange px-4 py-2 text-sm font-semibold text-white hover:bg-orange-hover"
                             >
@@ -764,6 +825,7 @@ export default function AdminOrders() {
                             </button>
                             <button
                               type="button"
+                              disabled={shippingDisabled}
                               onClick={() => handleReviewRequest(request.id, "rejected")}
                               className="inline-flex items-center rounded-md border border-[#cad4e4] bg-white px-4 py-2 text-sm font-semibold text-[#10275c] hover:bg-[#f4f7f9]"
                             >
@@ -807,16 +869,22 @@ export default function AdminOrders() {
                       </div>
                     </div>
                     <div role="group" aria-label="Shipping actions" className="grid w-full max-w-full gap-2 empty:hidden min-[520px]:auto-cols-fr min-[520px]:grid-flow-col sm:flex sm:w-auto sm:flex-none sm:flex-wrap">
-                      {needsShippingLabel && (
+                      {needsShippingLabel && newPalletwaysBooking && palletwaysOnly && !bookingWarning && !simulatedShipping && (
+                        <Button type="button" variant="outline" className={secondaryShippingButton}
+                          onClick={() => handleCreateShippingLabel(true)} disabled={shippingDisabled}>
+                          Create Palletways draft
+                        </Button>
+                      )}
+                      {needsShippingLabel && !bookingWarning && !(newPalletwaysBooking && palletwaysOnly && palletwaysMode === "draft") && (
                         <Button
                           type="button"
                           variant={canMarkPickupReady ? "outline" : "default"}
-                          onClick={handleCreateShippingLabel}
+                          onClick={() => handleCreateShippingLabel()}
                           disabled={shippingDisabled}
                           className={canMarkPickupReady ? secondaryShippingButton : primaryShippingButton}
                         >
                           <Tag aria-hidden="true" />
-                          Create shipping label
+                          {newPalletwaysBooking && palletwaysMode === "confirm" ? "Book and send to depot" : "Create shipping label"}
                         </Button>
                       )}
                       {showReadyAction && (
@@ -834,6 +902,11 @@ export default function AdminOrders() {
                       )}
                     </div>
                   </div>
+                  {bookingWarning && <p role="status" className="mx-4 mb-3 text-sm text-amber-800 sm:mx-5">{bookingWarning}</p>}
+                  {viewingOrder.palletways_cancellation && (
+                    <PalletwaysCancellationPanel key={viewingOrder.palletways_cancellation.token}
+                      task={viewingOrder.palletways_cancellation} busy={shippingDisabled} onRecord={recordPalletwaysCancellation} />
+                  )}
                   {showReadyWarning && viewingOrder.dpd_ready_warning && (
                     <p id="order-ready-warning" role="alert" className="mx-4 mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 sm:mx-5">
                       {viewingOrder.dpd_ready_warning}
@@ -850,7 +923,7 @@ export default function AdminOrders() {
                     {canRetrievePalletwaysLabels && (
                       <Button type="button" variant="outline" onClick={handleRetrievePalletwaysLabels} disabled={shippingDisabled}
                         className={secondaryShippingButton}>
-                        <Download aria-hidden="true" />Retrieve Palletways labels
+                        <Download aria-hidden="true" />{replacePalletwaysLabels ? "Refresh Palletways labels" : "Retrieve Palletways labels"}
                       </Button>
                     )}
                     {canCancelShipments && (
@@ -893,7 +966,8 @@ export default function AdminOrders() {
                       )}
                       {trackingSync === "updating" && <p role="status" className="text-xs text-slate-600">Updating carrier tracking…</p>}
                       {trackingSync === "failed" && <p role="status" className="text-xs text-amber-800">Carrier tracking is unavailable. Showing the last saved status.</p>}
-                      <CarrierShipments orderId={viewingOrder.id} shipments={shipments} mode={viewingOrder.shipping_metadata?.mode} summary={shippingSummary} />
+                      <CarrierShipments orderId={viewingOrder.id} shipments={shipments} mode={viewingOrder.shipping_metadata?.mode}
+                        cancellationHandled={Boolean(viewingOrder.palletways_cancellation)} summary={shippingSummary} />
                       {trackingDetail && trackingDetail !== (singleShipment?.tracking_detail || singleShipment?.provider_status) && (
                         <p className="text-sm text-slate-700">Latest carrier detail: {trackingDetail}</p>
                       )}
@@ -938,7 +1012,7 @@ export default function AdminOrders() {
         open={Boolean(bankRefundRequest)}
         onOpenChange={(open) => {
           if (open) return;
-          if (bankRefundAcknowledged && !reviewingBankRefund) {
+          if (bankRefundAcknowledged && !reviewingRequest) {
             setBankRefundRequest(null);
             setBankRefundAcknowledged(false);
           }
@@ -949,10 +1023,10 @@ export default function AdminOrders() {
           overlayClassName="z-[110]"
           className="z-[120] max-w-md p-5"
           onEscapeKeyDown={(event) => {
-            if (!bankRefundAcknowledged || reviewingBankRefund) event.preventDefault();
+            if (!bankRefundAcknowledged || reviewingRequest) event.preventDefault();
           }}
           onPointerDownOutside={(event) => {
-            if (!bankRefundAcknowledged || reviewingBankRefund) event.preventDefault();
+            if (!bankRefundAcknowledged || reviewingRequest) event.preventDefault();
           }}
         >
           <DialogHeader>
@@ -966,7 +1040,7 @@ export default function AdminOrders() {
               type="checkbox"
               checked={bankRefundAcknowledged}
               onChange={(event) => setBankRefundAcknowledged(event.target.checked)}
-              disabled={reviewingBankRefund}
+              disabled={reviewingRequest}
               className="mt-0.5 h-4 w-4 accent-orange"
             />
             <span>I understand that I must send the refund through my bank and confirm it on this order.</span>
@@ -978,7 +1052,7 @@ export default function AdminOrders() {
                 setBankRefundRequest(null);
                 setBankRefundAcknowledged(false);
               }}
-              disabled={!bankRefundAcknowledged || reviewingBankRefund}
+              disabled={!bankRefundAcknowledged || reviewingRequest}
               className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Cancel
@@ -986,10 +1060,10 @@ export default function AdminOrders() {
             <button
               type="button"
               onClick={() => bankRefundRequest && handleReviewRequest(bankRefundRequest.id, "approved", true)}
-              disabled={!bankRefundAcknowledged || reviewingBankRefund}
+              disabled={!bankRefundAcknowledged || reviewingRequest}
               className="rounded-md bg-orange px-4 py-2 text-sm font-semibold text-white hover:bg-orange-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {reviewingBankRefund ? "Approving..." : "Acknowledge & Approve"}
+              {reviewingRequest ? "Approving..." : "Acknowledge & Approve"}
             </button>
           </DialogFooter>
         </DialogContent>

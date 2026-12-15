@@ -1,4 +1,4 @@
-import type { CheckoutFormData } from '@/types/cart';
+import type { CheckoutFormData, SelectedShippingOption } from '@/types/cart';
 
 export type CheckoutErrors = Partial<Record<keyof CheckoutFormData, string>>;
 
@@ -16,17 +16,32 @@ export function normalizeCheckoutForm(form: CheckoutFormData): CheckoutFormData 
   return normalized;
 }
 
-export function getCheckoutErrors(form: CheckoutFormData): CheckoutErrors {
+type CarrierSelection = Pick<SelectedShippingOption, 'carrier_options'> | null;
+
+export function needsPalletwaysContact(form: CheckoutFormData, option: CarrierSelection) {
+  return form.fulfillmentMethod === 'delivery' && Boolean(option?.carrier_options?.palletways);
+}
+
+export function getCheckoutErrors(form: CheckoutFormData, option: CarrierSelection = form.selectedShippingOption): CheckoutErrors {
   const errors: CheckoutErrors = {};
   const required: Array<[keyof CheckoutFormData, string]> = [
     ['firstName', 'First name'], ['lastName', 'Last name'], ['phone', 'Phone'], ['email', 'Email address'],
     ['shipping_address', 'Street address'], ['shipping_city', 'Town / city'], ['shipping_postcode', 'Postcode'],
   ];
+  const palletDelivery = needsPalletwaysContact(form, option);
+  if (palletDelivery) required.push(['shipping_county', 'County']);
   if (!form.billingSameAsShipping) required.push(['address', 'Billing street address'], ['city', 'Billing town / city'], ['postcode', 'Billing postcode']);
   for (const [field, label] of required) {
     if (!String(form[field] ?? '').trim()) errors[field] = `${label} is required.`;
   }
   if (!errors.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email?.trim() || '')) errors.email = 'Enter a valid email address.';
+  if (palletDelivery && !errors.phone) {
+    const phone = form.phone.trim();
+    const digits = phone.replace(/\D/g, '');
+    if (!/^\+?[0-9 ().-]+$/.test(phone) || digits.length < 7 || digits.length > 15 || !/[1-9]/.test(digits)) {
+      errors.phone = 'Enter a valid delivery phone number with 7 to 15 digits.';
+    }
+  }
   const normalized = normalizeCheckoutForm(form);
   for (const field of (form.billingSameAsShipping ? ['shipping_postcode'] : ['shipping_postcode', 'postcode']) as Array<'shipping_postcode' | 'postcode'>) {
     if (!errors[field] && !/^(GIR 0AA|[A-PR-UWYZ][A-HK-Y]?\d[A-Z\d]? \d[ABD-HJLNP-UW-Z]{2})$/i.test(normalized[field] || '')) {

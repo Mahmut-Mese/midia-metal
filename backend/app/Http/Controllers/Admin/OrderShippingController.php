@@ -48,7 +48,7 @@ class OrderShippingController extends Controller
         return response()->json(['order' => new AdminOrderResource($order->fresh(['items', 'customerRequests']))]);
     }
 
-    public function createLabel(Order $order)
+    public function createLabel(Request $request, Order $order)
     {
         if ($order->isClickAndCollect()) {
             return response()->json([
@@ -56,8 +56,9 @@ class OrderShippingController extends Controller
             ], 422);
         }
 
+        $request->validate(['palletways_draft' => 'sometimes|boolean']);
         try {
-            $updatedOrder = $this->shippingManager->createLabel($order);
+            $updatedOrder = $this->shippingManager->createLabel($order, $request->boolean('palletways_draft'));
         } catch (LockTimeoutException) {
             return response()->json(['message' => 'Another shipping action is in progress. Please try again shortly.'], 409);
         } catch (RuntimeException $exception) {
@@ -112,13 +113,14 @@ class OrderShippingController extends Controller
         return new AdminOrderResource($updatedOrder);
     }
 
-    public function retrievePalletwaysLabels(Order $order)
+    public function retrievePalletwaysLabels(Request $request, Order $order)
     {
         if ($order->isClickAndCollect()) {
             return response()->json(['message' => 'Shipping labels are not available for click & collect orders.'], 422);
         }
+        $request->validate(['force_refresh' => 'sometimes|boolean']);
         try {
-            $updatedOrder = $this->shippingManager->retrievePalletwaysLabels($order);
+            $updatedOrder = $this->shippingManager->retrievePalletwaysLabels($order, $request->boolean('force_refresh'));
         } catch (LockTimeoutException) {
             return response()->json(['message' => 'Another shipping action is in progress. Please try again shortly.'], 409);
         } catch (RuntimeException $exception) {

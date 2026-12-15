@@ -74,3 +74,102 @@ test('admin separates FedEx cancellation from manual carriers and retrieves Pall
   expect(labelRetrievals).toBe(1);
   await page.screenshot({ path: 'output/carrier-completion/admin-carrier-operations.png', fullPage: true });
 });
+
+test('Palletways portal draft, label recovery and cancellation stay separate from dispatch', async ({ page }) => {
+  const adminApi = API_BASE.replace(/\/v1$/, '/admin');
+  const login = await page.request.post(`${adminApi}/login`, { data: { email: 'admin@midiametal.com', password: 'password' } });
+  expect(login.ok()).toBeTruthy();
+  const task = {
+    required: true, token: 'a'.repeat(64), consignments: [{ reference: 'MM-TEST', draft: true, uncertain: false }],
+    response: null as string | null, recorded_at: null as string | null,
+  };
+  const order = {
+    id: 706, order_number: 'PALLET-TEST', customer_name: 'Test Customer', customer_email: 'customer@example.invalid',
+    created_at: '2026-12-04T10:00:00Z', status: 'processing', payment_status: 'paid', stripe_payment_intent_id: 'pi_test',
+    total: 130, subtotal: 10, shipping: 120, discount_amount: 0, tax_amount: 0, items: [],
+    shipping_provider: 'direct_carriers', shipping_carrier: 'Palletways', shipping_status: 'pre_transit',
+    dpd_pickup: null, can_mark_dpd_ready: false, palletways_booking_mode: 'confirm', can_book_palletways: true,
+    palletways_cancellation: null as typeof task | null,
+    shipping_metadata: {
+      mode: 'live', selected_delivery_option: { carrier_options: { palletways: {} } },
+      shipments: [] as Record<string, unknown>[],
+    },
+  };
+  const posts: string[] = [];
+  await page.route('**/api/admin/orders**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.replace('/api/admin/orders', '');
+    if (path === '') return route.fulfill({ json: { data: [order], total: 1, last_page: 1 } });
+    if (request.method() === 'POST') posts.push(path);
+    if (path === '/706/shipping/label') {
+      expect(request.postDataJSON()).toEqual({ palletways_draft: true });
+      order.shipping_metadata.shipments.push({
+        provider: 'palletways', carrier: 'Palletways', shipment_id: '12345', requires_confirmation: true,
+        status: 'pre_transit', consignment_reference: 'MM-TEST',
+      });
+      return route.fulfill({ status: 422, json: { message: 'Label is not ready.' } });
+    }
+    if (path === '/706/shipping/palletways/labels') {
+      const shipment = order.shipping_metadata.shipments[0];
+      if (shipment.label_path) expect(request.postDataJSON()).toEqual({ force_refresh: true });
+      else expect(request.postData()).toBeNull();
+      Object.assign(shipment, { label_path: 'shipping-labels/palletways/test.pdf', label_review_required: true });
+    } else if (path === '/706/refund') {
+      Object.assign(order, { status: 'cancelled', payment_status: 'refunded', can_book_palletways: false, palletways_cancellation: task });
+      return route.fulfill({ json: { order, message: 'Check the shipping details.' } });
+    } else if (path === '/706/shipping/palletways/cancellation') {
+      expect(request.postDataJSON()).toEqual({ token: task.token, response: 'Deleted in portal' });
+      Object.assign(task, { required: false, recorded_at: '2026-12-04T12:00:00Z', response: 'Deleted in portal' });
+    } else {
+      expect(['/706', '/706/shipping/track']).toContain(path);
+    }
+    return route.fulfill({ json: order });
+  });
+  await page.goto('/admin/orders');
+  const open = page.getByRole('button', { name: 'View order PALLET-TEST' });
+  await open.click();
+  const dispatch = page.getByRole('button', { name: 'Book and send to depot' });
+  page.once('dialog', async dialog => {
+    expect(dialog.message()).toContain('Charges may apply');
+    await dialog.dismiss();
+  });
+  await dispatch.click();
+  expect(posts).toEqual([]);
+  page.once('dialog', async dialog => {
+    expect(dialog.message()).toContain('portal draft');
+    await dialog.accept();
+  });
+  await page.getByRole('button', { name: 'Create Palletways draft' }).click();
+  await expect(page.getByText(/Delete it in the portal/)).toBeVisible();
+  await expect(dispatch).toHaveCount(0);
+  const shipping = page.getByRole('region', { name: 'Shipping', exact: true });
+  await shipping.getByRole('button', { name: 'Retrieve Palletways labels' }).click();
+  const refresh = shipping.getByRole('button', { name: 'Refresh Palletways labels' });
+  await expect(refresh).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  expect(posts.filter(p => p.endsWith('/label'))).toHaveLength(1);
+  expect(posts.filter(p => p.endsWith('/labels'))).toHaveLength(2);
+
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Full Refund via Stripe', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Palletways cancellation' });
+  await expect(panel.getByText(/Delete the draft/)).toBeVisible();
+  await expect(shipping.getByText(/Confirm it there/)).toHaveCount(0);
+  const record = panel.getByRole('button', { name: 'Record cancellation' });
+  await expect(record).toBeDisabled();
+  await panel.getByRole('textbox').fill('Deleted in portal');
+  await expect(record).toBeDisabled();
+  await panel.getByRole('checkbox').check();
+  await record.click();
+  await expect(shipping.getByText('Palletways cancellation recorded')).toBeVisible();
+  await expect(shipping.getByText('Deleted in portal')).toBeVisible();
+  await page.getByRole('button', { name: 'Close order' }).click();
+  Object.assign(order, { can_book_palletways: false, palletways_cancellation: null, status: 'pending', payment_status: 'pending' });
+  order.shipping_metadata.shipments = [];
+  await open.click();
+  await expect(page.getByText(/New Palletways bookings require payment/)).toBeVisible();
+  await expect(dispatch).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Create Palletways draft' })).toHaveCount(0);
+});

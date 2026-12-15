@@ -99,28 +99,54 @@ class DirectCarrierGateway implements ShippingGateway
         $metadata = $order->shipping_metadata ?? [];
         $selected = $metadata['selected_delivery_option'] ?? [];
         $groups = $this->groups($context['parcels'] ?? []);
+        $draft = ($context['palletways_draft'] ?? false) === true;
+        if ($draft && (array_keys($groups) !== ['palletways'] || array_keys($selected['carrier_options'] ?? []) !== ['palletways'])) {
+            throw new RuntimeException('A portal draft is only available for Palletways-only orders.');
+        }
         if (($selected['provider'] ?? null) !== $this->provider()) {
             throw new RuntimeException('This order needs a new carrier quote before labels can be created.');
         }
-        if (($selected['environment'] ?? '') !== $this->environment(array_keys($groups))) {
+        if (($selected['environment'] ?? '') !== $this->environment(array_keys($groups))
+            || (isset($metadata['environment']) && $metadata['environment'] !== $selected['environment'])) {
             throw new RuntimeException('This quote belongs to a different shipping environment. Obtain a new quote.');
         }
+        $newBookings = [];
         foreach ($groups as $carrier => $parcels) {
             if (! isset($selected['carrier_options'][$carrier])) {
                 throw new RuntimeException('The selected delivery option is missing a required carrier quote.');
             }
-            $confirmedBooking = ($carrier === 'dpd' && ! empty($metadata['dpd_booking']['shipment_id']) || $carrier === 'palletways')
-                && count(array_filter($metadata['shipments'] ?? [], fn ($shipment) => ($shipment['provider'] ?? '') === $carrier && ! empty($shipment['shipment_id']))) === count($parcels);
-            if (($metadata['booking_attempts'][$carrier] ?? '') === 'pending' && ! $confirmedBooking) {
+            $attempt = $metadata['booking_attempts'][$carrier] ?? '';
+            if ($attempt === 'complete') {
+                continue;
+            }
+            $confirmedBooking = $carrier === 'palletways' ? $this->hasSavedPalletwaysBooking($metadata)
+                : $carrier === 'dpd' && ! empty($metadata['dpd_booking']['shipment_id'])
+                    && count(array_filter($metadata['shipments'] ?? [], fn ($shipment) => ($shipment['provider'] ?? '') === $carrier && ! empty($shipment['shipment_id']))) === count($parcels);
+            if ($attempt === 'pending' && ! $confirmedBooking) {
                 throw new RuntimeException('A previous '.$carrier.' booking needs reconciliation with the carrier before retrying.');
+            }
+            if (isset($groups['palletways']) && ! $confirmedBooking) {
+                $newBookings[$carrier] = true;
+            }
+            if ($carrier === 'palletways' && ! $confirmedBooking && ! $this->isMock()
+                && ! config('services.shipping.carriers.palletways.booking_enabled', false)) {
+                throw new BookingNotCreated('Palletways booking is not enabled for this account.');
             }
         }
 
         $shipments = $metadata['shipments'] ?? [];
+        // The booking and its ID can be saved before the first label is available.
+        $metadata['mode'] = $this->isMock() ? 'mock' : 'live';
+        $metadata['environment'] = $selected['environment'];
         foreach ($groups as $carrier => $parcels) {
             if (($metadata['booking_attempts'][$carrier] ?? '') === 'complete'
                 && ($carrier !== 'dpd' || ! $this->needsDpdLabel($metadata))) {
                 continue;
+            }
+            // A refund can arrive during an earlier carrier's request. Check
+            // before each new charge, leaving saved booking IDs recoverable.
+            if (isset($newBookings[$carrier]) && ! PalletwaysGateway::canBook($order->refresh())) {
+                throw new BookingNotCreated('Palletways booking requires a paid, active delivery order.');
             }
             // Persist before the request: an ambiguous timeout must never buy duplicate labels.
             $metadata['booking_attempts'][$carrier] = 'pending';
@@ -130,6 +156,7 @@ class DirectCarrierGateway implements ShippingGateway
                     'parcels' => $parcels,
                     'parcel_summary' => $this->summary($parcels),
                     'selected_delivery_option' => $selected['carrier_options'][$carrier],
+                    ...($draft ? ['palletways_draft' => true] : []),
                 ]);
             } catch (BookingNotCreated $exception) {
                 $metadata = $order->fresh()->shipping_metadata ?? $metadata;
@@ -142,7 +169,9 @@ class DirectCarrierGateway implements ShippingGateway
                 throw new RuntimeException('Carrier booking returned no shipment records. Reconcile the booking before retrying.');
             }
             $shipments = array_merge(array_values(array_filter($shipments, fn ($record) => ($record['provider'] ?? '') !== $carrier)), $records);
-            $metadata = array_merge($metadata, $order->fresh()->shipping_metadata ?? []);
+            // Keep a cancellation received during the carrier call on the
+            // model used to map shipping status back to the order.
+            $metadata = array_merge($metadata, $order->refresh()->shipping_metadata ?? []);
             $metadata['carrier_metadata'][$carrier] = array_diff_key($payload['shipping_metadata'] ?? [], array_flip(['shipments', 'selected_delivery_option', 'parcels', 'parcel_summary', 'carrier_metadata', 'booking_attempts', 'environment']));
             $metadata['shipments'] = $shipments;
             $expectedReferences = array_column($parcels, 'reference');
@@ -151,8 +180,6 @@ class DirectCarrierGateway implements ShippingGateway
             sort($confirmedReferences);
             $complete = $expectedReferences === $confirmedReferences;
             $metadata['booking_attempts'][$carrier] = $complete ? 'complete' : 'pending';
-            $metadata['mode'] = $this->isMock() ? 'mock' : 'live';
-            $metadata['environment'] = $this->environment(array_keys($groups));
             $order->update(['shipping_metadata' => $metadata]);
             if (! $complete) {
                 throw new RuntimeException('The carrier confirmed only part of the expected parcel plan. Reconcile the saved booking before retrying.');
@@ -160,6 +187,25 @@ class DirectCarrierGateway implements ShippingGateway
         }
 
         return $this->payload($shipments, $metadata);
+    }
+
+    /** A pending POST is recoverable only if the whole consignment was acknowledged. */
+    private function hasSavedPalletwaysBooking(array $metadata): bool
+    {
+        $quote = $metadata['selected_delivery_option'] ?? [];
+        $booking = $metadata['palletways_booking'] ?? [];
+        $id = (string) ($booking['shipment_id'] ?? '');
+        if (! isset($quote['carrier_options']['palletways']) || ! ctype_digit($id)
+            || ! in_array($booking['state'] ?? '', ['draft', 'confirmed'], true) || empty($booking['reference'])) {
+            return false;
+        }
+        $expected = collect($quote['parcels'] ?? [])->where('carrier', 'palletways')->pluck('reference')->sort()->values();
+        $records = collect($metadata['shipments'] ?? [])->where('provider', 'palletways');
+
+        return $expected->isNotEmpty() && $expected->filter()->unique()->count() === $expected->count()
+            && $expected->all() === $records->pluck('parcel_reference')->sort()->values()->all()
+            && $records->every(fn ($record) => (string) ($record['shipment_id'] ?? '') === $id
+                && ($record['consignment_reference'] ?? null) === $booking['reference']);
     }
 
     private function needsDpdLabel(array $metadata): bool
@@ -194,13 +240,13 @@ class DirectCarrierGateway implements ShippingGateway
         return $this->updateShipments($order, 'voidShipment', $carrier);
     }
 
-    public function retrievePalletwaysLabels(Order $order): array
+    public function retrievePalletwaysLabels(Order $order, bool $forceRefresh = false): array
     {
         if ($this->isMock()) {
             throw new RuntimeException('Carrier label retrieval is unavailable for simulated shipments.');
         }
 
-        return $this->updateShipments($order, 'retrieveLabels', 'palletways');
+        return $this->updateShipments($order, 'retrieveLabels', 'palletways', $forceRefresh);
     }
 
     public function validateAddress(array $address): array
@@ -262,9 +308,18 @@ class DirectCarrierGateway implements ShippingGateway
         return ['parcel_count' => count($parcels), 'total_weight_kg' => round(array_sum(array_column($parcels, 'weight')), 3)];
     }
 
-    private function updateShipments(Order $order, string $action, ?string $onlyCarrier = null): array
+    private function updateShipments(Order $order, string $action, ?string $onlyCarrier = null, bool $forceRefresh = false): array
     {
         $metadata = $order->shipping_metadata ?? [];
+        $pendingPalletways = ($metadata['booking_attempts']['palletways'] ?? '') === 'pending';
+        // Older bookings can have the environment only on their quote if the
+        // first label failed. Never replace an existing account fingerprint.
+        if ($pendingPalletways && ($action === 'retrieveLabels' || ($action === 'track' && ! isset($metadata['environment'])))) {
+            if (! $this->hasSavedPalletwaysBooking($metadata) || ! $this->matchesAccountEnvironment($metadata['selected_delivery_option'])) {
+                throw new RuntimeException('Reconcile the saved Palletways booking against the pallet plan and account before retrying.');
+            }
+            $metadata['environment'] ??= $metadata['selected_delivery_option']['environment'];
+        }
         if (($metadata['environment'] ?? '') !== $this->environment(array_keys($metadata['selected_delivery_option']['carrier_options'] ?? []))) {
             throw new RuntimeException('These shipments belong to a different shipping account or environment.');
         }
@@ -300,14 +355,18 @@ class DirectCarrierGateway implements ShippingGateway
             if ($action === 'voidShipment' && count(array_filter($carrierRecords, fn ($record) => ($record['status'] ?? '') !== 'voided')) === 0) {
                 continue;
             }
-            $gateway = $action === 'retrieveLabels' ? app(PalletwaysGateway::class) : $this->gateway($carrier);
-            $payload = $gateway->{$action}($order);
+            $payload = $action === 'retrieveLabels'
+                ? app(PalletwaysGateway::class)->retrieveLabels($order, $forceRefresh)
+                : $this->gateway($carrier)->{$action}($order);
             $records = data_get($payload, 'shipping_metadata.shipments', []);
             if ($records === []) {
                 throw new RuntimeException('The carrier returned no shipment updates.');
             }
             $shipments = array_merge(array_values(array_filter($shipments, fn ($record) => ($record['provider'] ?? '') !== $carrier)), $records);
             $metadata['shipments'] = $shipments;
+            if ($action === 'retrieveLabels' && $pendingPalletways) {
+                $metadata['booking_attempts']['palletways'] = 'complete';
+            }
             if ($action === 'track') {
                 $metadata['last_checked_at'] = now()->toIso8601String();
             }

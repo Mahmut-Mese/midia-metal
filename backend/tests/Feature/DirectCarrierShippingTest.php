@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AdminUser;
 use App\Models\Order;
 use App\Models\Product;
+use App\Shipping\BookingNotCreated;
 use App\Shipping\DirectCarrierGateway;
 use App\Shipping\DpdGateway;
 use App\Shipping\MockCarrierGateway;
@@ -69,7 +70,7 @@ class DirectCarrierShippingTest extends TestCase
 
     private function order(array $quote): Order
     {
-        return Order::factory()->create([
+        return Order::factory()->paid()->create([
             'customer_name' => 'Test Customer', 'customer_phone' => '07700 900123',
             'shipping_address_line1' => '10 High Street', 'shipping_city' => 'London',
             'shipping_postcode' => 'IG6 3UG', 'shipping_country' => 'GB',
@@ -106,6 +107,70 @@ class DirectCarrierShippingTest extends TestCase
             $this->assertSame([$carrier], array_unique(array_column($option['parcels'], 'carrier')));
         }
         $this->assertSame($quote['parcel_signature'], app(ShippingQuoteStore::class)->resolve($quote['quote_token'])['parcel_signature']);
+        Http::assertNothingSent();
+    }
+
+    public function test_mixed_order_checks_payment_before_booking_even_if_another_carrier_comes_first(): void
+    {
+        $context = $this->context(['fedex', 'palletways']);
+        $order = $this->order(app(DirectCarrierGateway::class)->quote([], [], $context)[0]);
+        $order->update(['payment_status' => 'pending']);
+        $this->admin();
+        $this->postJson('/api/admin/orders/'.$order->id.'/shipping/label')->assertUnprocessable();
+        $this->assertArrayNotHasKey('booking_attempts', $order->refresh()->shipping_metadata);
+        $this->assertSame([], Storage::disk('local')->allFiles());
+        Http::assertNothingSent();
+    }
+
+    public function test_refund_during_first_carrier_booking_preserves_its_label_and_blocks_the_next_charge(): void
+    {
+        $router = new class extends DirectCarrierGateway
+        {
+            protected function gateway(string $carrier): ShippingGateway
+            {
+                if ($carrier !== 'palletways') {
+                    return parent::gateway($carrier);
+                }
+
+                return new class($carrier) extends MockCarrierGateway
+                {
+                    public function createLabel(Order $order, array $context = []): array
+                    {
+                        $payload = parent::createLabel($order, $context);
+                        $order->fresh()->update(['status' => 'cancelled', 'payment_status' => 'refunded']);
+
+                        return $payload;
+                    }
+                };
+            }
+        };
+        $context = $this->context(['palletways', 'dpd']);
+        $order = $this->order($router->quote([], [], $context)[0]);
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            try {
+                $router->createLabel($order, $context);
+                $this->fail('The second carrier must not be booked after a refund.');
+            } catch (BookingNotCreated $exception) {
+                $this->assertStringContainsString('paid, active delivery order', $exception->getMessage());
+            }
+            $metadata = $order->refresh()->shipping_metadata;
+            $this->assertSame('cancelled', $order->status);
+            $this->assertSame(['palletways' => 'complete'], $metadata['booking_attempts']);
+            $this->assertSame(['palletways'], array_column($metadata['shipments'], 'provider'));
+            $this->assertSame([$metadata['shipments'][0]['label_path']], Storage::disk('local')->allFiles());
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_portal_draft_cannot_book_a_mixed_order_or_a_different_carrier(): void
+    {
+        $this->admin();
+        foreach ([['dpd'], ['fedex', 'palletways']] as $carriers) {
+            $order = $this->order(app(DirectCarrierGateway::class)->quote([], [], $this->context($carriers))[0]);
+            $this->postJson('/api/admin/orders/'.$order->id.'/shipping/label', ['palletways_draft' => true])->assertUnprocessable();
+            $this->assertArrayNotHasKey('booking_attempts', $order->refresh()->shipping_metadata);
+        }
+        $this->assertSame([], Storage::disk('local')->allFiles());
         Http::assertNothingSent();
     }
 
