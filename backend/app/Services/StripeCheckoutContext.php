@@ -37,7 +37,7 @@ class StripeCheckoutContext
         return hash('sha256', json_encode($context, JSON_THROW_ON_ERROR));
     }
 
-    public function issue(string $intentId, string $fingerprint, ?array $shippingOption = null): string
+    public function issue(string $intentId, string $fingerprint, ?array $shippingOption = null, ?string $deliveryPhone = null): string
     {
         return Crypt::encryptString(json_encode([
             'intent' => $intentId,
@@ -46,6 +46,7 @@ class StripeCheckoutContext
             // Retain the server-approved delivery price across carrier rate
             // changes while Stripe completes this specific payment attempt.
             'shipping_option' => $shippingOption,
+            'delivery_phone' => $deliveryPhone,
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -62,7 +63,7 @@ class StripeCheckoutContext
         return $context['shipping_option'] ?? null;
     }
 
-    private function validatedContext(array $data, ?Customer $customer): array
+    public function validatedContext(array $data, ?Customer $customer): array
     {
         try {
             $context = json_decode(Crypt::decryptString($data['payment_token']), true, 512, JSON_THROW_ON_ERROR);

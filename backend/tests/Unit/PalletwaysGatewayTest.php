@@ -180,6 +180,43 @@ class PalletwaysGatewayTest extends TestCase
         $this->assertSame('delivered', (new PalletwaysGateway)->track($order)['shipping_status']);
     }
 
+    public function test_paperwork_and_later_notes_do_not_hide_or_reverse_proof_of_delivery(): void
+    {
+        // Test mapping only. Production uses codes confirmed by its depot.
+        config(['services.shipping.carriers.palletways.status_map' => ['900' => 'delivered', '100' => 'in_transit']]);
+        $date = ['NoteDate' => '2026-12-04', 'TrackingID' => '12345'];
+        Http::fake(['api.palletways.com/*' => Http::response(['Status' => ['Code' => 'OK'], 'Detail' => ['Data' => [
+            ['NoteTime' => '17:54:43', 'StatusCode' => '0', 'NoteType' => 'IMG', 'NoteText' => 'paperwork.jpg'] + $date,
+            ['NoteTime' => '17:54:42', 'StatusCode' => '900', 'NoteType' => 'POD', 'NoteText' => 'Signed for'] + $date,
+            ['NoteTime' => '16:00:00', 'StatusCode' => '100'] + $date,
+            ['NoteTime' => '18:00:00', 'StatusCode' => '100'] + $date,
+        ]]])]);
+        $order = new Order(['shipping_provider' => 'palletways', 'shipping_status' => 'in_transit', 'tracking_number' => '12345']);
+        $result = (new PalletwaysGateway)->track($order);
+        $shipment = $result['shipping_metadata']['shipments'][0];
+        $this->assertSame('delivered', $result['shipping_status']);
+        $this->assertSame('900', $shipment['carrier_status_code']);
+        $this->assertSame('Signed for', $shipment['tracking_detail']);
+        $this->assertCount(4, $shipment['tracking_events']);
+        $this->assertSame('IMG', $shipment['tracking_events'][2]['NoteType']);
+    }
+
+    public function test_only_notes_for_this_consignment_with_an_approved_status_change_its_state(): void
+    {
+        config(['services.shipping.carriers.palletways.status_map' => ['900' => 'delivered', '100' => 'in_transit']]);
+        Http::fake(['api.palletways.com/*' => Http::response(['Detail' => ['Data' => [
+            ['TrackingID' => '12345', 'StatusCode' => '100', 'NoteTime' => '09:00:01'],
+            ['TrackingID' => '12345', 'StatusCode' => '0', 'NoteType' => 'IMG', 'NoteTime' => '09:00:02'],
+            ['TrackingID' => '12345', 'StatusCode' => 'UNKNOWN', 'NoteText' => 'Delivered', 'NoteTime' => '09:00:03'],
+            ['TrackingID' => '12346', 'StatusCode' => '900', 'NoteTime' => '09:01:00'],
+        ]]])]);
+        $order = new Order(['shipping_provider' => 'palletways', 'shipping_status' => 'pre_transit', 'tracking_number' => '12345']);
+        $result = (new PalletwaysGateway)->track($order);
+        $this->assertSame('in_transit', $result['shipping_status']);
+        $this->assertCount(3, $result['shipping_metadata']['shipments'][0]['tracking_events']);
+        $this->assertSame('100', $result['shipping_metadata']['shipments'][0]['carrier_status_code']);
+    }
+
     public function test_manifest_validation_always_posts_commit_false_and_does_not_return_private_carrier_data(): void
     {
         Http::fake(['api.palletways.com/createconsignment' => Http::response(['Status' => ['Code' => 'OK'], 'Result' => ['private' => 'carrier-response']])]);

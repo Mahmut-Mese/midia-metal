@@ -23,6 +23,7 @@ class RefreshCarrierTracking extends Command
         }
         $orders = Order::query()->where('shipping_provider', 'direct_carriers')
             ->whereNotIn('status', ['cancelled', 'collected', 'ready_for_collection'])
+            ->where(fn ($query) => $query->whereNull('payment_status')->orWhereNotIn('payment_status', ['refunded', 'manual_refund_pending']))
             ->where(fn ($query) => $query->whereNull('shipping_status')->orWhereNotIn('shipping_status', ['delivered', 'voided', 'return_to_sender']))
             ->whereNotNull('shipping_metadata->shipments')
             ->orderBy('shipping_metadata->tracking_polled_at')->orderBy('id')->limit($limit)->get();

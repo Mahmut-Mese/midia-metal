@@ -69,6 +69,14 @@ export interface CarrierShipment {
   tracking_detail?: string | null;
 }
 
+export interface PalletwaysCancellation {
+  required: boolean;
+  token: string;
+  consignments: { reference: string; draft: boolean; uncertain: boolean }[];
+  response: string | null;
+  recorded_at: string | null;
+}
+
 /** DPD collection state exposed by the admin order API. */
 export interface DpdPickup {
   status: "ready" | "booking" | "booked" | "cancelling" | "cancelled" | "failed" | "needs_review";

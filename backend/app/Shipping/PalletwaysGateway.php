@@ -22,6 +22,16 @@ class PalletwaysGateway implements ShippingGateway
         return 'palletways';
     }
 
+    /** Existing documents remain retrievable after a refund or cancellation. */
+    public static function canBook(Order $order): bool
+    {
+        $paid = $order->payment_status === 'paid'
+            || ($order->payment_status === 'partially_refunded'
+                && (float) $order->refunded_amount > 0 && (float) $order->refunded_amount < (float) $order->total);
+
+        return $paid && in_array($order->status, ['pending', 'processing'], true) && ! $order->isClickAndCollect();
+    }
+
     public function quote(array $toAddress, array $items = [], array $context = []): array
     {
         $options = app(PalletwaysPricebook::class)->quote($toAddress, $context['parcels'] ?? []);
@@ -65,16 +75,16 @@ class PalletwaysGateway implements ShippingGateway
         }
         $address = [
             'Type' => 'Delivery', 'ContactName' => trim((string) $order->customer_name),
-            'Telephone' => preg_replace('/[^0-9]/', '', (string) $order->customer_phone),
+            'Telephone' => PalletwaysDeliveryDetails::phoneDigits($order->customer_phone),
             'CompanyName' => trim((string) ($order->company_name ?: $order->customer_name)),
             'Line' => trim(implode(', ', array_filter([$order->shipping_address_line1 ?: $order->shipping_address, $order->shipping_address_line2]))),
             'Town' => trim((string) $order->shipping_city), 'County' => trim((string) $order->shipping_county),
             'PostCode' => strtoupper(trim((string) $order->shipping_postcode)), 'Country' => 'GB',
         ];
         app(PalletwaysPricebook::class)->zone(['postcode' => $address['PostCode'], 'country' => $order->shipping_country ?: 'GB']);
-        foreach (['ContactName', 'Telephone', 'CompanyName', 'Line', 'Town', 'PostCode'] as $field) {
+        foreach (['ContactName', 'Telephone', 'CompanyName', 'Line', 'Town', 'County', 'PostCode'] as $field) {
             if ($address[$field] === '') {
-                throw new RuntimeException('A delivery contact, phone number and complete address are required for Palletways.');
+                throw new RuntimeException('Palletways requires a delivery contact, valid phone number and complete address including town and county.');
             }
         }
         $billUnits = [];
@@ -84,7 +94,8 @@ class PalletwaysGateway implements ShippingGateway
 
         return ['Manifest' => [
             'Date' => now('Europe/London')->toDateString(), 'Time' => now('Europe/London')->format('H:i:s'),
-            'Confirm' => config('services.shipping.carriers.palletways.confirm_bookings', false) ? 'yes' : 'no',
+            'Confirm' => config('services.shipping.carriers.palletways.confirm_bookings', false)
+                && empty($context['palletways_draft']) ? 'yes' : 'no',
             'Depot' => ['Account' => [['Consignment' => [[
                 'Type' => 'D', 'ImportID' => $reference, 'Number' => $reference,
                 'Reference' => (string) $order->order_number,
@@ -121,6 +132,10 @@ class PalletwaysGateway implements ShippingGateway
             $services = $this->serviceRecords($this->availableServices(['postcode' => $order->shipping_postcode, 'country' => 'GB']));
             if (! isset($services[$selected['service_code'].':'.$selected['surcharge_code']])) {
                 throw new RuntimeException('The selected Palletways service is no longer available. Contact the depot before booking.');
+            }
+            // A refund can arrive while waiting for the service lookup.
+            if (! self::canBook($order->refresh())) {
+                throw new RuntimeException('Palletways booking requires a paid, active delivery order.');
             }
         } catch (Throwable $e) {
             throw new BookingNotCreated($e instanceof RuntimeException ? $e->getMessage() : 'Palletways booking details need review.');
@@ -179,7 +194,7 @@ class PalletwaysGateway implements ShippingGateway
     }
 
     /** Recover documents for confirmed consignments without creating another booking. */
-    public function retrieveLabels(Order $order): array
+    public function retrieveLabels(Order $order, bool $forceRefresh = false): array
     {
         $shipments = $this->shipments($order);
         if ($shipments === []) {
@@ -190,19 +205,24 @@ class PalletwaysGateway implements ShippingGateway
         foreach ($shipments as $shipment) {
             $this->assertIdentifier((string) ($shipment['shipment_id'] ?? ''));
         }
-        $labels = [];
-        foreach ($shipments as $index => $shipment) {
-            $path = (string) ($shipment['label_path'] ?? '');
-            if (($shipment['label_disk'] ?? '') === 'local' && str_starts_with($path, 'shipping-labels/palletways/') && Storage::disk('local')->exists($path)) {
-                $labels[$shipment['shipment_id']] = array_intersect_key($shipment, array_flip(['label_path', 'label_disk', 'label_review_required']));
+        // Each consignment has one PDF covering all its pallets. Replace the
+        // saved document only after the new PDF has been fetched and stored.
+        $others = array_values(array_filter((array) data_get($order->shipping_metadata, 'shipments', []),
+            fn ($record) => is_array($record) && strtolower((string) ($record['provider'] ?? $record['carrier'] ?? '')) !== $this->provider()));
+        foreach (collect($shipments)->groupBy('shipment_id', true) as $id => $records) {
+            $cached = $forceRefresh ? null : $records->first(function ($record) {
+                $path = (string) ($record['label_path'] ?? '');
 
-                continue;
+                return ($record['label_disk'] ?? '') === 'local' && str_starts_with($path, 'shipping-labels/palletways/') && Storage::disk('local')->exists($path);
+            });
+            $label = $cached ? array_intersect_key($cached, array_flip(['label_path', 'label_disk', 'label_review_required']))
+                : $this->downloadLabelById((string) $id);
+            foreach ($records as $index => $record) {
+                $shipments[$index] = array_merge($record, $label);
             }
-            $labels[$shipment['shipment_id']] ??= $this->downloadLabelById((string) $shipment['shipment_id']);
-            $shipments[$index] = array_merge($shipment, $labels[$shipment['shipment_id']]);
-            $others = array_values(array_filter((array) data_get($order->shipping_metadata, 'shipments', []),
-                fn ($record) => is_array($record) && strtolower((string) ($record['provider'] ?? $record['carrier'] ?? '')) !== $this->provider()));
-            $order->update(['shipping_metadata' => array_merge((array) $order->shipping_metadata, ['shipments' => array_merge($others, $shipments)])]);
+            if (! $cached) {
+                $order->update(['shipping_metadata' => array_merge((array) $order->shipping_metadata, ['shipments' => array_merge($others, $shipments)])]);
+            }
         }
 
         return $this->result($order, $shipments);
@@ -307,17 +327,33 @@ class PalletwaysGateway implements ShippingGateway
             }
             $this->assertIdentifier($trackingId);
             $responses[$trackingId] ??= $this->json('getNotes/trackingid/'.rawurlencode($trackingId));
-            $events = $this->trackingEvents($responses[$trackingId]);
+            $events = $this->trackingEvents($responses[$trackingId], $trackingId);
             usort($events, fn ($a, $b) => strcmp(($a['Note_Date'] ?? '').' '.($a['Note_Time'] ?? ''), ($b['Note_Date'] ?? '').' '.($b['Note_Time'] ?? '')));
-            $latest = $events === [] ? [] : $events[array_key_last($events)];
             $shipment['tracking_events'] = $events;
-            $shipment['carrier_status_code'] = $latest['Status_Code'] ?? null;
-            $shipment['tracking_detail'] = $latest['NoteText'] ?? null;
             $shipment['status'] ??= 'unknown';
-            $mapped = $map[(string) ($shipment['carrier_status_code'] ?? '')] ?? null;
-            if (in_array($mapped, ['pre_transit', 'in_transit', 'out_for_delivery', 'delivered', 'failure', 'return_to_sender'], true)
-                && ! in_array($shipment['status'], ['voided', 'delivered'], true)) {
+            // GetNotes may append a paperwork image immediately after a POD.
+            // Keep the history but use only approved codes for status transitions.
+            $latestNote = $statusEvent = null;
+            foreach ($events as $event) {
+                if (strtoupper($event['NoteType'] ?? '') === 'IMG') {
+                    continue;
+                }
+                $latestNote = $event;
+                $code = $event['Status_Code'] ?? '';
+                $mapped = $code === '' ? null : ($map[$code] ?? null);
+                if (! in_array($mapped, ['pre_transit', 'in_transit', 'out_for_delivery', 'delivered', 'failure', 'return_to_sender'], true)) {
+                    continue;
+                }
+                if (in_array($shipment['status'], ['delivered', 'voided'], true) && $shipment['status'] !== $mapped) {
+                    continue;
+                }
                 $shipment['status'] = $mapped;
+                $statusEvent = $event;
+            }
+            $display = $statusEvent ?? $latestNote;
+            if ($display && ($statusEvent || ! in_array($shipment['status'], ['delivered', 'voided'], true))) {
+                $shipment['carrier_status_code'] = $display['Status_Code'] ?? null;
+                $shipment['tracking_detail'] = $display['NoteText'] ?? null;
             }
             $shipment['carrier'] ??= 'Palletways';
             $shipment['service'] ??= $order->shipping_service ?: 'Pallet delivery';
@@ -439,23 +475,26 @@ class PalletwaysGateway implements ShippingGateway
         }
     }
 
-    private function trackingEvents(array $data): array
+    private function trackingEvents(array $data, string $trackingId): array
     {
         $events = [];
         $normalized = [];
-        $keys = ['statuscode' => 'Status_Code', 'notetext' => 'NoteText', 'notedate' => 'Note_Date', 'notetime' => 'Note_Time', 'poddate' => 'Pod_Date', 'podtime' => 'Pod_Time'];
+        $keys = ['statuscode' => 'Status_Code', 'notetext' => 'NoteText', 'notedate' => 'Note_Date', 'notetime' => 'Note_Time', 'poddate' => 'Pod_Date', 'podtime' => 'Pod_Time', 'notetype' => 'NoteType', 'trackingid' => 'TrackingID'];
         foreach ($data as $key => $value) {
             $canonical = $keys[str_replace('_', '', strtolower((string) $key))] ?? null;
             if ($canonical !== null && is_scalar($value)) {
                 $normalized[$canonical] = (string) $value;
             }
         }
+        if (isset($normalized['TrackingID']) && $normalized['TrackingID'] !== $trackingId) {
+            return [];
+        }
         if (isset($normalized['Status_Code']) || isset($normalized['NoteText'])) {
             $events[] = $normalized;
         }
         foreach ($data as $value) {
             if (is_array($value)) {
-                $events = array_merge($events, $this->trackingEvents($value));
+                $events = array_merge($events, $this->trackingEvents($value, $trackingId));
             }
         }
 

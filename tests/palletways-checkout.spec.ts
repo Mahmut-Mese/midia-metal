@@ -15,6 +15,7 @@ for (const width of [1440, 390]) {
     const fuelWarning = 'Palletways fuel-surcharge terms have not been confirmed. Please contact us for a delivery quote.';
     let quoteFailure: { code: string; carrier: string; message: string } | null = null;
     let dpdDelivery = false;
+    let palletQuote = 0;
     await page.route('**/api/v1/shipping/options', async route => {
       const body = route.request().postDataJSON();
       if (quoteFailure) {
@@ -32,9 +33,10 @@ for (const width of [1440, 390]) {
         ] } });
         return;
       }
+      palletQuote++;
       await route.fulfill({ json: { fulfilment_method: 'delivery', options: [
-        { quote_token: 'pallet-economy', provider: 'direct_carriers', carrier: 'Palletways', service: 'Economy pallet delivery (tail-lift included)', rate: 72.75, currency: 'GBP', delivery_notes: notes },
-        { quote_token: 'pallet-premium', provider: 'direct_carriers', carrier: 'Palletways', service: 'Premium pallet delivery (tail-lift included)', rate: 78.5, currency: 'GBP', delivery_notes: notes },
+        { quote_token: `pallet-economy-${palletQuote}`, provider: 'direct_carriers', carrier: 'Palletways', carrier_options: { palletways: { service_code: 'B', surcharge_code: 'B' } }, service: 'Economy pallet delivery (tail-lift included)', rate: 72.75, currency: 'GBP', delivery_notes: notes },
+        { quote_token: `pallet-premium-${palletQuote}`, provider: 'direct_carriers', carrier: 'Palletways', carrier_options: { palletways: { service_code: 'A', surcharge_code: 'A' } }, service: 'Premium pallet delivery (tail-lift included)', rate: 78.5, currency: 'GBP', delivery_notes: notes },
       ] } });
     });
     await page.goto('/checkout');
@@ -48,11 +50,28 @@ for (const width of [1440, 390]) {
     const premium = page.getByRole('radio', { name: 'Premium pallet delivery (tail-lift included) by Palletways', exact: true });
     await expect(economy).toBeChecked();
     await expect(page.getByText(notes, { exact: true }).first()).toBeVisible();
-    await expect(proceed).toBeEnabled();
     const total = page.getByText('Total', { exact: true }).locator('..');
     await expect(total).toContainText('£122.75');
     await premium.check();
     await expect(total).toContainText('£128.50');
+    const county = page.locator('#checkout-shipping_county');
+    await expect(county).toHaveAttribute('required', '');
+    await page.getByLabel('First Name *', { exact: true }).fill('Test');
+    await page.getByLabel('Last Name *', { exact: true }).fill('Buyer');
+    await page.getByLabel('Email Address *', { exact: true }).fill('test@example.invalid');
+    const phone = page.getByLabel('Phone *', { exact: true });
+    await phone.fill('N/A');
+    await proceed.click();
+    await expect(county).toBeFocused();
+    const oldQuote = palletQuote;
+    await county.fill('Essex');
+    await proceed.click();
+    expect(palletQuote).toBeGreaterThan(oldQuote);
+    await expect(premium).toBeChecked();
+    await expect(total).toContainText('£128.50');
+    await expect(page.getByText('Enter a valid delivery phone number with 7 to 15 digits.')).toBeVisible();
+    await phone.fill('07700 900123');
+    await expect(proceed).toBeEnabled();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.getByLabel('Postcode *', { exact: true }).fill('CB2 1AA');
     const warning = page.getByRole('alert').filter({ has: page.getByRole('link', { name: 'Request a delivery quote', exact: true }) });
@@ -83,6 +102,7 @@ for (const width of [1440, 390]) {
     const dpd = page.getByRole('radio', { name: 'DPD weekday delivery by DPD Local', exact: true });
     const saturday = page.getByRole('radio', { name: 'DPD Saturday delivery by DPD Local', exact: true });
     await expect(dpd).toBeChecked();
+    await expect(county).not.toHaveAttribute('required', '');
     await expect(saturday).not.toBeChecked();
     await expect(page.getByRole('button').filter({ has: dpd }).getByText(weekdayNote, { exact: true })).toBeVisible();
     await expect(page.getByRole('button').filter({ has: saturday }).getByText(saturdayNote, { exact: true })).toBeVisible();
@@ -104,6 +124,7 @@ for (const width of [1440, 390]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
     await page.getByRole('button', { name: /Click & Collect Collect your order/ }).click();
+    await expect(county).not.toHaveAttribute('required', '');
     await expect(warning).toHaveCount(0);
     await expect(page.getByText('Click & Collect: £0.00', { exact: true })).toBeVisible();
     await expect(total).toContainText('£50.00');

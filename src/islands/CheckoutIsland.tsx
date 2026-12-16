@@ -20,7 +20,7 @@ import { $customer } from "@/stores/auth";
 import type { CheckoutFormData } from "@/types/cart";
 import withErrorBoundary from "@/lib/withErrorBoundary";
 import { formatMoneyValue, parseMoneyValue } from "@/lib/pricing";
-import { getCheckoutErrors, normalizeCheckoutForm, type CheckoutErrors } from "@/lib/checkout-validation";
+import { getCheckoutErrors, needsPalletwaysContact, normalizeCheckoutForm, type CheckoutErrors } from "@/lib/checkout-validation";
 import { useCartAvailability } from '@/hooks/use-cart-availability';
 import CartAvailabilityNotice from '@/components/CartAvailabilityNotice';
 import { useCartCoupon } from '@/hooks/use-cart-coupon';
@@ -97,6 +97,9 @@ type ShippingOption = {
   quote_token: string;
   provider: string;
   carrier: string;
+  carrier_options?: {
+    palletways?: { service_code?: string; surcharge_code?: string };
+  };
   service: string;
   service_code?: string;
   rate: number;
@@ -159,6 +162,12 @@ function CheckoutIsland() {
   const [shippingOptionsLoading, setShippingOptionsLoading] = useState(false);
   const [shippingOptionsError, setShippingOptionsError] = useState("");
   const hasRestoredCheckoutForm = useRef(false);
+  const selectedShippingOption = shippingOptions.find((option) => option.quote_token === form.shippingOptionToken) || null;
+  const palletService = selectedShippingOption?.carrier_options?.palletways;
+  const latestPalletService = useRef(palletService);
+  useEffect(() => {
+    latestPalletService.current = palletService;
+  }, [palletService]);
 
   useEffect(() => {
     const stored = sessionStorage.getItem("checkoutForm");
@@ -269,8 +278,9 @@ function CheckoutIsland() {
     }
 
     let cancelled = false;
+    // A county edit changes the address bound to the quote immediately.
+    setShippingOptionsLoading(true);
     const timeoutId = window.setTimeout(async () => {
-      setShippingOptionsLoading(true);
       setShippingOptionsError("");
 
       try {
@@ -294,10 +304,17 @@ function CheckoutIsland() {
         if (cancelled) return;
 
         const options: ShippingOption[] = Array.isArray(data?.options) ? data.options : [];
+        // Re-quoting issues new tokens. Match the latest selection, including
+        // clicks while the request was in flight, using both Palletways codes.
+        const previous = latestPalletService.current;
+        const sameService = previous?.service_code && previous.surcharge_code
+          ? options.find(({ carrier_options }) => carrier_options?.palletways?.service_code === previous.service_code
+            && carrier_options?.palletways?.surcharge_code === previous.surcharge_code)
+          : undefined;
         setShippingOptions(options);
         setForm((prev) => {
-          const keepToken = options.some((option) => option.quote_token === prev.shippingOptionToken);
-          return { ...prev, shippingOptionToken: keepToken ? prev.shippingOptionToken : (options[0]?.quote_token || "") };
+          const selected = sameService ?? options.find((option) => option.quote_token === prev.shippingOptionToken) ?? options[0];
+          return { ...prev, shippingOptionToken: selected?.quote_token || "" };
         });
       } catch (error: unknown) {
         if (cancelled) return;
@@ -315,7 +332,12 @@ function CheckoutIsland() {
     };
   }, [form.fulfillmentMethod, form.shipping_address, form.shipping_city, form.shipping_postcode, form.shipping_county, form.shipping_country, cart]);
 
-  const selectedShippingOption = shippingOptions.find((option) => option.quote_token === form.shippingOptionToken) || null;
+  const palletDelivery = needsPalletwaysContact(form, selectedShippingOption);
+  useEffect(() => {
+    if (!palletDelivery) {
+      setFieldErrors(prev => ({ ...prev, shipping_county: undefined, phone: undefined }));
+    }
+  }, [palletDelivery]);
   const shippingForOrder = form.fulfillmentMethod === "click_collect" ? 0 : (selectedShippingOption?.rate ?? 0);
   const discountAmount = couponState.discount;
   const totalForOrder = cart.length > 0 ? Math.max(0, subtotalRaw + shippingForOrder - discountAmount) : 0;
@@ -323,7 +345,7 @@ function CheckoutIsland() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const normalized = normalizeCheckoutForm(form);
-    const errors = getCheckoutErrors(normalized);
+    const errors = getCheckoutErrors(normalized, selectedShippingOption);
     setFieldErrors(errors);
     setForm(normalized);
     if (Object.keys(errors).length) {
@@ -332,7 +354,7 @@ function CheckoutIsland() {
     }
     if (cart.length === 0) { toast.error("Your cart is empty"); return; }
     if (availability.blocked || $couponState.get().blocked) return;
-    if (form.fulfillmentMethod === "delivery" && !form.shippingOptionToken) {
+    if (form.fulfillmentMethod === "delivery" && (shippingOptionsLoading || !selectedShippingOption)) {
       toast.error("Please choose a delivery option.");
       return;
     }
@@ -464,8 +486,8 @@ function CheckoutIsland() {
                     {fieldError("shipping_city")}
                     </div>
                     <div>
-                      <label htmlFor="checkout-shipping_county" className="block text-[13px] font-semibold text-primary mb-2">County</label>
-                      <input {...validationProps("shipping_county")} type="text" value={form.shipping_county} onChange={(e) => update("shipping_county", e.target.value)} placeholder="e.g. Essex" className="w-full h-12 border border-[#cad4e4] bg-[#eaf0f3] px-4 text-[14px] outline-none focus:border-orange" />
+                      <label htmlFor="checkout-shipping_county" className="block text-[13px] font-semibold text-primary mb-2">County{palletDelivery ? " *" : ""}</label>
+                      <input {...validationProps("shipping_county")} type="text" required={palletDelivery} value={form.shipping_county} onChange={(e) => update("shipping_county", e.target.value)} placeholder="e.g. Essex" className="w-full h-12 border border-[#cad4e4] bg-[#eaf0f3] px-4 text-[14px] outline-none focus:border-orange" />
                     {fieldError("shipping_county")}
                     </div>
                     <div>
@@ -695,7 +717,7 @@ function CheckoutIsland() {
 
               <button
                 type="submit"
-                disabled={availability.blocked || couponState.blocked || isSubmitting || !isHydrated || cart.length === 0 || (form.fulfillmentMethod === "delivery" && !form.shippingOptionToken)}
+                disabled={availability.blocked || couponState.blocked || isSubmitting || !isHydrated || cart.length === 0 || (form.fulfillmentMethod === "delivery" && (shippingOptionsLoading || !selectedShippingOption))}
                 className="w-full mt-8 h-16 bg-orange text-white inline-flex items-center justify-center text-sm font-semibold hover:bg-orange-hover disabled:opacity-50 transition-colors"
                 aria-label="Proceed to payment"
               >

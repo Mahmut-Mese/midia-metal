@@ -5,6 +5,7 @@ namespace App\Shipping;
 use App\Models\Order;
 use App\Services\CustomerOrderStatusNotificationService;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 class ShippingManager
 {
@@ -22,11 +23,12 @@ class ShippingManager
         return $this->gateway;
     }
 
-    public function createLabel(Order $order): Order
+    public function createLabel(Order $order, bool $palletwaysDraft = false): Order
     {
-        return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order) {
+        return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order, $palletwaysDraft) {
             $order->refresh();
             $parcelPlan = $this->resolveParcelPlanForOrder($order);
+            $parcelPlan['palletways_draft'] = $palletwaysDraft;
             DpdPickupOrders::removeInvalidReadyMark($order);
 
             return $this->persist($order, $this->gateway()->createLabel($order, $parcelPlan));
@@ -87,16 +89,16 @@ class ShippingManager
         });
     }
 
-    public function retrievePalletwaysLabels(Order $order): Order
+    public function retrievePalletwaysLabels(Order $order, bool $forceRefresh = false): Order
     {
-        return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order) {
+        return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order, $forceRefresh) {
             $order->refresh();
             $gateway = $this->gateway();
             if (! $gateway instanceof DirectCarrierGateway) {
                 throw new \RuntimeException('Palletways label retrieval is unavailable for this integration.');
             }
 
-            return $this->persist($order, $gateway->retrievePalletwaysLabels($order));
+            return $this->persist($order, $gateway->retrievePalletwaysLabels($order, $forceRefresh));
         });
     }
 
@@ -144,9 +146,30 @@ class ShippingManager
 
     private function persist(Order $order, array $payload): Order
     {
-        $previousOrderStatus = $order->status;
+        // Refunds can complete during a carrier request. Lock only the local write,
+        // so a delayed tracking response cannot reopen a cancelled order.
+        [$updatedOrder, $previousOrderStatus] = DB::transaction(function () use ($order, $payload) {
+            $current = Order::query()->lockForUpdate()->findOrFail($order->getKey());
+            $previousStatus = $current->status;
+            $this->applyShippingUpdate($current, $payload);
+
+            return [$current, $previousStatus];
+        });
+
+        $updatedOrder->load('items');
+        if ($updatedOrder->status !== $previousOrderStatus) {
+            $this->orderStatusNotifications->send($updatedOrder, $previousOrderStatus);
+        }
+
+        return $updatedOrder;
+    }
+
+    private function applyShippingUpdate(Order $order, array $payload): void
+    {
         $trackingStatus = $payload['shipping_status'] ?? $order->shipping_status;
-        $nextOrderStatus = $this->mapTrackingStatusToOrderStatus((string) $trackingStatus, (string) $order->status);
+        $nextOrderStatus = in_array($order->payment_status, ['refunded', 'manual_refund_pending'], true)
+            ? $order->status
+            : $this->mapTrackingStatusToOrderStatus((string) $trackingStatus, (string) $order->status);
         $existingMetadata = is_array($order->shipping_metadata) ? $order->shipping_metadata : [];
         $payloadMetadata = is_array($payload['shipping_metadata'] ?? null) ? $payload['shipping_metadata'] : [];
         $mergedMetadata = array_merge($existingMetadata, $payloadMetadata);
@@ -163,13 +186,6 @@ class ShippingManager
             'shipping_metadata' => $mergedMetadata,
             'status' => $nextOrderStatus,
         ], static fn ($value) => $value !== null));
-
-        $updatedOrder = $order->fresh('items');
-        if ($updatedOrder && $updatedOrder->status !== $previousOrderStatus) {
-            $this->orderStatusNotifications->send($updatedOrder, $previousOrderStatus);
-        }
-
-        return $updatedOrder;
     }
 
     private function mapTrackingStatusToOrderStatus(string $shippingStatus, string $currentOrderStatus): string

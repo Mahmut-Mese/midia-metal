@@ -60,7 +60,8 @@ class PalletwaysPaymentBoundaryTest extends TestCase
         ]);
         $this->payload = [
             'customer_name' => 'Midnight Checkout', 'customer_email' => 'midnight@example.invalid',
-            'shipping_address' => '10 High Street, Ilford, IG6 3UG', 'billing_address' => '10 High Street, Ilford, IG6 3UG',
+            'customer_phone' => '+44 7700 900123', 'shipping_county' => 'Essex',
+            'shipping_address' => '10 High Street, Ilford, Essex, IG6 3UG', 'billing_address' => '10 High Street, Ilford, IG6 3UG',
             'shipping_address_line1' => '10 High Street', 'shipping_city' => 'Ilford', 'shipping_postcode' => 'IG6 3UG',
             'shipping_country' => 'GB', 'payment_method' => 'card', 'fulfilment_method' => 'delivery',
             'items' => [['product_id' => $this->product->id, 'quantity' => 1]],
@@ -89,6 +90,96 @@ class PalletwaysPaymentBoundaryTest extends TestCase
         $id = $payload['stripe_payment_intent_id'];
         $this->gateway->intents[$id]['status'] = 'succeeded';
         $this->gateway->intents[$id]['amount_received'] = $this->gateway->intents[$id]['amount'];
+    }
+
+    #[DataProvider('invalidDeliveryContacts')]
+    public function test_invalid_delivery_details_stop_payment_before_stripe(string $field, ?string $value, string $method = 'card'): void
+    {
+        $payload = array_replace($this->payload, [
+            $field => $value, 'payment_method' => $method, 'payment_attempt_id' => (string) Str::uuid(),
+        ]);
+        // Availability is postcode-based. The payment step must still require
+        // the remaining fields even if they match the address on the quote.
+        $payload['shipping_option_token'] = $this->postJson('/api/v1/shipping/options', $payload)
+            ->assertOk()->json('options.0.quote_token');
+        $this->postJson('/api/v1/payment/intent', $payload)
+            ->assertUnprocessable()->assertJsonValidationErrors($field);
+        $this->assertSame([], $this->gateway->requests);
+        $this->assertSame([], $this->gateway->customers);
+    }
+
+    public static function invalidDeliveryContacts(): array
+    {
+        return [
+            'missing street' => ['shipping_address_line1', null],
+            'missing town' => ['shipping_city', '  '],
+            'missing county' => ['shipping_county', null],
+            'missing telephone' => ['customer_phone', null],
+            'letters only' => ['customer_phone', 'N/A'],
+            'only zeros' => ['customer_phone', '000 000 0000'],
+            'too few digits' => ['customer_phone', '(01) 234'],
+            'too many digits' => ['customer_phone', '1234567890123456'],
+            'bank transfer' => ['customer_phone', 'not a number', 'bank_transfer'],
+        ];
+    }
+
+    public function test_paid_order_keeps_the_contact_validated_before_payment_when_a_retry_omits_it(): void
+    {
+        $payload = $this->prepareIntent();
+        $this->completeAfterMidnight($payload);
+        unset($payload['customer_phone']);
+        $this->postJson('/api/v1/orders', $payload)->assertCreated();
+        $order = Order::sole();
+        $this->assertSame($this->payload['customer_phone'], $order->customer_phone);
+        $this->assertSame('Essex', $order->shipping_county);
+    }
+
+    public function test_legacy_payment_without_saved_contact_can_still_be_recorded(): void
+    {
+        $payload = $this->prepareIntent();
+        $this->completeAfterMidnight($payload);
+        $context = json_decode(Crypt::decryptString($payload['payment_token']), true, 512, JSON_THROW_ON_ERROR);
+        unset($context['delivery_phone']);
+        $payload['payment_token'] = Crypt::encryptString(json_encode($context, JSON_THROW_ON_ERROR));
+        $this->postJson('/api/v1/orders', $payload)->assertCreated();
+        $this->assertSame($this->payload['customer_phone'], Order::sole()->customer_phone);
+    }
+
+    public function test_collection_of_a_freight_product_does_not_require_a_palletways_contact(): void
+    {
+        $this->payload['fulfilment_method'] = 'click_collect';
+        unset($this->payload['shipping_option_token'], $this->payload['customer_phone'], $this->payload['shipping_county']);
+        $payload = $this->prepareIntent();
+        $this->completeAfterMidnight($payload);
+        $this->postJson('/api/v1/orders', $payload)->assertCreated();
+        $this->assertEquals(0, Order::sole()->shipping);
+    }
+
+    public function test_only_deliveries_including_palletways_require_a_pallet_contact(): void
+    {
+        config(['services.shipping.mock' => true]);
+        $small = Product::factory()->tracked(2)->create([
+            'price' => '£10.00', 'active' => true, 'shipping_class' => 'standard',
+            'shipping_length_cm' => 10, 'shipping_width_cm' => 10, 'shipping_height_cm' => 10,
+            'shipping_weight_kg' => 1, 'variants' => null,
+        ]);
+        $this->payload['items'][] = ['product_id' => $small->id, 'quantity' => 1];
+        unset($this->payload['customer_phone'], $this->payload['shipping_county']);
+        $mixed = $this->postJson('/api/v1/shipping/options', $this->payload)->assertOk()->json('options.0');
+        $this->assertEqualsCanonicalizing(['palletways', 'dpd'], array_keys($mixed['carrier_options']));
+        $this->payload['shipping_option_token'] = $mixed['quote_token'];
+        $this->postJson('/api/v1/payment/intent', $this->payload + [
+            'payment_attempt_id' => (string) Str::uuid(), 'carrier_options' => ['dpd' => []],
+        ])->assertUnprocessable()->assertJsonValidationErrors(['customer_phone', 'shipping_county']);
+        $this->assertSame([], $this->gateway->requests);
+
+        array_shift($this->payload['items']);
+        $this->payload['shipping_option_token'] = $this->postJson('/api/v1/shipping/options', $this->payload)
+            ->assertOk()->json('options.0.quote_token');
+        $payload = $this->prepareIntent();
+        $this->completeAfterMidnight($payload);
+        $this->postJson('/api/v1/orders', $payload)->assertCreated();
+        $this->assertSame('DPD', Order::sole()->shipping_carrier);
     }
 
     public function test_already_authorized_card_payment_keeps_its_price_across_fuel_expiry(): void

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AdminUser;
 use App\Models\Order;
 use App\Models\Product;
 use App\Shipping\DirectCarrierGateway;
@@ -12,8 +13,10 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -41,12 +44,15 @@ class PalletwaysCheckoutTest extends TestCase
         $this->fakeCarrier();
     }
 
-    private function fakeCarrier(?string $bookingError = null, bool $badLabel = false): void
+    private function fakeCarrier(?string $bookingError = null, bool $badLabel = false, ?callable $onRequest = null): void
     {
         Http::swap(new Factory);
         Http::preventStrayRequests();
-        Http::fake(function (Request $request) use ($bookingError, $badLabel) {
+        Http::fake(function (Request $request) use ($bookingError, $badLabel, $onRequest) {
             $path = parse_url($request->url(), PHP_URL_PATH);
+            if ($onRequest) {
+                $onRequest($path);
+            }
             if (str_starts_with($path, '/availableServices/')) {
                 return Http::response(['Status' => ['Code' => 'OK'], 'Detail' => ['Data' => [
                     ['ServiceGroupCode' => 'A', 'ServiceCode' => 'A'], ['ServiceGroupCode' => 'B', 'ServiceCode' => 'B'],
@@ -90,7 +96,7 @@ class PalletwaysCheckoutTest extends TestCase
     private function quote(?Product $product = null): array
     {
         return $this->postJson('/api/v1/shipping/options', [
-            'shipping_address_line1' => '10 High Street', 'shipping_city' => 'Ilford', 'shipping_postcode' => 'IG6 3UG', 'shipping_country' => 'GB',
+            'shipping_address_line1' => '10 High Street', 'shipping_city' => 'Ilford', 'shipping_county' => 'Essex', 'shipping_postcode' => 'IG6 3UG', 'shipping_country' => 'GB',
             'items' => [['product_id' => ($product ?? $this->product())->id, 'quantity' => 1]],
         ])->assertOk()->json('options.0');
     }
@@ -104,7 +110,7 @@ class PalletwaysCheckoutTest extends TestCase
             $quote['carrier_options']['palletways']['pallets'],
         );
 
-        return Order::factory()->create([
+        return Order::factory()->paid()->create([
             'customer_name' => 'Test Customer', 'customer_phone' => '07700 900123',
             'shipping_address_line1' => '10 High Street', 'shipping_city' => 'Ilford', 'shipping_county' => 'Essex',
             'shipping_postcode' => 'IG6 3UG', 'shipping_country' => 'GB',
@@ -206,7 +212,7 @@ class PalletwaysCheckoutTest extends TestCase
         try {
             app(CheckoutCalculator::class)->calculate(
                 [['product_id' => $product->id, 'quantity' => 1]], null, 'delivery', $quote['quote_token'],
-                ['street1' => '10 High Street', 'city' => 'Ilford', 'postcode' => 'IG6 3UG', 'country' => 'GB'],
+                ['street1' => '10 High Street', 'city' => 'Ilford', 'county' => 'Essex', 'postcode' => 'IG6 3UG', 'country' => 'GB'],
             );
             $this->fail('An expired fuel rate must invalidate payment');
         } catch (ValidationException $e) {
@@ -225,6 +231,200 @@ class PalletwaysCheckoutTest extends TestCase
             ['product_id' => $this->product()->id, 'quantity' => 1],
         ]])->assertUnprocessable()->assertJsonPath('code', 'palletways_service_unavailable')
             ->assertJsonPath('message', 'No standard Palletways service is available for this address. Please contact us for a delivery quote.');
+    }
+
+    #[DataProvider('ineligibleOrders')]
+    public function test_ineligible_orders_cannot_create_palletways_consignments_or_portal_drafts(array $fields): void
+    {
+        $order = $this->order();
+        $order->update($fields);
+        $this->fakeCarrier();
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $url = '/api/admin/orders/'.$order->id.'/shipping/label';
+        $this->postJson($url)->assertUnprocessable();
+        $this->postJson($url, ['palletways_draft' => true])->assertUnprocessable();
+        $this->assertArrayNotHasKey('booking_attempts', $order->refresh()->shipping_metadata);
+        Http::assertNothingSent();
+    }
+
+    public static function ineligibleOrders(): array
+    {
+        return [
+            'bank transfer pending' => [['payment_method' => 'bank_transfer', 'payment_status' => 'pending']],
+            'cancelled' => [['status' => 'cancelled']],
+            'fully refunded' => [['payment_status' => 'refunded']],
+            'refund pending' => [['payment_status' => 'refund_pending']],
+            'partial refund covers the total' => [['payment_status' => 'partially_refunded', 'refunded_amount' => 100, 'total' => 100]],
+            'already shipped' => [['status' => 'shipped']],
+            'already delivered' => [['status' => 'delivered']],
+        ];
+    }
+
+    #[DataProvider('confirmationModes')]
+    public function test_admin_can_only_override_confirmation_towards_a_draft(bool $autoConfirm, bool $draft, string $expected): void
+    {
+        config(['services.shipping.carriers.palletways.confirm_bookings' => $autoConfirm]);
+        $order = $this->order();
+        $order->update(['status' => 'processing', 'payment_status' => 'partially_refunded', 'refunded_amount' => 1, 'total' => 100]);
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $url = '/api/admin/orders/'.$order->id.'/shipping/label';
+        $this->postJson($url, ['palletways_draft' => $draft])->assertOk()
+            ->assertJsonPath('shipping_metadata.shipments.0.requires_confirmation', $expected === 'no');
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST'
+            && $request['commit'] === 'true' && json_decode($request['data'], true)['Manifest']['Confirm'] === $expected);
+        $this->postJson($url, ['palletways_draft' => ! $draft])->assertOk()
+            ->assertJsonPath('shipping_metadata.shipments.0.requires_confirmation', $expected === 'no');
+        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->method() === 'POST'));
+    }
+
+    public static function confirmationModes(): array
+    {
+        return [
+            'account auto-confirms' => [true, false, 'yes'],
+            'admin overrides to draft' => [true, true, 'no'],
+            'account requires draft' => [false, false, 'no'],
+        ];
+    }
+
+    public function test_admin_draft_cannot_enable_booking_on_a_disabled_account(): void
+    {
+        $order = $this->order();
+        config(['services.shipping.carriers.palletways.booking_enabled' => false]);
+        $this->fakeCarrier();
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $url = '/api/admin/orders/'.$order->id.'/shipping/label';
+        $this->postJson($url, ['palletways_draft' => 'invalid'])->assertUnprocessable()->assertJsonValidationErrors('palletways_draft');
+        $this->postJson($url, ['palletways_draft' => true])->assertUnprocessable();
+        Http::assertNothingSent();
+    }
+
+    public function test_refund_during_service_lookup_stops_booking_before_submission(): void
+    {
+        $order = $this->order();
+        $this->fakeCarrier(onRequest: function ($path) use ($order) {
+            if (str_starts_with($path, '/availableServices/')) {
+                $order->update(['status' => 'cancelled', 'payment_status' => 'refunded']);
+            }
+        });
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $this->postJson('/api/admin/orders/'.$order->id.'/shipping/label')->assertUnprocessable();
+        $this->assertSame('cancelled', $order->refresh()->status);
+        $this->assertArrayNotHasKey('palletways_booking', $order->shipping_metadata);
+        Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
+    }
+
+    public function test_refund_during_submission_preserves_the_acknowledgement_and_the_cancellation(): void
+    {
+        $order = $this->order();
+        $this->fakeCarrier(onRequest: function ($path) use ($order) {
+            if ($path === '/createconsignment') {
+                $order->update(['status' => 'cancelled', 'payment_status' => 'refunded']);
+            }
+        });
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $this->postJson('/api/admin/orders/'.$order->id.'/shipping/label')->assertOk()
+            ->assertJsonPath('status', 'cancelled')
+            ->assertJsonPath('shipping_metadata.palletways_booking.shipment_id', '123456789')
+            ->assertJsonPath('palletways_cancellation.required', true);
+    }
+
+    public function test_tracking_cannot_reopen_or_notify_an_order_refunded_during_the_carrier_request(): void
+    {
+        $manager = app(ShippingManager::class);
+        $order = $manager->createLabel($this->order());
+        Mail::fake();
+        config(['services.shipping.carriers.palletways.status_map' => ['TEST' => 'in_transit']]);
+        $this->fakeCarrier(onRequest: function ($path) use ($order) {
+            if (str_starts_with($path, '/getNotes/')) {
+                Order::whereKey($order->id)->update(['status' => 'cancelled', 'payment_status' => 'refunded']);
+            }
+        });
+
+        $updated = $manager->refreshTracking($order);
+        $this->assertSame('in_transit', $updated->shipping_status);
+        $this->assertSame('cancelled', $updated->status);
+        $this->assertSame('refunded', $updated->payment_status);
+        Mail::assertNothingSent();
+    }
+
+    public function test_scheduler_resolves_tracking_and_applies_a_mapped_status_to_active_orders_only(): void
+    {
+        $this->travelTo(now()->setTime(10, 30));
+        config([
+            'services.shipping.tracking_poll_enabled' => true,
+            'services.shipping.carriers.palletways.status_map' => ['TEST' => 'delivered'],
+        ]);
+        $manager = app(ShippingManager::class);
+        $active = $manager->createLabel($this->order());
+        $refunded = $manager->createLabel($this->order());
+        $refunded->update(['payment_status' => 'refunded']);
+        $this->fakeCarrier();
+        $this->artisan('schedule:run')->assertSuccessful();
+
+        $this->assertSame('delivered', $active->refresh()->status);
+        $this->assertSame('300005277501320338091', data_get($active->shipping_metadata, 'shipments.0.tracking_number'));
+        $this->assertSame('pre_transit', $refunded->refresh()->shipping_status);
+        Http::assertSentCount(2);
+        Http::assertNotSent(fn (Request $request) => $request->method() !== 'GET');
+    }
+
+    public function test_first_label_failure_allows_tracking_and_dedicated_recovery_without_rebooking_after_cancellation(): void
+    {
+        $order = $this->order();
+        $this->fakeCarrier(null, true);
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $url = '/api/admin/orders/'.$order->id.'/shipping';
+        $this->postJson($url.'/label')->assertUnprocessable();
+        $metadata = $order->refresh()->shipping_metadata;
+        $this->assertSame($metadata['selected_delivery_option']['environment'], $metadata['environment']);
+        $this->assertSame('pending', $metadata['booking_attempts']['palletways']);
+        $this->postJson($url.'/track')->assertOk()->assertJsonPath('shipping_metadata.shipments.0.tracking_number', '300005277501320338091');
+
+        // The order can be cancelled between acceptance and a retry. Retrieving
+        // its existing consignment must not start another booking or reopen it.
+        $order->update(['status' => 'cancelled', 'payment_status' => 'refunded']);
+        $this->fakeCarrier();
+        $this->postJson($url.'/palletways/labels')->assertOk()
+            ->assertJsonPath('status', 'cancelled')
+            ->assertJsonPath('shipping_metadata.booking_attempts.palletways', 'complete')
+            ->assertJsonPath('shipping_metadata.shipments.0.shipment_id', '123456789');
+        Http::assertSentCount(1);
+        Http::assertSent(fn (Request $request) => $request->method() === 'GET' && str_contains($request->url(), '/getLabelsById/123456789'));
+    }
+
+    public function test_recovery_of_older_pending_bookings_verifies_account_and_pallet_plan_before_downloading(): void
+    {
+        $order = $this->order();
+        $this->fakeCarrier(null, true);
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $url = '/api/admin/orders/'.$order->id.'/shipping';
+        $this->postJson($url.'/label')->assertUnprocessable();
+        $metadata = $order->refresh()->shipping_metadata;
+        unset($metadata['environment']);
+        $this->fakeCarrier();
+        $order->update(['shipping_metadata' => $metadata + ['environment' => 'other-account']]);
+        $this->postJson($url.'/palletways/labels')->assertUnprocessable();
+        $changed = $metadata;
+        $changed['shipments'][0]['parcel_reference'] = 'wrong-pallet';
+        $order->update(['shipping_metadata' => $changed]);
+        $this->postJson($url.'/palletways/labels')->assertUnprocessable();
+        $changed = $metadata;
+        $changed['shipments'][0]['shipment_id'] = '987654321';
+        $order->update(['shipping_metadata' => $changed]);
+        $this->postJson($url.'/palletways/labels')->assertUnprocessable();
+        $this->postJson($url.'/track')->assertUnprocessable();
+        $this->postJson($url.'/label')->assertUnprocessable();
+        $changed = $metadata;
+        $changed['selected_delivery_option']['environment'] = 'previous-account';
+        $order->update(['shipping_metadata' => $changed]);
+        $this->postJson($url.'/palletways/labels')->assertUnprocessable();
+        Http::assertNothingSent();
+        $order->update(['shipping_metadata' => $metadata]);
+        $this->postJson($url.'/palletways/labels')->assertOk()
+            ->assertJsonPath('shipping_metadata.environment', $metadata['selected_delivery_option']['environment'])
+            ->assertJsonPath('shipping_metadata.booking_attempts.palletways', 'complete');
+        Http::assertSentCount(1);
+        Http::assertNotSent(fn (Request $request) => $request->method() !== 'GET');
     }
 
     public function test_draft_booking_uses_quoted_billing_units_and_retries_only_document_retrieval(): void
