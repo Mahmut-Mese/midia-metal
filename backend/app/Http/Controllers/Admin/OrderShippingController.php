@@ -7,6 +7,7 @@ use App\Http\Resources\AdminOrderResource;
 use App\Models\Order;
 use App\Shipping\DpdPickupOrders;
 use App\Shipping\DpdPickupService;
+use App\Shipping\PalletwaysDraft;
 use App\Shipping\ShippingManager;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Request;
@@ -111,6 +112,29 @@ class OrderShippingController extends Controller
         }
 
         return new AdminOrderResource($updatedOrder);
+    }
+
+    public function managePalletwaysDraft(Request $request, Order $order, PalletwaysDraft $draft)
+    {
+        $input = $request->validate([
+            'reference' => 'required|string|max:100',
+            'action' => 'required|string|in:check,confirm,delete',
+            'shipment_id' => 'prohibited',
+        ]);
+        try {
+            $state = $draft->run($order, $input['reference'], $input['action'], (int) $request->user()->id);
+        } catch (LockTimeoutException) {
+            return response()->json(['message' => 'Another shipping action is in progress. Refresh the order.'], 409);
+        } catch (ConflictHttpException $e) {
+            return response()->json(['message' => $e->getMessage()], 409);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'state' => $state,
+            'order' => new AdminOrderResource($order->fresh(['items', 'customerRequests'])),
+        ]);
     }
 
     public function retrievePalletwaysLabels(Request $request, Order $order)

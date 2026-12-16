@@ -11,7 +11,11 @@ Artisan::command('inspire', function () {
 
 // Run in-process on hosts where PHP cannot start a subprocess.
 Schedule::call(static function (): bool {
-    if (Artisan::call('shipping:refresh-tracking', ['--limit' => 50]) !== 0) {
+    $options = ['--limit' => 50];
+    if (! config('services.shipping.tracking_poll_enabled', false)) {
+        $options['--palletways-only'] = true;
+    }
+    if (Artisan::call('shipping:refresh-tracking', $options) !== 0) {
         Log::error('Carrier tracking refresh failed. Review the saved shipment statuses in Admin Orders.');
 
         return false;
@@ -19,7 +23,8 @@ Schedule::call(static function (): bool {
 
     return true;
 })->name('shipping:refresh-tracking')->everyThirtyMinutes()->withoutOverlapping(65)
-    ->when(fn () => (bool) config('services.shipping.tracking_poll_enabled', false));
+    ->when(fn () => config('services.shipping.tracking_poll_enabled', false)
+        || config('services.shipping.carriers.palletways.tracking_poll_enabled', false));
 
 // The live PHP CLI disables proc_open. Run the command inside the scheduler process.
 Schedule::call(static function (): bool {

@@ -55,8 +55,8 @@ class PalletwaysCancellation
             // One consignment can contain several pallets sharing the same ID.
             $consignments[$id ?: $reference] = [
                 'reference' => $reference,
-                'draft' => ($shipment['requires_confirmation'] ?? (($matchingBooking['state'] ?? '') === 'draft')) && empty($shipment['tracking_number']),
-                'uncertain' => ! empty($shipment['uncertain']),
+                'draft' => empty($matchingBooking['pending_action']) && ($shipment['requires_confirmation'] ?? (($matchingBooking['state'] ?? '') === 'draft')) && empty($shipment['tracking_number']),
+                'uncertain' => ! empty($shipment['uncertain']) || ! empty($matchingBooking['pending_action']),
             ];
         }
         if (! $consignments) {

@@ -44,6 +44,7 @@ export interface CheckoutFormData {
   phone: string;
 
   // Shipping address
+  shipping_company_name?: string;
   shipping_address: string;
   shipping_city: string;
   shipping_postcode: string;

@@ -329,6 +329,7 @@ function PaymentIsland() {
       customer_name: `${checkoutForm.firstName} ${checkoutForm.lastName}`,
       customer_email: checkoutForm.email,
       customer_phone: checkoutForm.phone,
+      shipping_company_name: checkoutForm.shipping_company_name,
       shipping_address: shippingAddress,
       shipping_address_line1: checkoutForm.shipping_address,
       shipping_city: checkoutForm.shipping_city,

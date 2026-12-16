@@ -53,13 +53,25 @@ class ShippingManager
         ]), $options);
     }
 
-    public function refreshTracking(Order $order): Order
+    public function refreshTracking(Order $order, ?string $carrier = null): Order
     {
-        return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order) {
+        return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order, $carrier) {
             $order->refresh();
 
             try {
-                return $this->persist($order, $this->gateway()->track($order));
+                $gateway = $this->gateway();
+                if ($carrier === null) {
+                    return $this->persist($order, $gateway->track($order));
+                }
+                if (! $gateway instanceof DirectCarrierGateway) {
+                    throw new \RuntimeException('Carrier-specific tracking is unavailable for this integration.');
+                }
+                // A draft may have been removed or the order refunded while waiting for this lock.
+                if ($carrier === 'palletways' && ! PalletwaysGateway::hasTrackableShipment($order)) {
+                    return $order;
+                }
+
+                return $this->persist($order, $gateway->track($order, $carrier));
             } finally {
                 // Advance failed orders too, so one unavailable account cannot
                 // starve other orders in bounded scheduled batches.

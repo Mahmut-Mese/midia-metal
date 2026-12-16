@@ -474,6 +474,13 @@ function CheckoutIsland() {
                     <label htmlFor="shipping-country" className="block text-[13px] font-semibold text-primary mb-2">Country / Region</label>
                     <input id="shipping-country" type="text" disabled value="United Kingdom" className="w-full h-12 border border-[#cad4e4] bg-[#dfe5ea] px-4 text-[14px] outline-none text-[#6e7a92] cursor-not-allowed" />
                   </div>
+                  {form.fulfillmentMethod === "delivery" && (
+                    <div>
+                      <label htmlFor="checkout-shipping_company_name" className="block text-[13px] font-semibold text-primary mb-2">Company name (optional)</label>
+                      <input {...validationProps("shipping_company_name")} type="text" autoComplete="shipping organization" maxLength={255} value={form.shipping_company_name ?? ""} onChange={(e) => update("shipping_company_name", e.target.value)} className="w-full h-12 border border-[#cad4e4] bg-[#eaf0f3] px-4 text-[14px] outline-none focus:border-orange" />
+                      {fieldError("shipping_company_name")}
+                    </div>
+                  )}
                   <div>
                     <label htmlFor="checkout-shipping_address" className="block text-[13px] font-semibold text-primary mb-2">Street Address *</label>
                     <input {...validationProps("shipping_address")} type="text" required placeholder="House number and street name" value={form.shipping_address} onChange={(e) => update("shipping_address", e.target.value)} className="w-full h-12 border border-[#cad4e4] bg-[#eaf0f3] px-4 text-[14px] outline-none focus:border-orange" />

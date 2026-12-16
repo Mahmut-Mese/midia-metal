@@ -5,6 +5,7 @@ namespace App\Http\Resources;
 use App\Models\Order;
 use App\Shipping\DpdPickupOrders;
 use App\Shipping\PalletwaysCancellation;
+use App\Shipping\PalletwaysDraft;
 use App\Shipping\PalletwaysGateway;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -37,6 +38,7 @@ class AdminOrderResource extends JsonResource
 
         return array_merge($order->toArray(), [
             'palletways_cancellation' => PalletwaysCancellation::forOrder($order),
+            'palletways_draft' => $hasPalletways ? app(PalletwaysDraft::class)->details($order) : null,
             'palletways_booking_mode' => $hasPalletways ? match (true) {
                 config('services.shipping.mock') && app()->environment('local', 'testing') => 'mock',
                 ! ($palletways['booking_enabled'] ?? false) => 'disabled',

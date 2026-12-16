@@ -12,6 +12,7 @@ use App\Models\QuoteRequest;
 use App\Services\CustomerOrderRequestNotificationService;
 use App\Services\OrderService;
 use App\Services\PaymentVerificationException;
+use App\Services\StripeCheckoutContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Mail;
@@ -202,6 +203,7 @@ class FormController extends Controller
             'customer_name' => 'required|string',
             'customer_email' => 'required|email',
             'customer_phone' => 'nullable|string',
+            'shipping_company_name' => StripeCheckoutContext::SHIPPING_COMPANY_RULES,
             'shipping_address' => 'required|string',
             'shipping_address_line1' => 'nullable|string|max:255',
             'shipping_address_line2' => 'nullable|string|max:255',
