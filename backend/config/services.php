@@ -110,7 +110,8 @@ return [
                     'tare_weight_kg' => (float) env('PALLETWAYS_PALLET_TARE_KG', 20),
                     'height_cm' => (float) env('PALLETWAYS_PALLET_HEIGHT_CM', 15),
                 ],
-                // Only mappings supplied and approved by this account's depot.
+                'tracking_poll_enabled' => env('PALLETWAYS_TRACKING_POLL_ENABLED', false),
+                // Optional account-specific overrides for the UK lifecycle codes.
                 'status_map' => json_decode((string) env('PALLETWAYS_STATUS_MAP', '{}'), true) ?: [],
                 'limits' => [
                     'max_weight_kg' => 750,

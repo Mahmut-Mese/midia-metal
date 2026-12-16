@@ -11,6 +11,7 @@ use App\Shipping\ShippingGateway;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Tests\TestCase;
@@ -228,6 +229,93 @@ class CarrierOperationsTest extends TestCase
         $this->assertNull(data_get($completed->refresh()->shipping_metadata, 'tracking_polled_at'));
         $this->assertNull(data_get($unbooked->refresh()->shipping_metadata, 'tracking_polled_at'));
         Http::assertNothingSent();
+    }
+
+    public function test_palletways_poll_only_requests_its_own_scans_and_preserves_other_carriers_in_mixed_orders(): void
+    {
+        Mail::fake();
+        config([
+            'services.shipping.tracking_poll_enabled' => false,
+            'services.shipping.carriers.palletways.tracking_poll_enabled' => true,
+            'services.shipping.carriers.palletways.api_key' => 'test-only',
+            'services.shipping.carriers.palletways.status_map' => [],
+        ]);
+        $dpd = $this->order(['dpd']);
+        $refunded = $this->order(['palletways']);
+        $refunded->update(['payment_status' => 'refunded']);
+        $mixed = $this->order(['dpd', 'palletways']);
+        $metadata = $mixed->shipping_metadata;
+        $metadata['shipments'][1]['shipment_id'] = '123';
+        $metadata['shipments'][1]['tracking_number'] = null;
+        $otherCarrier = $metadata['shipments'][0];
+        $metadata['shipments'] = array_reverse($metadata['shipments']);
+        $mixed->update(['shipping_metadata' => $metadata, 'tracking_number' => null, 'shipping_shipment_id' => '123']);
+        Http::fake([
+            'api.palletways.com/constatusbyid/123*' => Http::response(['Detail' => ['Data' => ['dc_syscon' => '234']]]),
+            'api.palletways.com/getNotes/trackingid/234*' => Http::response(['Detail' => ['Data' => [
+                ['TrackingID' => '234', 'StatusCode' => 900, 'NoteType' => 'POD'],
+            ]]]),
+        ]);
+        $this->travelTo(now()->setTime(10, 30));
+        $this->artisan('schedule:run')->assertSuccessful();
+        $this->assertNull(data_get($dpd->refresh()->shipping_metadata, 'tracking_polled_at'));
+        $this->assertNull(data_get($refunded->refresh()->shipping_metadata, 'tracking_polled_at'));
+        $shipments = collect($mixed->refresh()->shipping_metadata['shipments'])->keyBy('provider');
+        $this->assertSame('delivered', $shipments['palletways']['status']);
+        $this->assertSame('234', $shipments['palletways']['tracking_number']);
+        $this->assertSame('234', $mixed->tracking_number);
+        $this->assertSame('123', $mixed->shipping_shipment_id);
+        $this->assertSame($otherCarrier, $shipments['dpd']);
+        $this->assertSame('processing', $mixed->status);
+
+        // The open DPD shipment does not consume the next Palletways batch.
+        $this->artisan('shipping:refresh-tracking --palletways-only --limit=1')
+            ->expectsOutput('0 refreshed; 0 failed. No bookings created.')->assertSuccessful();
+        Http::assertSentCount(2);
+        Http::assertNotSent(fn (Request $request) => $request->method() !== 'GET');
+        Mail::assertNothingSent();
+    }
+
+    public function test_not_sent_draft_is_read_only_then_tracks_portal_confirmation_and_completion(): void
+    {
+        Mail::fake();
+        config([
+            'services.shipping.carriers.palletways.api_key' => 'test-only',
+            'services.shipping.carriers.palletways.status_map' => [],
+        ]);
+        $order = $this->order(['palletways']);
+        $metadata = $order->shipping_metadata;
+        $metadata['shipments'][0]['shipment_id'] = '123';
+        $metadata['shipments'][0]['tracking_number'] = null;
+        $metadata['shipments'][0]['requires_confirmation'] = true;
+        $order->update(['shipping_metadata' => $metadata]);
+        Http::fake([
+            'api.palletways.com/constatusbyid/123*' => Http::sequence()
+                ->push(['Detail' => ['Data' => ['status' => 'not sent', 'dc_syscon' => '234']]])
+                ->push(['Response' => ['Detail' => ['Data' => [['id' => '123', 'status' => 'sent', 'dc_syscon' => '234']]]]]),
+            'api.palletways.com/getNotes/trackingid/234*' => Http::sequence()
+                ->push(['Detail' => ['Data' => [['TrackingID' => '234', 'StatusCode' => 675]]]])
+                ->push(['Detail' => ['Data' => [['TrackingID' => '234', 'StatusCode' => 800]]]])
+                ->push(['Detail' => ['Data' => [['TrackingID' => '234', 'StatusCode' => 900]]]]),
+        ]);
+        $command = 'shipping:refresh-tracking --palletways-only';
+        $this->artisan($command)->assertSuccessful();
+        $this->assertTrue($order->refresh()->shipping_metadata['shipments'][0]['requires_confirmation']);
+        $this->assertSame('pre_transit', $order->shipping_status);
+        $this->artisan($command)->assertSuccessful();
+        $this->assertFalse($order->refresh()->shipping_metadata['shipments'][0]['requires_confirmation']);
+        $this->assertSame('on_hold', $order->shipping_status);
+        $this->assertSame('processing', $order->status);
+        Mail::assertNothingSent();
+        $this->artisan($command)->assertSuccessful();
+        $this->assertSame('out_for_delivery', $order->refresh()->shipping_status);
+        $this->assertSame('shipped', $order->status);
+        $this->artisan($command)->assertSuccessful();
+        $this->assertSame('delivered', $order->refresh()->status);
+        $this->artisan($command)->assertSuccessful();
+        Http::assertSentCount(5);
+        Http::assertNotSent(fn (Request $request) => $request->method() !== 'GET');
+        Mail::assertSentCount(2);
     }
 
     public function test_failed_tracking_does_not_starve_the_next_order(): void

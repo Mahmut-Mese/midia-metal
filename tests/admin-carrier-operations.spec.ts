@@ -1,4 +1,4 @@
-import { test, expect, API_BASE } from './support/fixtures';
+import { test, expect, API_BASE, seededAdmin } from './support/fixtures';
 
 test('admin separates FedEx cancellation from manual carriers and retrieves Palletways labels', async ({ page }) => {
   // UI contract test: order and carrier responses are fixtures. No real shipment
@@ -173,3 +173,116 @@ test('Palletways portal draft, label recovery and cancellation stay separate fro
   await expect(dispatch).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Create Palletways draft' })).toHaveCount(0);
 });
+
+for (const action of ['confirm', 'delete'] as const) {
+  test(`saved Palletways draft requires approval to ${action} and a status check after an uncertain response`, async ({ page }) => {
+    const adminApi = API_BASE.replace(/\/v1$/, '/admin');
+    const login = await page.request.post(`${adminApi}/login`, { data: seededAdmin });
+    expect(login.ok()).toBeTruthy();
+
+    const reference = 'MM0123456789abcdef0123';
+    const draft = {
+      reference, pending_action: null as typeof action | null, can_confirm: true, can_delete: true,
+      weight_kg: 111, lifts: 1, units: { HP: 1 },
+    };
+    const order = {
+      id: 707, order_number: 'DRAFT-707', customer_name: 'Draft Customer', customer_email: 'draft@example.invalid',
+      company_name: 'Draft Delivery Ltd',
+      created_at: '2026-12-16T09:00:00Z', payment_status: 'paid', status: 'processing',
+      total: 175.95, subtotal: 100, shipping: 75.95, discount_amount: 0, tax_amount: 0, items: [],
+      dpd_pickup: null, can_mark_dpd_ready: false, can_book_palletways: true, palletways_booking_mode: 'confirm',
+      palletways_draft: draft as typeof draft | null, shipping_provider: 'direct_carriers',
+      shipping_carrier: 'Palletways', shipping_status: 'pre_transit',
+      shipping_metadata: {
+        mode: 'live', selected_delivery_option: { carrier_options: { palletways: {
+          parcels: [{ reference: 'P1', length: 120, width: 110, height: 107, weight: 110.15, distance_unit: 'cm', mass_unit: 'kg' }],
+          price_breakdown: {
+          fuel_policy: 'merchant_estimate', fuel_basis: 'base_carriage', fuel_percent: 10, fuel_basis_amount: 64.5, fuel: 6.45,
+        } } } },
+        shipments: [{
+          provider: 'palletways', carrier: 'Palletways', shipment_id: '123456789', consignment_reference: reference,
+          requires_confirmation: true, tracking_number: null as string | null, status: 'pre_transit',
+        }],
+      },
+    };
+    const requests: unknown[] = [];
+    await page.route('**/api/admin/orders**', async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname.replace('/api/admin/orders', '');
+      if (path === '') return route.fulfill({ json: { data: [order], total: 1, last_page: 1 } });
+      if (path === '/707' || path === '/707/shipping/track') return route.fulfill({ json: order });
+      expect(path).toBe('/707/shipping/palletways/draft');
+      expect(request.method()).toBe('POST');
+      const body = request.postDataJSON();
+      requests.push(body);
+      if (requests.length === 1) {
+        expect(body).toEqual({ action, reference });
+        Object.assign(draft, { pending_action: action, can_confirm: false, can_delete: false });
+        return route.fulfill({ json: { state: 'pending', order } });
+      }
+      expect(body).toEqual({ action: 'check', reference });
+      order.palletways_draft = null;
+      if (action === 'confirm') {
+        Object.assign(order.shipping_metadata.shipments[0], { requires_confirmation: false, tracking_number: '3000000789' });
+        return route.fulfill({ json: { state: 'confirmed', order } });
+      }
+      order.shipping_metadata.shipments = [];
+      order.shipping_status = 'voided';
+      return route.fulfill({ json: { state: 'deleted', order } });
+    });
+
+    await page.goto('/admin/orders');
+    await page.getByRole('button', { name: 'View order DRAFT-707' }).click();
+    const panel = page.getByRole('region', { name: 'Palletways draft', exact: true });
+    const fuel = page.getByRole('region', { name: 'Palletways fuel', exact: true });
+    const send = panel.getByRole('button', { name: 'Confirm and send to depot' });
+    const discard = panel.getByRole('button', { name: 'Delete draft' });
+    const create = page.getByRole('button', { name: 'Create Palletways draft' });
+    await expect(panel.getByText('Not sent')).toBeVisible();
+    await expect(page.getByText('Draft Delivery Ltd', { exact: true })).toBeVisible();
+    await expect(page.getByText(/120 × 110 × 107 cm/)).toBeVisible();
+    await expect(page.getByText(/Check this wider base with the depot/)).toBeVisible();
+    await expect(panel).toContainText(reference);
+    await expect(panel).toContainText('1 lift · 1 × HP · 111 kg');
+    await expect(create).toHaveCount(0);
+    await expect(send).toBeEnabled();
+    await expect(discard).toBeEnabled();
+    if (action === 'delete') {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(fuel).toContainText('Merchant estimate');
+      await expect(fuel).toContainText('10% of £64.50 for carriage only');
+      await expect(fuel).toContainText('£6.45');
+      await fuel.getByText('Compare with depot invoice').click();
+      await fuel.getByLabel(/Invoiced fuel/).fill('6.50');
+      await expect(fuel.getByRole('status')).toContainText('£0.05 above');
+      for (const section of [panel, fuel]) {
+        expect(await section.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
+      }
+    }
+
+    const button = action === 'confirm' ? send : discard;
+    let prompt = '';
+    page.once('dialog', dialog => { prompt = dialog.message(); return dialog.dismiss(); });
+    await button.click();
+    expect(prompt).toContain(reference);
+    expect(prompt).toContain(action === 'confirm' ? 'Charges may apply' : 'payment unchanged');
+    expect(requests).toEqual([]);
+    page.once('dialog', dialog => dialog.accept());
+    await button.click();
+    await expect(panel.getByText('Verification pending')).toBeVisible();
+    await expect(send).toHaveCount(0);
+    await expect(discard).toHaveCount(0);
+    await expect(create).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Book and send to depot' })).toHaveCount(0);
+    await panel.getByRole('button', { name: 'Check status' }).click();
+    await expect(panel).toHaveCount(0);
+    if (action === 'confirm') {
+      await expect(page.getByText('3000000789', { exact: true })).toBeVisible();
+      await expect(create).toHaveCount(0);
+    } else {
+      await expect(create).toBeEnabled();
+      await expect(page.getByRole('region', { name: 'Order & payment' }).getByText('Paid', { exact: true })).toBeVisible();
+    }
+    expect(requests).toEqual([{ action, reference }, { action: 'check', reference }]);
+  });
+}

@@ -93,6 +93,7 @@ class OrderService
                     'customer_name' => $validated['customer_name'],
                     'customer_email' => $validated['customer_email'],
                     'customer_phone' => $validated['customer_phone'] ?? null,
+                    'company_name' => $validated['shipping_company_name'] ?? null,
                     'shipping_address' => $validated['shipping_address'],
                     'shipping_address_line1' => $validated['shipping_address_line1'] ?? null,
                     'shipping_address_line2' => $validated['shipping_address_line2'] ?? null,

@@ -1,4 +1,4 @@
-import { test, expect, seedCheckout, mockCheckoutApi, hydrated } from './support/fixtures';
+import { test, expect, seedCheckout, mockCheckoutApi, hydrated, paymentSetup } from './support/fixtures';
 
 // Browser contract tests use fixed service responses. Backend tests separately
 // verify tariff arithmetic, postcode rules and the real gateway request shape.
@@ -43,6 +43,9 @@ for (const width of [1440, 390]) {
     await hydrated(page);
     const proceed = page.getByRole('button', { name: 'Proceed to payment', exact: true });
     await expect(proceed).toBeDisabled();
+    const company = page.getByLabel('Company name (optional)', { exact: true });
+    await expect(company).not.toHaveAttribute('required', '');
+    await company.fill('  Smith & Co. Ltd  ');
     await page.getByLabel('Street Address *', { exact: true }).fill('10 High Street');
     await page.getByLabel('Town / City *', { exact: true }).fill('Ilford');
     await page.getByLabel('Postcode *', { exact: true }).fill('IG6 3UG');
@@ -124,10 +127,27 @@ for (const width of [1440, 390]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
     await page.getByRole('button', { name: /Click & Collect Collect your order/ }).click();
+    await expect(company).toHaveCount(0);
     await expect(county).not.toHaveAttribute('required', '');
     await expect(warning).toHaveCount(0);
     await expect(page.getByText('Click & Collect: £0.00', { exact: true })).toBeVisible();
     await expect(total).toContainText('£50.00');
     await expect(proceed).toBeEnabled();
+
+    // Returning to delivery must carry the company through to the same pallet payment.
+    quoteFailure = null;
+    dpdDelivery = false;
+    await page.getByLabel('Town / City *', { exact: true }).fill('Ilford');
+    await page.getByRole('button', { name: /^Delivery We'll deliver/ }).click();
+    await expect(economy).toBeChecked();
+    await expect(total).toContainText('£122.75');
+    await page.route('**/api/v1/payment/intent', route => route.fulfill({ json: { ...paymentSetup, amount: 122.75 } }));
+    const intent = page.waitForRequest(request => request.url().endsWith('/api/v1/payment/intent') && request.method() === 'POST');
+    await proceed.click();
+    await expect(page).toHaveURL(/\/payment$/);
+    expect((await intent).postDataJSON()).toMatchObject({
+      customer_name: 'Test Buyer', shipping_company_name: 'Smith & Co. Ltd',
+      shipping_option_token: `pallet-economy-${palletQuote}`, fulfilment_method: 'delivery',
+    });
   });
 }

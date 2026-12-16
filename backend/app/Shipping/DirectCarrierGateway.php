@@ -190,7 +190,7 @@ class DirectCarrierGateway implements ShippingGateway
     }
 
     /** A pending POST is recoverable only if the whole consignment was acknowledged. */
-    private function hasSavedPalletwaysBooking(array $metadata): bool
+    public function hasSavedPalletwaysBooking(array $metadata): bool
     {
         $quote = $metadata['selected_delivery_option'] ?? [];
         $booking = $metadata['palletways_booking'] ?? [];
@@ -230,9 +230,9 @@ class DirectCarrierGateway implements ShippingGateway
             && $records->contains(fn ($record) => empty($record['label_path']) || ! Storage::disk('local')->exists($record['label_path']));
     }
 
-    public function track(Order $order): array
+    public function track(Order $order, ?string $carrier = null): array
     {
-        return $this->updateShipments($order, 'track');
+        return $this->updateShipments($order, 'track', $carrier);
     }
 
     public function voidShipment(Order $order, ?string $carrier = null): array
@@ -362,13 +362,28 @@ class DirectCarrierGateway implements ShippingGateway
             if ($records === []) {
                 throw new RuntimeException('The carrier returned no shipment updates.');
             }
-            $shipments = array_merge(array_values(array_filter($shipments, fn ($record) => ($record['provider'] ?? '') !== $carrier)), $records);
+            if ($action === 'track' && $onlyCarrier !== null) {
+                // The first record supplies the customer's primary tracking number.
+                if (count($carrierRecords) !== count($records)) {
+                    throw new RuntimeException('Tracking returned a different number of shipments.');
+                }
+                $shipments = array_replace($shipments, array_combine(array_keys($carrierRecords), $records));
+            } else {
+                $shipments = array_merge(array_values(array_filter($shipments, fn ($record) => ($record['provider'] ?? '') !== $carrier)), $records);
+            }
             $metadata['shipments'] = $shipments;
             if ($action === 'retrieveLabels' && $pendingPalletways) {
                 $metadata['booking_attempts']['palletways'] = 'complete';
             }
             if ($action === 'track') {
                 $metadata['last_checked_at'] = now()->toIso8601String();
+                // A portal operator may have sent the draft outside the shop.
+                if ($carrier === 'palletways' && ($metadata['palletways_booking']['state'] ?? '') === 'draft'
+                    && $this->hasSavedPalletwaysBooking($metadata)
+                    && collect($records)->every(fn ($record) => ! empty($record['tracking_number']))) {
+                    $metadata['palletways_booking']['state'] = 'confirmed';
+                    unset($metadata['palletways_booking']['pending_action'], $metadata['palletways_booking']['acknowledged'], $metadata['palletways_booking']['missing']);
+                }
             }
             $order->update(['shipping_metadata' => $metadata]);
         }

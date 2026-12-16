@@ -73,7 +73,7 @@ class Order extends Model
         // is returned separately by AdminOrderResource.
         $attributes = parent::attributesToArray();
         if (is_array($attributes['shipping_metadata'] ?? null)) {
-            unset($attributes['shipping_metadata']['palletways_cancellation']);
+            unset($attributes['shipping_metadata']['palletways_cancellation'], $attributes['shipping_metadata']['palletways_history']);
         }
 
         return $attributes;

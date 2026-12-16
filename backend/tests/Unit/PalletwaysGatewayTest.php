@@ -141,6 +141,73 @@ class PalletwaysGatewayTest extends TestCase
         Http::assertSent(fn (Request $request) => parse_url($request->url(), PHP_URL_PATH) === '/getNotes/trackingid/'.$id);
     }
 
+    public static function unusableTrackingIds(): array
+    {
+        return [
+            [['dc_syscon' => '0000'], false],
+            [['dc_syscon' => '234', 'status' => 'deleted'], false],
+            [['dc_syscon' => '234', 'id' => '456'], true],
+            [['dc_syscon' => '234', 'con_no' => 'wrong'], true],
+            [[['dc_syscon' => '234'], ['dc_syscon' => '345']], true],
+        ];
+    }
+
+    #[DataProvider('unusableTrackingIds')]
+    public function test_tracking_never_promotes_a_draft_with_a_missing_or_unmatched_tracking_id(array $data, bool $conflict): void
+    {
+        Http::fake(['api.palletways.com/constatusbyid/123*' => Http::response(['Detail' => ['Data' => $data]])]);
+        $order = new Order(['shipping_metadata' => ['shipments' => [[
+            'provider' => 'palletways', 'shipment_id' => '123', 'consignment_reference' => 'ours',
+            'status' => 'pre_transit', 'requires_confirmation' => true,
+        ]]]]);
+        if ($conflict) {
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage('different consignment');
+        }
+        $result = (new PalletwaysGateway)->track($order);
+        $this->assertTrue($result['shipping_metadata']['shipments'][0]['requires_confirmation']);
+        $this->assertSame('pre_transit', $result['shipping_status']);
+        Http::assertSentCount(1);
+    }
+
+    public static function ukLifecycle(): array
+    {
+        return [
+            [100, 'pre_transit'], [300, 'in_transit'], [350, 'in_transit'],
+            [500, 'in_transit'], [525, 'in_transit'], [530, 'in_transit'],
+            [550, 'in_transit'], [675, 'on_hold'], [700, 'in_transit'],
+            [800, 'out_for_delivery'], [900, 'delivered'],
+        ];
+    }
+
+    #[DataProvider('ukLifecycle')]
+    public function test_uk_codes_work_without_a_depot_map_and_ignore_other_jobs_and_attachments(int $code, string $expected): void
+    {
+        Http::fake(['api.palletways.com/getNotes/trackingid/12345*' => Http::response(['Detail' => ['Data' => [
+            ['TrackingID' => '12345', 'StatusCode' => $code, 'NoteTime' => '11:00:00'],
+            ['TrackingID' => '12345', 'StatusCode' => 900, 'NoteType' => ' img ', 'NoteTime' => '11:01:00'],
+            ['TrackingID' => '12345', 'StatusCode' => 900, 'NoteType' => 'IMAGE SCANNED', 'NoteTime' => '11:02:00'],
+            ['TrackingID' => '12346', 'StatusCode' => 900, 'NoteTime' => '11:03:00'],
+        ]]])]);
+        $order = new Order(['shipping_provider' => 'palletways', 'shipping_status' => 'pre_transit', 'tracking_number' => '12345']);
+        $result = (new PalletwaysGateway)->track($order);
+        $this->assertSame($expected, $result['shipping_status']);
+        $this->assertSame((string) $code, $result['shipping_metadata']['shipments'][0]['carrier_status_code']);
+        Http::assertSentCount(1);
+    }
+
+    public function test_numeric_depot_overrides_take_priority_without_disabling_other_uk_codes(): void
+    {
+        config(['services.shipping.carriers.palletways.status_map' => ['800' => 'in_transit']]);
+        Http::fake(['api.palletways.com/getNotes/trackingid/12345*' => Http::sequence()
+            ->push(['Detail' => ['Data' => [['StatusCode' => '800']]]])
+            ->push(['Detail' => ['Data' => [['StatusCode' => '900']]]])]);
+        $order = new Order(['shipping_provider' => 'palletways', 'shipping_status' => 'pre_transit', 'tracking_number' => '12345']);
+        $gateway = new PalletwaysGateway;
+        $this->assertSame('in_transit', $gateway->track($order)['shipping_status']);
+        $this->assertSame('delivered', $gateway->track($order)['shipping_status']);
+    }
+
     public function test_existing_label_is_fetched_privately_and_flagged_for_pdf_review(): void
     {
         Storage::fake('local');
@@ -182,8 +249,6 @@ class PalletwaysGatewayTest extends TestCase
 
     public function test_paperwork_and_later_notes_do_not_hide_or_reverse_proof_of_delivery(): void
     {
-        // Test mapping only. Production uses codes confirmed by its depot.
-        config(['services.shipping.carriers.palletways.status_map' => ['900' => 'delivered', '100' => 'in_transit']]);
         $date = ['NoteDate' => '2026-12-04', 'TrackingID' => '12345'];
         Http::fake(['api.palletways.com/*' => Http::response(['Status' => ['Code' => 'OK'], 'Detail' => ['Data' => [
             ['NoteTime' => '17:54:43', 'StatusCode' => '0', 'NoteType' => 'IMG', 'NoteText' => 'paperwork.jpg'] + $date,

@@ -8,6 +8,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import CarrierShipments, { carrierDisplayName, shippingStatusLabel } from "@/components/admin/CarrierShipments";
 import DpdPickupControls, { dpdPickupStatus } from "@/components/admin/DpdPickupControls";
 import PalletwaysCancellationPanel from "@/components/admin/PalletwaysCancellationPanel";
+import PalletwaysDraftPanel, { PalletwaysPacking, type DraftAction, type PalletwaysDraft } from "@/components/admin/PalletwaysDraftPanel";
+import PalletwaysFuelReview from "@/components/admin/PalletwaysFuelReview";
 import type { CarrierShipment, DpdPickup, PalletwaysCancellation } from "@/types/order";
 
 type AdminOrder = Record<string, any> & {
@@ -17,6 +19,7 @@ type AdminOrder = Record<string, any> & {
   palletways_booking_mode?: "disabled" | "draft" | "confirm" | "mock" | null;
   can_book_palletways?: boolean;
   palletways_cancellation?: PalletwaysCancellation | null;
+  palletways_draft?: PalletwaysDraft | null;
 };
 
 const shippingButton = "h-auto min-h-10 min-w-0 whitespace-normal rounded-lg font-semibold";
@@ -94,7 +97,7 @@ export default function AdminOrders() {
   const [trackingSync, setTrackingSync] = useState<"updating" | "failed" | null>(null);
   const [showReadyWarning, setShowReadyWarning] = useState(false);
   const { sort, toggleSort } = useTableSort("created_at", "desc");
-  const [shippingBusy, setShippingBusy] = useState<"label" | "retrieve" | "void" | "pickup" | "record" | null>(null);
+  const [shippingBusy, setShippingBusy] = useState<"label" | "retrieve" | "void" | "pickup" | "record" | "draft" | null>(null);
   const [pickupNeedsRefresh, setPickupNeedsRefresh] = useState<number | null>(null);
   const [refunding, setRefunding] = useState(false);
   const [bankRefundRequest, setBankRefundRequest] = useState<any>(null);
@@ -268,7 +271,7 @@ export default function AdminOrders() {
         toast.warning(updated.dpd_ready_warning);
       } else {
         toast.success(updated.shipping_metadata?.palletways_booking?.state === "draft"
-          ? "Palletways draft saved. Review it in the portal." : "Shipping label created");
+          ? "Palletways draft saved. Review it before sending to the depot." : "Shipping label created");
       }
       if (hasTrackableShipment(updated)) {
         try {
@@ -324,6 +327,31 @@ export default function AdminOrders() {
       toast.success("Palletways labels retrieved. Open and check each PDF before printing.");
     } catch (error: any) {
       toast.error(error?.message || "Failed to retrieve Palletways labels");
+    } finally {
+      setShippingBusy(null);
+    }
+  };
+
+  const managePalletwaysDraft = async (action: DraftAction) => {
+    if (!viewingOrder?.palletways_draft || shippingDisabled) return;
+    const { id, palletways_draft: draft } = viewingOrder;
+    const visit = modalVisit.current;
+    setShippingBusy("draft");
+    try {
+      const result = await apiFetch<{ order: AdminOrder; state: "draft" | "confirmed" | "deleted" | "pending" | "missing" }>(
+        `/admin/orders/${id}/shipping/palletways/draft`,
+        { method: "POST", body: JSON.stringify({ action, reference: draft.reference }) },
+      );
+      await applyOrderResponse(result.order);
+      if (result.state === "confirmed") toast.success("Palletways has sent this consignment to the depot.");
+      else if (result.state === "deleted") toast.success("Palletways draft deleted. Discard any printed labels.");
+      else if (result.state === "draft") toast.info("The draft is still outstanding in Pallet Connect.");
+      else if (result.state === "missing") toast.warning("Palletways could not find this draft. Check with the depot before rebooking.");
+      else toast.warning("Action awaiting verification. Use Check status before taking further action.");
+      await loadOrders();
+    } catch (error: any) {
+      toast.error(error?.message || "Check the draft in Pallet Connect before retrying.");
+      if (modalVisit.current === visit) await syncOrderModal(id, true);
     } finally {
       setShippingBusy(null);
     }
@@ -636,7 +664,10 @@ export default function AdminOrders() {
                       <dt className="text-sm font-medium text-gray-500">
                         {isClickCollectOrder ? "Customer Address (Billing/Contact)" : "Shipping Address"}
                       </dt>
-                      <dd className="mt-1 text-sm text-gray-900">{viewingOrder.shipping_address}</dd>
+                      <dd className="mt-1 break-words text-sm text-gray-900">
+                        {!isClickCollectOrder && viewingOrder.company_name && <span className="block">{viewingOrder.company_name}</span>}
+                        {viewingOrder.shipping_address}
+                      </dd>
                     </div>
                     <div className="sm:col-span-2">
                       <dt className="text-sm font-medium text-gray-500">Delivery Option</dt>
@@ -903,6 +934,12 @@ export default function AdminOrders() {
                     </div>
                   </div>
                   {bookingWarning && <p role="status" className="mx-4 mb-3 text-sm text-amber-800 sm:mx-5">{bookingWarning}</p>}
+                  {(newPalletwaysBooking || viewingOrder.palletways_draft) && (
+                    <PalletwaysPacking parcels={deliveryOption?.carrier_options?.palletways?.parcels} />
+                  )}
+                  {viewingOrder.palletways_draft && (
+                    <PalletwaysDraftPanel draft={viewingOrder.palletways_draft} busy={shippingDisabled} onAction={managePalletwaysDraft} />
+                  )}
                   {viewingOrder.palletways_cancellation && (
                     <PalletwaysCancellationPanel key={viewingOrder.palletways_cancellation.token}
                       task={viewingOrder.palletways_cancellation} busy={shippingDisabled} onRecord={recordPalletwaysCancellation} />
@@ -956,6 +993,7 @@ export default function AdminOrders() {
                     </div>
                   </dl>
 
+                  <PalletwaysFuelReview key={viewingOrder.id} breakdown={deliveryOption?.carrier_options?.palletways?.price_breakdown} />
                   <div className="px-4 sm:px-5">
                     <div className="space-y-2 py-4 empty:hidden">
                       {shippingSummary.tracking_number && (
@@ -967,7 +1005,7 @@ export default function AdminOrders() {
                       {trackingSync === "updating" && <p role="status" className="text-xs text-slate-600">Updating carrier tracking…</p>}
                       {trackingSync === "failed" && <p role="status" className="text-xs text-amber-800">Carrier tracking is unavailable. Showing the last saved status.</p>}
                       <CarrierShipments orderId={viewingOrder.id} shipments={shipments} mode={viewingOrder.shipping_metadata?.mode}
-                        cancellationHandled={Boolean(viewingOrder.palletways_cancellation)} summary={shippingSummary} />
+                        cancellationHandled={Boolean(viewingOrder.palletways_cancellation || viewingOrder.palletways_draft)} summary={shippingSummary} />
                       {trackingDetail && trackingDetail !== (singleShipment?.tracking_detail || singleShipment?.provider_status) && (
                         <p className="text-sm text-slate-700">Latest carrier detail: {trackingDetail}</p>
                       )}

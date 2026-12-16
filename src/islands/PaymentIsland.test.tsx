@@ -90,6 +90,7 @@ it('accepts an old business draft without a company name and excludes retired fi
   expect(payload).not.toHaveProperty('is_business');
   expect(payload).not.toHaveProperty('company_name');
   expect(payload).not.toHaveProperty('company_vat_number');
+  expect(payload).not.toHaveProperty('shipping_company_name');
   expect(JSON.parse(sessionStorage.getItem('checkoutForm')!)).toEqual({ ...draft, postcode: '' });
 });
 
@@ -97,6 +98,7 @@ it('sends the same validated pallet contact and address for payment and order co
   $coupon.set(null);
   const draft = JSON.parse(sessionStorage.getItem('checkoutForm')!);
   draft.shipping_county = 'Greater London';
+  draft.shipping_company_name = '  Smith & Co.  ';
   draft.selectedShippingOption.carrier_options = { palletways: { service_code: 'B' } };
   sessionStorage.setItem('checkoutForm', JSON.stringify(draft));
   vi.mocked(apiFetch).mockImplementation(async endpoint => {
@@ -108,10 +110,11 @@ it('sends the same validated pallet contact and address for payment and order co
   render(<PaymentIsland />);
   fireEvent.click(await screen.findByRole('button', { name: 'Complete order confirmation' }));
   await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path === '/v1/orders')).toBe(true));
-  for (const endpoint of ['/v1/payment/intent', '/v1/orders']) {
+  for (const endpoint of ['/v1/payment/intent', '/v1/payment/status', '/v1/orders']) {
     const [, request] = vi.mocked(apiFetch).mock.calls.find(([path]) => path === endpoint)!;
     expect(JSON.parse(request!.body as string)).toMatchObject({
       customer_phone: draft.phone, shipping_address_line1: draft.shipping_address, shipping_city: draft.shipping_city,
+      shipping_company_name: 'Smith & Co.',
       shipping_county: draft.shipping_county, billing_county: draft.shipping_county, shipping_option_token: draft.shippingOptionToken,
     });
   }

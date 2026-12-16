@@ -118,6 +118,181 @@ class PalletwaysCheckoutTest extends TestCase
         ]);
     }
 
+    private function savedDraft(bool $confirmEnabled = true): array
+    {
+        config(['services.shipping.carriers.palletways.confirm_bookings' => $confirmEnabled]);
+        $order = $this->order();
+        $order->update(['status' => 'processing', 'payment_status' => 'paid']);
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $url = '/api/admin/orders/'.$order->id.'/shipping';
+        $this->postJson($url.'/label', ['palletways_draft' => true])->assertOk()
+            ->assertJsonPath('palletways_draft.can_confirm', $confirmEnabled)
+            ->assertJsonPath('palletways_draft.can_delete', true)
+            ->assertJsonPath('palletways_draft.weight_kg', 221)
+            ->assertJsonPath('palletways_draft.units.HP', 1);
+        $reference = $order->refresh()->shipping_metadata['palletways_booking']['reference'];
+        Http::swap(new Factory);
+        Http::preventStrayRequests();
+
+        return [$order, $url.'/palletways/draft', $reference];
+    }
+
+    private function draftResponse(string $reference, array $changes = []): array
+    {
+        return ['Status' => ['Code' => 'OK', 'Count' => 1], 'Detail' => ['Data' => $changes + [
+            'id' => '123456789', 'type' => 'D', 'con_no' => $reference, 'status' => 'not sent',
+            'dc_syscon' => '', 'lifts' => '1', 'weight' => '221', 'bunits' => 'HP-1',
+        ]]];
+    }
+
+    private function carrierPaths(): array
+    {
+        return Http::recorded()->map(fn ($pair) => parse_url($pair[0]->url(), PHP_URL_PATH))->all();
+    }
+
+    public function test_confirm_saved_draft_sends_only_once_and_reconciles_the_same_consignment(): void
+    {
+        [$order, $url, $reference] = $this->savedDraft();
+        Http::fakeSequence()->push($this->draftResponse($reference))
+            ->push(['Status' => ['Code' => 'OK']])
+            ->push($this->draftResponse($reference, ['status' => 'sent', 'dc_syscon' => '300005277501320338091']));
+        $request = ['reference' => $reference, 'action' => 'confirm'];
+        $this->postJson($url, $request)->assertOk()->assertJsonPath('state', 'confirmed')
+            ->assertJsonPath('order.palletways_draft', null)
+            ->assertJsonPath('order.shipping_metadata.shipments.0.requires_confirmation', false)
+            ->assertJsonPath('order.tracking_number', '300005277501320338091')
+            ->assertJsonMissingPath('order.shipping_metadata.palletways_history');
+        $this->postJson($url, $request)->assertConflict();
+        $this->assertSame(['/constatusbyid/123456789', '/manifestconsignment/123456789', '/constatusbyid/123456789'], $this->carrierPaths());
+        $this->assertSame(['confirm_requested', 'confirmed'], array_column($order->refresh()->shipping_metadata['palletways_history'], 'event'));
+    }
+
+    public function test_delete_after_refund_removes_only_the_verified_draft_and_cancellation_warning(): void
+    {
+        [$order, $url, $reference] = $this->savedDraft(false);
+        $order->update(['status' => 'cancelled', 'payment_status' => 'refunded']);
+        Http::fakeSequence()->push($this->draftResponse($reference))
+            ->push(['Status' => ['Code' => 'OK']])
+            ->push(['Status' => ['Code' => 'OK', 'Count' => 0], 'Detail' => ['Data' => []]]);
+        $this->postJson($url, ['reference' => $reference, 'action' => 'delete'])->assertOk()
+            ->assertJsonPath('state', 'deleted')->assertJsonPath('order.palletways_cancellation', null)
+            ->assertJsonPath('order.status', 'cancelled')->assertJsonPath('order.payment_status', 'refunded')
+            ->assertJsonPath('order.shipping_status', 'voided')->assertJsonPath('order.shipping_metadata.shipments', [])
+            ->assertJsonMissingPath('order.shipping_metadata.palletways_booking');
+        $this->assertSame(['/constatusbyid/123456789', '/deletepcconsignment/123456789', '/constatusbyid/123456789'], $this->carrierPaths());
+        $this->assertNull($order->refresh()->shipping_shipment_id);
+        $this->assertArrayHasKey('selected_delivery_option', $order->shipping_metadata);
+    }
+
+    public function test_delete_ok_but_still_not_sent_blocks_resubmission_until_verified_then_allows_explicit_rebooking(): void
+    {
+        [$order, $url, $reference] = $this->savedDraft();
+        $unchanged = $this->draftResponse($reference);
+        Http::fakeSequence()->push($unchanged)->push(['Status' => ['Code' => 'OK']])
+            ->push($unchanged)->push($unchanged)->push($this->draftResponse($reference, ['status' => 'deleted']));
+        $request = ['reference' => $reference, 'action' => 'delete'];
+        $this->postJson($url, $request)->assertOk()->assertJsonPath('state', 'pending')
+            ->assertJsonPath('order.palletways_draft.pending_action', 'delete')
+            ->assertJsonPath('order.palletways_draft.can_confirm', false)
+            ->assertJsonPath('order.palletways_draft.can_delete', false);
+        $this->postJson($url, $request)->assertConflict();
+        $this->postJson($url, ['reference' => $reference, 'action' => 'confirm'])->assertConflict();
+        $check = ['reference' => $reference, 'action' => 'check'];
+        $this->postJson($url, $check)->assertOk()->assertJsonPath('state', 'pending');
+        $this->postJson($url, $check)->assertOk()->assertJsonPath('state', 'deleted');
+        $this->assertSame(['/constatusbyid/123456789', '/deletepcconsignment/123456789', '/constatusbyid/123456789',
+            '/constatusbyid/123456789', '/constatusbyid/123456789'], $this->carrierPaths());
+        $this->fakeCarrier();
+        $this->postJson('/api/admin/orders/'.$order->id.'/shipping/label', ['palletways_draft' => true])->assertOk();
+        $this->assertNotSame($reference, $order->refresh()->shipping_metadata['palletways_booking']['reference']);
+        $this->postJson($url, $request)->assertConflict();
+    }
+
+    public function test_uncertain_confirmation_cannot_be_repeated_and_an_absent_record_does_not_prove_deletion(): void
+    {
+        [, $url, $reference] = $this->savedDraft();
+        $count = 0;
+        Http::fake(function () use ($reference, &$count) {
+            return match (++$count) {
+                1 => Http::response($this->draftResponse($reference)),
+                2 => throw new ConnectionException('Timeout'),
+                3 => Http::response(['Status' => ['Code' => 'OK', 'Count' => 0]]),
+                default => Http::response($this->draftResponse($reference, ['status' => 'manifested'])),
+            };
+        });
+        $request = ['reference' => $reference, 'action' => 'confirm'];
+        $this->postJson($url, $request)->assertOk()->assertJsonPath('state', 'pending');
+        $this->postJson($url, $request)->assertConflict();
+        $check = ['reference' => $reference, 'action' => 'check'];
+        $this->postJson($url, $check)->assertOk()->assertJsonPath('state', 'pending');
+        $this->postJson($url, $check)->assertOk()->assertJsonPath('state', 'confirmed');
+        $this->assertSame(4, $count);
+    }
+
+    public function test_draft_controls_require_eligible_account_matching_reference_and_a_server_owned_id(): void
+    {
+        [$order, $url, $reference] = $this->savedDraft(false);
+        $request = ['reference' => $reference, 'action' => 'confirm'];
+        $this->postJson($url, $request)->assertConflict();
+        $this->postJson($url, $request + ['shipment_id' => '900'])->assertUnprocessable();
+        $this->postJson($url, ['reference' => 'other', 'action' => 'delete'])->assertConflict();
+        $this->postJson($url, ['reference' => $reference, 'action' => 'other'])->assertUnprocessable();
+        config(['services.shipping.carriers.palletways.confirm_bookings' => true]);
+        $order->update(['status' => 'cancelled', 'payment_status' => 'refunded']);
+        $this->postJson($url, $request)->assertConflict();
+        config(['services.shipping.carriers.palletways.api_key' => 'different-test-account']);
+        $this->postJson($url, ['reference' => $reference, 'action' => 'delete'])->assertConflict();
+        Http::assertNothingSent();
+    }
+
+    public function test_preflight_prevents_sending_if_payment_changes_during_status_lookup(): void
+    {
+        [$order, $url, $reference] = $this->savedDraft();
+        Http::fake(function () use ($order, $reference) {
+            $order->update(['status' => 'cancelled', 'payment_status' => 'refunded']);
+
+            return Http::response($this->draftResponse($reference));
+        });
+        $this->postJson($url, ['reference' => $reference, 'action' => 'confirm'])->assertConflict();
+        $this->assertSame(['/constatusbyid/123456789'], $this->carrierPaths());
+    }
+
+    public function test_preflight_rejects_mismatched_consignments_or_load_and_detects_external_dispatch(): void
+    {
+        [, $url, $reference] = $this->savedDraft();
+        $sequence = Http::fakeSequence();
+        $invalid = [['id' => '8'], ['con_no' => 'other'], ['type' => 'C'], ['status' => 'unknown'],
+            ['weight' => '120'], ['lifts' => '2'], ['bunits' => 'FP-1'], ['bunits' => 'HP-1|???'],
+            ['dc_syscon' => '300001'], ['status' => 'voided', 'dc_syscon' => '300001']];
+        foreach ($invalid as $change) {
+            $sequence->push($this->draftResponse($reference, $change));
+        }
+        $sequence->push($this->draftResponse($reference, ['status' => 'sent']));
+        foreach ($invalid as $_) {
+            $this->postJson($url, ['reference' => $reference, 'action' => 'confirm'])->assertUnprocessable();
+        }
+        $this->postJson($url, ['reference' => $reference, 'action' => 'delete'])->assertOk()->assertJsonPath('state', 'confirmed');
+        $this->assertSame(array_fill(0, count($invalid) + 1, '/constatusbyid/123456789'), $this->carrierPaths());
+    }
+
+    public function test_missing_portal_record_stops_actions_until_a_status_check_resolves_it(): void
+    {
+        [, $url, $reference] = $this->savedDraft();
+        Http::fakeSequence()->push(['Status' => ['Code' => 'OK', 'Count' => 0]])
+            ->push($this->draftResponse($reference))->push($this->draftResponse($reference, ['status' => 'deleted']));
+        $check = ['reference' => $reference, 'action' => 'check'];
+        $this->postJson($url, $check)->assertOk()->assertJsonPath('state', 'missing')
+            ->assertJsonPath('order.palletways_draft.missing', true)
+            ->assertJsonPath('order.palletways_draft.can_confirm', false)
+            ->assertJsonPath('order.palletways_draft.can_delete', false);
+        $this->postJson($url, ['reference' => $reference, 'action' => 'delete'])->assertConflict();
+        $this->postJson($url, $check)->assertOk()->assertJsonPath('state', 'draft')
+            ->assertJsonPath('order.palletways_draft.can_confirm', true);
+        $this->postJson($url, $check)->assertOk()->assertJsonPath('state', 'deleted')
+            ->assertJsonPath('order.palletways_draft', null);
+        $this->assertSame(array_fill(0, 3, '/constatusbyid/123456789'), $this->carrierPaths());
+    }
+
     public function test_checkout_uses_pricebook_and_real_service_lookup_with_pallet_packaging(): void
     {
         $quote = $this->quote();

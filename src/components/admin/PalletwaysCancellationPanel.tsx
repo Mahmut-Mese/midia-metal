@@ -33,7 +33,7 @@ export default function PalletwaysCancellationPanel({ task, busy, onRecord }: Pr
           <li key={job.reference} className="break-words">
             <strong className="select-all font-mono">{job.reference}</strong>{" · "}
             {job.uncertain ? "Check with the depot whether this was booked. Cancel any active job."
-              : job.draft ? "Delete the draft in the Palletways portal. If already confirmed, contact the depot."
+              : job.draft ? "Delete the draft here if available, or in the Palletways portal. If already confirmed, contact the depot."
               : "Contact the Palletways depot to cancel this consignment."}
           </li>
         ))}

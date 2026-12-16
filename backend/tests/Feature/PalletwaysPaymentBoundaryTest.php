@@ -6,6 +6,7 @@ use App\Models\Order;
 use App\Models\Product;
 use App\Services\StripeCheckoutContext;
 use App\Services\StripeGateway;
+use App\Shipping\PalletwaysGateway;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -114,6 +115,8 @@ class PalletwaysPaymentBoundaryTest extends TestCase
             'missing street' => ['shipping_address_line1', null],
             'missing town' => ['shipping_city', '  '],
             'missing county' => ['shipping_county', null],
+            'multiline company' => ['shipping_company_name', "Business\nSecond line"],
+            'overlong company' => ['shipping_company_name', str_repeat('a', 256)],
             'missing telephone' => ['customer_phone', null],
             'letters only' => ['customer_phone', 'N/A'],
             'only zeros' => ['customer_phone', '000 000 0000'],
@@ -134,6 +137,48 @@ class PalletwaysPaymentBoundaryTest extends TestCase
         $this->assertSame('Essex', $order->shipping_county);
     }
 
+    #[DataProvider('deliveryCompanies')]
+    public function test_the_paid_delivery_name_reaches_the_manifest_without_changing_the_billing_identity(?string $input, ?string $expected): void
+    {
+        $this->payload['shipping_company_name'] = $input;
+        $this->payload['company_name'] = 'Retired checkout data';
+        $payload = $this->prepareIntent();
+        $this->completeAfterMidnight($payload);
+        $this->postJson('/api/v1/payment/status', $payload)->assertOk()->assertJsonPath('status', 'succeeded');
+        $this->postJson('/api/v1/orders', $payload)->assertCreated();
+        $order = Order::sole();
+        $this->assertSame($expected, $order->company_name);
+        $this->assertFalse((bool) $order->is_business);
+        $this->assertNull($order->company_vat_number);
+
+        $option = $order->shipping_metadata['selected_delivery_option']['carrier_options']['palletways'];
+        $manifest = app(PalletwaysGateway::class)->buildManifest($order, [
+            'parcels' => $option['parcels'], 'selected_delivery_option' => $option,
+        ], 'company-check');
+        $address = data_get($manifest, 'Manifest.Depot.Account.0.Consignment.0.Address.0');
+        $this->assertSame($expected ?? $order->customer_name, $address['CompanyName']);
+        $this->assertSame($order->customer_name, $address['ContactName']);
+    }
+
+    public static function deliveryCompanies(): array
+    {
+        return [
+            'commercial address' => ['  Smith & Co. Ltd  ', 'Smith & Co. Ltd'],
+            'personal address' => ['  ', null],
+        ];
+    }
+
+    public function test_the_delivery_company_cannot_be_swapped_after_payment(): void
+    {
+        $this->payload['shipping_company_name'] = 'First Ltd';
+        $payload = $this->prepareIntent();
+        $this->completeAfterMidnight($payload);
+        $payload['shipping_company_name'] = 'Other Ltd';
+        $this->postJson('/api/v1/payment/status', $payload)->assertForbidden();
+        $this->postJson('/api/v1/orders', $payload)->assertUnprocessable();
+        $this->assertDatabaseCount('orders', 0);
+    }
+
     public function test_legacy_payment_without_saved_contact_can_still_be_recorded(): void
     {
         $payload = $this->prepareIntent();
@@ -148,11 +193,13 @@ class PalletwaysPaymentBoundaryTest extends TestCase
     public function test_collection_of_a_freight_product_does_not_require_a_palletways_contact(): void
     {
         $this->payload['fulfilment_method'] = 'click_collect';
+        $this->payload['shipping_company_name'] = 'Previous delivery';
         unset($this->payload['shipping_option_token'], $this->payload['customer_phone'], $this->payload['shipping_county']);
         $payload = $this->prepareIntent();
         $this->completeAfterMidnight($payload);
         $this->postJson('/api/v1/orders', $payload)->assertCreated();
         $this->assertEquals(0, Order::sole()->shipping);
+        $this->assertNull(Order::sole()->company_name);
     }
 
     public function test_only_deliveries_including_palletways_require_a_pallet_contact(): void

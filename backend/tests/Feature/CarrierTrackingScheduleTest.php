@@ -32,9 +32,16 @@ class CarrierTrackingScheduleTest extends TestCase
         $shipping->expects('refreshTracking')->once()->andThrow(new RuntimeException('Offline'));
 
         $this->travelTo(now()->setTime(10, 0));
-        config(['services.shipping.tracking_poll_enabled' => false]);
+        config([
+            'services.shipping.tracking_poll_enabled' => false,
+            'services.shipping.carriers.palletways.tracking_poll_enabled' => false,
+        ]);
         $this->artisan('schedule:run')->assertSuccessful();
-        config(['services.shipping.tracking_poll_enabled' => true]);
+        // Enabling both still runs the all-carrier command only once.
+        config([
+            'services.shipping.tracking_poll_enabled' => true,
+            'services.shipping.carriers.palletways.tracking_poll_enabled' => true,
+        ]);
         $this->travel(29)->minutes();
         $this->artisan('schedule:run')->assertSuccessful();
         Event::assertNotDispatched(ScheduledTaskFailed::class);

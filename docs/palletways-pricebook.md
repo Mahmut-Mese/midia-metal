@@ -48,18 +48,25 @@ An existing Stripe checkout retains its authenticated shipping price for the pay
 
 For the 300 mm LONGWELL fan to IG6 3UG, one mini quarter pallet on Economy costs £64.50 carriage, £6.45 estimated fuel and £5 tail-lift. Checkout shows £75.95. Premium for the same pallet costs £78.15.
 
+The supplied surcharge sheet refers to an AA fuel tracker available on request. It gives no percentage, effective period or basis. In Admin Orders, expand **Compare with depot invoice** and enter the fuel amount before VAT for that consignment. The difference is temporary and leaves the saved quote and payment unchanged. Changing the pricing policy requires separate evidence of the applicable terms.
+
 ## Booking and acceptance
 
 Checkout requires a delivery contact, a valid phone number, street, town, county and postcode before starting payment on any order that includes Palletways. A new booking requires a paid delivery order in pending or processing status. A partially refunded order remains eligible only while some of the payment is retained.
 
 Admin creates delivery consignments (`Type=D`) with JSON in `data` and `commit=true`. A portal draft saves a real record with `Confirm=no`. **Book and send to depot** uses `Confirm=yes` and may incur charges. Neither action requests a separate collection.
 
+The optional delivery company supplies `CompanyName`. The contact stays in `ContactName`, and supplies both fields when the company is blank. For a business delivery, check both names on the label. Compare the actual packed weight and dimensions with the saved pallet details. The supplied V4 J25 rate card and [UK billing unit table](https://palletways.freshservice.com/support/solutions/articles/26000059775-integration-requirements-and-data-types) allow 120 × 120 cm standard UK bases. The lifecycle overview uses 120 × 100 cm. Check a wider base with the depot before dispatch.
+
 ### Testing a portal draft
 
 1. Keep `PALLETWAYS_CONFIRM_BOOKINGS=false` for QA. Use a dedicated paid test order containing only Palletways items. A mixed order can book other carriers.
 2. Choose **Create Palletways draft** in Admin Orders. This action forces `Confirm=no` even on accounts set to send jobs directly to the depot.
-3. Match the saved consignment reference in the Palletways portal. Check the service, address, pallet count and labels. **Delete the draft in the portal before confirming dispatch.** If it has already been sent, contact the depot immediately.
-4. Verify deletion and retain the reference. The shop keeps the booking ID to prevent duplicates, so retire this test order. Record the portal deletion when the order is cancelled or refunded.
+3. Open **Pallet Connect → Outstanding Cons.** on the intended depot account. Match the saved consignment reference, service, address, pallet count, weight and labels. A test must stay **NOT SENT**. Never select **Confirm all selected** for a test.
+4. Use **Delete draft** for the specific test order and verify it disappears from Outstanding Consignments. If someone deleted it in the portal already, use **Check status**. If the depot received it instead, contact the depot immediately.
+5. A successful API envelope alone cannot verify deletion. The shop requires an explicit deleted status or an acknowledged deletion followed by a successful zero-result lookup. A missing record on its own leaves the booking in place. While verification is pending, use **Check status** and check with the depot if the result stays uncertain. Never repeat the booking to check whether it worked.
+
+For a real dispatch, **Confirm and send to depot** uses the saved response ID through [ManifestConsignment](https://palletways.freshservice.com/support/solutions/articles/26000060769-API-Methods). The shop checks the carrier account, exact draft reference, unsent status, lifts, billing units, whole kilograms, order and payment before sending. Both booking and confirmation flags must be enabled. Deleting a verified draft releases its labels and booking ID without refunding the payment. The original reference stays in the order history. A new booking always requires a separate staff action.
 
 ### Booking recovery
 
@@ -67,7 +74,7 @@ Before submission, validate the selected billing units and service against the s
 
 Labels use the Pallet Connect response ID and are saved privately. Palletways must enable thermal printing on the account. Use **Retrieve Palletways labels** if a download failed. Inspect each PDF before printing because it can contain a carrier error. Use **Refresh Palletways labels** to replace an error PDF using the same saved consignment ID.
 
-Tracking resolves the separate tracking ID via `constatusbyid`, then fetches `getNotes/trackingid`. IDs remain strings to preserve precision. Only depot-approved codes change shipping status. The app processes notes chronologically and retains image attachments without allowing them to hide proof of delivery.
+Tracking resolves the separate tracking ID via `constatusbyid`, then fetches `getNotes/trackingid`. IDs remain strings to preserve precision. Standard UK codes include 675 for a hold, 800 for out for delivery and 900 for delivery complete. Images and unmapped notes cannot override delivery evidence. See [scheduled tracking](carrier-api-integration.md#scheduled-tracking) for activation and verification.
 
 Validation-only checks use `commit=false`, regardless of the manifest's confirmation flag:
 

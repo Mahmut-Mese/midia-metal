@@ -6,6 +6,14 @@ const form = { firstName: 'Jane', lastName: 'Smith', phone: '07700000000', email
 describe('checkout validation', () => {
   const delivery = { ...form, fulfillmentMethod: 'delivery', shipping_county: 'Greater London' } as CheckoutFormData;
   const mixed = { carrier_options: { dpd: {}, palletways: {} } };
+  it('accepts an optional single-line delivery company and omits it for collection', () => {
+    const shipping_company_name = '  Smith & Co.  ';
+    expect(normalizeCheckoutForm({ ...delivery, shipping_company_name }).shipping_company_name).toBe('Smith & Co.');
+    expect(normalizeCheckoutForm({ ...form, shipping_company_name })).not.toHaveProperty('shipping_company_name');
+    for (const value of ['Two\nlines', 'a'.repeat(256)]) {
+      expect(getCheckoutErrors({ ...delivery, shipping_company_name: value }).shipping_company_name).toBeTruthy();
+    }
+  });
   it.each(['N/A', '123', '0123456789123456', '000 000 0000', '01234ABC567'])('rejects unusable pallet delivery phone %s', phone => {
     expect(getCheckoutErrors({ ...delivery, phone }, mixed).phone).toMatch(/7 to 15 digits/);
   });

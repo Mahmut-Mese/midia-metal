@@ -8,6 +8,10 @@ use Illuminate\Support\Facades\Crypt;
 /** Binds a Stripe payment to the basket, addresses and customer that initiated it. */
 class StripeCheckoutContext
 {
+    public const SHIPPING_COMPANY_RULES = [
+        'exclude_if:fulfilment_method,click_collect', 'nullable', 'string', 'max:255', 'not_regex:/[\p{Cc}\p{Zl}\p{Zp}]/u',
+    ];
+
     public function fingerprint(array $data, ?Customer $customer): string
     {
         $context = [
@@ -22,6 +26,10 @@ class StripeCheckoutContext
             'fulfilment' => $data['fulfilment_method'] ?? 'delivery',
             'shipping_quote' => $data['shipping_option_token'] ?? null,
         ];
+        // Preserve pending payments created before the optional delivery field.
+        if (filled($data['shipping_company_name'] ?? null)) {
+            $context['shipping_company_name'] = trim($data['shipping_company_name']);
+        }
         $sort = function (array &$value) use (&$sort): void {
             foreach ($value as &$item) {
                 if (is_array($item)) {
