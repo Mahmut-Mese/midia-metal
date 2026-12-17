@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api';
 import type { DpdPickup } from '@/types/order';
 import AdminOrders from './AdminOrders';
@@ -64,6 +65,44 @@ describe('admin shipping and DPD pickup', () => {
   };
   beforeEach(() => fetchMock.mockReset());
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  it('keeps a Palletways deletion blocked until Check status verifies removal', async () => {
+    const warning = vi.spyOn(toast, 'warning');
+    const success = vi.spyOn(toast, 'success');
+    const draft = {
+      reference: 'MM-TEST', pending_action: 'delete', delete_verification: 'unverified',
+      can_confirm: false, can_delete: false, weight_kg: 51, lifts: 1, units: { MQP: 1 },
+    };
+    const record = {
+      ...pickupOrder(null), palletways_booking_mode: 'confirm', can_book_palletways: true,
+      palletways_draft: draft, shipping_metadata: { mode: 'live', shipments: [], selected_delivery_option: { carrier_options: { palletways: {} } } },
+    };
+    await open(record);
+    const panel = within(screen.getByRole('region', { name: 'Palletways draft' }));
+    expect(panel.getByRole('alert')).toHaveTextContent('Deletion is unverified');
+    const check = panel.getByRole('button', { name: 'Check status' });
+    for (const [verification, message] of [
+      ['outstanding', /still lists this draft as NOT SENT/],
+      ['missing', /Ask the depot to verify deletion/],
+    ] as const) {
+      const updated = { ...record, palletways_draft: { ...draft, delete_verification: verification } };
+      fetchMock.mockResolvedValueOnce({ state: 'pending', order: updated }).mockResolvedValueOnce(page(updated));
+      fireEvent.click(check);
+      await waitFor(() => expect(panel.getByRole('alert')).toHaveTextContent(message));
+      expect(warning).toHaveBeenLastCalledWith(expect.stringMatching(message));
+      expect(success).not.toHaveBeenCalled();
+      expect(check).toBeEnabled();
+      expect(screen.queryByRole('button', { name: /Delete draft|Confirm and send|Book and send|Create Palletways draft/ })).toBeNull();
+    }
+    const removed = { ...record, palletways_draft: null };
+    fetchMock.mockResolvedValueOnce({ state: 'deleted', order: removed }).mockResolvedValueOnce(page(removed));
+    fireEvent.click(check);
+    expect(await screen.findByRole('button', { name: 'Create Palletways draft' })).toBeEnabled();
+    expect(success).toHaveBeenCalledWith(expect.stringMatching(/draft deleted/));
+    expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toEqual(
+      Array(3).fill(['/admin/orders/1/shipping/palletways/draft', { method: 'POST', body: JSON.stringify({ action: 'check', reference: draft.reference }) }]),
+    );
+  });
 
   it('opens and closes with current tracking and pickup, and shows the carrier number read-only', async () => {
     const shipment = {

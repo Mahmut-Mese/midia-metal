@@ -280,34 +280,44 @@ class PalletwaysGateway implements ShippingGateway
         return $this->json('availableServices/'.implode('/', array_map('rawurlencode', [$type, $fromCountry, $fromPostcode, $toCountry, $toPostcode])));
     }
 
-    /** Check the saved Pallet Connect ID and the customer consignment number. */
-    public function draftStatus(string $id, string $reference): array
+    /** Verify the account's saved Pallet Connect ID and the order's references. */
+    public function draftStatus(string $id, string $reference, string $orderNumber): array
     {
         $this->assertIdentifier($id);
         $response = $this->json('constatusbyid/'.$id);
         $body = $response['Response'] ?? $response;
         $rows = data_get($body, 'Detail.Data', []);
-        if (data_get($body, 'Status.Code') !== 'OK' || ! is_array($rows)) {
+        if (data_get($body, 'Status.Code') !== 'OK' || ! is_array($rows)
+            || isset($body['Error']) || isset($body['error']) || data_get($body, 'Detail.Error') !== null) {
             throw new RuntimeException('Palletways could not verify the draft. Check Outstanding Consignments.');
         }
         if (! $rows && (string) data_get($body, 'Status.Count') === '0') {
             return ['state' => 'missing'];
         }
         $row = array_is_list($rows) && count($rows) === 1 ? $rows[0] : $rows;
-        if (! is_array($row) || (string) ($row['id'] ?? '') !== $id || ($row['con_no'] ?? '') !== $reference
+        if (! is_array($row) || (string) ($row['id'] ?? '') !== $id
             || ($row['type'] ?? '') !== 'D' || (string) data_get($body, 'Status.Count', '1') !== '1') {
             throw new RuntimeException('Palletways returned a different consignment. Check the saved reference in the portal.');
         }
         $status = strtolower(trim((string) ($row['status'] ?? '')));
+        $deleted = in_array($status, ['deleted', 'deleted by customer'], true);
+        // Pallet Connect clears con_no on customer deletion but retains the order
+        // reference. Never relax the identity check on an actionable draft.
+        $customerRef = $row['cust_ref'] ?? '';
+        $cleared = $this->isClearedDeletion($row, $id, $orderNumber);
+        if ((! $cleared && ($row['con_no'] ?? null) !== $reference)
+            || ($customerRef !== '' && $customerRef !== $orderNumber)) {
+            throw new RuntimeException('Palletways returned a different consignment. Check the saved reference in the portal.');
+        }
         $tracking = $this->trackingId($row);
         if (in_array($status, ['cancelled', 'voided'], true)
-            || (in_array($status, ['not sent', 'deleted'], true) && ! empty(array_change_key_case($row)['dc_syscon']))) {
+            || (($status === 'not sent' || $deleted) && ! empty(array_change_key_case($row)['dc_syscon']))) {
             throw new RuntimeException('The carrier status needs review. Check the consignment in Pallet Connect.');
         }
         if ($tracking !== '' || in_array($status, ['sent', 'manifested'], true)) {
             return ['state' => 'confirmed', 'tracking' => $tracking];
         }
-        if ($status === 'deleted') {
+        if ($deleted) {
             return ['state' => 'deleted'];
         }
         if ($status !== 'not sent') {
@@ -317,8 +327,16 @@ class PalletwaysGateway implements ShippingGateway
         return ['state' => 'draft', 'lifts' => $row['lifts'] ?? null, 'weight' => $row['weight'] ?? null, 'units' => $row['bunits'] ?? null];
     }
 
+    private function isClearedDeletion(array $row, string $id, string $orderNumber): bool
+    {
+        return ($row['con_no'] ?? null) === '' && (string) ($row['id'] ?? '') === $id
+            && ($row['type'] ?? '') === 'D' && $orderNumber !== '' && ($row['cust_ref'] ?? null) === $orderNumber
+            && in_array(strtolower(trim((string) ($row['status'] ?? ''))), ['deleted', 'deleted by customer'], true)
+            && empty(array_change_key_case($row)['dc_syscon']);
+    }
+
     /** Invoke exactly once. A successful envelope alone cannot prove deletion or dispatch. */
-    public function changeDraft(string $id, string $action): void
+    public function changeDraft(string $id, string $action): array
     {
         $this->assertIdentifier($id);
         $method = match ($action) {
@@ -326,10 +344,34 @@ class PalletwaysGateway implements ShippingGateway
             'delete' => 'deletepcconsignment',
             default => throw new RuntimeException('Unknown draft action.'),
         };
-        $response = $this->json($method.'/'.$id);
-        if (data_get($response, 'Status.Code', data_get($response, 'Response.Status.Code')) !== 'OK') {
-            throw new RuntimeException('Palletways did not acknowledge the draft action.');
-        }
+        // Test Depot returns OK with "No data has been changed" if commit is omitted.
+        // Only deletion has been tested with this parameter. Keep dispatch separate.
+        $response = $this->request($method.'/'.$id, commitDeletion: $action === 'delete');
+        $data = $response->json();
+        $body = $data['Response'] ?? $data;
+        $code = data_get($body, 'Status.Code');
+        $description = data_get($body, 'Status.Description');
+        $message = data_get($body, 'Detail.Message');
+        $resultId = data_get($body, 'Detail.Data.ID');
+        $idMismatch = $action === 'delete' && $resultId !== null
+            && ((! is_string($resultId) && ! is_int($resultId)) || (string) $resultId !== $id);
+        $count = data_get($body, 'Status.Count');
+        $error = ! is_array($body) || $idMismatch || isset($data['Error']) || isset($data['error'])
+            || isset($body['Error']) || isset($body['error']) || data_get($body, 'Detail.Error') !== null;
+
+        // The upstream response can echo request data. Keep only recognised
+        // values in the staff history, never the URL, credentials or raw body.
+        return [
+            'http_status' => $response->status(),
+            'code' => is_string($code) && preg_match('/^(OK|ERROR(?:_[A-Z_]+)?)$/D', $code) ? $code : null,
+            'description' => in_array($description, ['Successful', 'Successful (No data has been imported)'], true) ? $description : null,
+            'detail_message' => $message === 'No data has been changed as it was not requested.' ? $message : null,
+            'detail_id' => $action === 'delete' && $resultId !== null && ! $idMismatch ? $id : null,
+            'id_mismatch' => $idMismatch,
+            'count' => is_numeric($count) ? (int) $count : null,
+            'error' => $error,
+            'acknowledged' => $code === 'OK' && ! $error,
+        ];
     }
 
     public function getConsignment(string $trackingId): array
@@ -405,7 +447,7 @@ class PalletwaysGateway implements ShippingGateway
                 $id = (string) $shipment['shipment_id'];
                 $this->assertIdentifier($id);
                 $consignments[$id] ??= $this->json('constatusbyid/'.rawurlencode($id));
-                $trackingId = $this->trackingIdForShipment($consignments[$id], $shipment);
+                $trackingId = $this->trackingIdForShipment($consignments[$id], $shipment, (string) $order->order_number);
                 if ($trackingId === '') {
                     $shipment['last_checked_at'] = now()->toIso8601String();
 
@@ -456,7 +498,7 @@ class PalletwaysGateway implements ShippingGateway
         return $this->result($order, $shipments);
     }
 
-    private function trackingIdForShipment(array $response, array $shipment): string
+    private function trackingIdForShipment(array $response, array $shipment, string $orderNumber): string
     {
         $body = $response['Response'] ?? $response;
         $rows = data_get($body, 'Detail.Data', []);
@@ -466,10 +508,11 @@ class PalletwaysGateway implements ShippingGateway
         $row = is_array($rows) && array_is_list($rows) && count($rows) === 1 ? $rows[0] : $rows;
         if (! is_array($row) || array_is_list($row) || (string) data_get($body, 'Status.Count', '1') !== '1'
             || (isset($row['id']) && (string) $row['id'] !== (string) $shipment['shipment_id'])
-            || (isset($row['con_no'], $shipment['consignment_reference']) && $row['con_no'] !== $shipment['consignment_reference'])) {
+            || (isset($row['con_no'], $shipment['consignment_reference']) && $row['con_no'] !== $shipment['consignment_reference']
+                && ! $this->isClearedDeletion($row, (string) $shipment['shipment_id'], $orderNumber))) {
             throw new RuntimeException('Palletways returned a different consignment. Check the saved reference in the portal.');
         }
-        if (in_array(strtolower(trim((string) ($row['status'] ?? ''))), ['not sent', 'deleted', 'voided', 'cancelled'], true)) {
+        if (in_array(strtolower(trim((string) ($row['status'] ?? ''))), ['not sent', 'deleted', 'deleted by customer', 'voided', 'cancelled'], true)) {
             return '';
         }
 
@@ -536,7 +579,7 @@ class PalletwaysGateway implements ShippingGateway
         return $data;
     }
 
-    private function request(string $path, bool $json = true, ?array $form = null): Response
+    private function request(string $path, bool $json = true, ?array $form = null, bool $commitDeletion = false): Response
     {
         $apiKey = trim((string) config('services.shipping.carriers.palletways.api_key', ''));
         if ($apiKey === '') {
@@ -551,6 +594,7 @@ class PalletwaysGateway implements ShippingGateway
             $params = [
                 'apikey' => $apiKey,
                 ...($json ? ['outputformat' => 'json'] : []),
+                ...($commitDeletion ? ['commit' => 'true'] : []),
             ];
             $client = Http::withoutRedirecting()->connectTimeout(10)->timeout(30);
             $response = $form === null ? $client->get($base.'/'.$path, $params)
