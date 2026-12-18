@@ -75,13 +75,13 @@ test('admin separates FedEx cancellation from manual carriers and retrieves Pall
   await page.screenshot({ path: 'output/carrier-completion/admin-carrier-operations.png', fullPage: true });
 });
 
-test('Palletways portal draft, label recovery and cancellation stay separate from dispatch', async ({ page }) => {
+test('Palletways label recovery and refunds do not dispatch or open a cancellation form', async ({ page }) => {
   const adminApi = API_BASE.replace(/\/v1$/, '/admin');
   const login = await page.request.post(`${adminApi}/login`, { data: { email: 'admin@midiametal.com', password: 'password' } });
   expect(login.ok()).toBeTruthy();
   const task = {
     required: true, token: 'a'.repeat(64), consignments: [{ reference: 'MM-TEST', draft: true, uncertain: false }],
-    response: null as string | null, recorded_at: null as string | null,
+    response: null, recorded_at: null,
   };
   const order = {
     id: 706, order_number: 'PALLET-TEST', customer_name: 'Test Customer', customer_email: 'customer@example.invalid',
@@ -116,10 +116,7 @@ test('Palletways portal draft, label recovery and cancellation stay separate fro
       Object.assign(shipment, { label_path: 'shipping-labels/palletways/test.pdf', label_review_required: true });
     } else if (path === '/706/refund') {
       Object.assign(order, { status: 'cancelled', payment_status: 'refunded', can_book_palletways: false, palletways_cancellation: task });
-      return route.fulfill({ json: { order, message: 'Check the shipping details.' } });
-    } else if (path === '/706/shipping/palletways/cancellation') {
-      expect(request.postDataJSON()).toEqual({ token: task.token, response: 'Deleted in portal' });
-      Object.assign(task, { required: false, recorded_at: '2026-12-04T12:00:00Z', response: 'Deleted in portal' });
+      return route.fulfill({ json: { order, message: 'Refund processed. Palletways still needs manual cancellation. Check the shipping details.' } });
     } else {
       expect(['/706', '/706/shipping/track']).toContain(path);
     }
@@ -140,9 +137,10 @@ test('Palletways portal draft, label recovery and cancellation stay separate fro
     await dialog.accept();
   });
   await page.getByRole('button', { name: 'Create Palletways draft' }).click();
-  await expect(page.getByText(/Delete it in the portal/)).toBeVisible();
-  await expect(dispatch).toHaveCount(0);
   const shipping = page.getByRole('region', { name: 'Shipping', exact: true });
+  await expect(shipping.getByText('Consignment: MM-TEST')).toBeVisible();
+  await expect(shipping).not.toContainText(/Delete it in the portal|Confirm it there/);
+  await expect(dispatch).toHaveCount(0);
   await shipping.getByRole('button', { name: 'Retrieve Palletways labels' }).click();
   const refresh = shipping.getByRole('button', { name: 'Refresh Palletways labels' });
   await expect(refresh).toBeVisible();
@@ -154,17 +152,12 @@ test('Palletways portal draft, label recovery and cancellation stay separate fro
 
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Full Refund via Stripe', exact: true }).click();
-  const panel = page.getByRole('region', { name: 'Palletways cancellation' });
-  await expect(panel.getByText(/Delete the draft/)).toBeVisible();
-  await expect(shipping.getByText(/Confirm it there/)).toHaveCount(0);
-  const record = panel.getByRole('button', { name: 'Record cancellation' });
-  await expect(record).toBeDisabled();
-  await panel.getByRole('textbox').fill('Deleted in portal');
-  await expect(record).toBeDisabled();
-  await panel.getByRole('checkbox').check();
-  await record.click();
-  await expect(shipping.getByText('Palletways cancellation recorded')).toBeVisible();
-  await expect(shipping.getByText('Deleted in portal')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Order & payment' }).getByText('Refunded', { exact: true })).toBeVisible();
+  await expect(refresh).toBeEnabled();
+  await expect(page.getByRole('region', { name: 'Palletways cancellation' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Record cancellation|Check status|send to depot/i })).toHaveCount(0);
+  await expect(page.getByText(/Palletways cancellation required|Palletways still|Confirm it there/)).toHaveCount(0);
+  expect(posts.filter(path => path.endsWith('/refund'))).toHaveLength(1);
   await page.getByRole('button', { name: 'Close order' }).click();
   Object.assign(order, { can_book_palletways: false, palletways_cancellation: null, status: 'pending', payment_status: 'pending' });
   order.shipping_metadata.shipments = [];
@@ -175,7 +168,7 @@ test('Palletways portal draft, label recovery and cancellation stay separate fro
 });
 
 for (const scenario of ['confirm', 'delete', 'refunded draft'] as const) {
-  test(`saved Palletways draft requires approval and a status check after an uncertain response (${scenario})`, async ({ page }) => {
+  test(`Palletways checks uncertain drafts automatically and requires approval for changes (${scenario})`, async ({ page }) => {
     const refunded = scenario === 'refunded draft';
     const action = scenario === 'confirm' ? 'confirm' : 'delete';
     const adminApi = API_BASE.replace(/\/v1$/, '/admin');
@@ -261,11 +254,12 @@ for (const scenario of ['confirm', 'delete', 'refunded draft'] as const) {
     const discard = panel.getByRole('button', { name: 'Delete draft' });
     const create = page.getByRole('button', { name: 'Create Palletways draft' });
     if (refunded) {
-      await expect(discard).toHaveCount(0);
-      await panel.getByRole('button', { name: 'Check status' }).click();
       await expect(discard).toBeEnabled();
+      expect(requests).toEqual([{ action: 'check', reference }]);
+      await expect(panel.getByRole('button')).toHaveCount(1);
       await expect(page.getByRole('region', { name: 'Palletways cancellation' })).toHaveCount(0);
-      await expect(send).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /Record cancellation|Check status|send to depot/i })).toHaveCount(0);
+      await expect(page.getByText(/Palletways cancellation required|Palletways still|before deleting it|Check status/i)).toHaveCount(0);
       await expect(panel).not.toContainText(/retry/i);
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(discard).toBeVisible();
@@ -287,6 +281,8 @@ for (const scenario of ['confirm', 'delete', 'refunded draft'] as const) {
     await expect(create).toHaveCount(0);
     await expect(send).toBeEnabled();
     await expect(discard).toBeEnabled();
+    await expect(panel.getByRole('button')).toHaveCount(2);
+    await expect(panel).not.toContainText(/Check status|Outstanding Consignments|Outstanding Cons\./);
     if (action === 'delete') {
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(fuel).toContainText('Merchant estimate');
@@ -309,12 +305,6 @@ for (const scenario of ['confirm', 'delete', 'refunded draft'] as const) {
     expect(requests).toEqual([]);
     page.once('dialog', dialog => dialog.accept());
     await button.click();
-    await expect(panel.getByText('Verification pending')).toBeVisible();
-    await expect(send).toHaveCount(0);
-    await expect(discard).toHaveCount(0);
-    await expect(create).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Book and send to depot' })).toHaveCount(0);
-    await panel.getByRole('button', { name: 'Check status' }).click();
     await expect(panel).toHaveCount(0);
     if (action === 'confirm') {
       await expect(page.getByText('3000000789', { exact: true })).toBeVisible();

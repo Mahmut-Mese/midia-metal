@@ -83,32 +83,33 @@ describe('admin shipping and DPD pickup', () => {
     },
   };
 
-  it('offers Delete draft on a refunded order after Check status verifies that the draft is still outstanding', async () => {
+  const draftEndpoint = '/admin/orders/1/shipping/palletways/draft';
+  const draftCheck = [draftEndpoint, { method: 'POST', body: JSON.stringify({ action: 'check', reference: draft.reference }) }];
+  const posts = () => fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST');
+  const outstanding = {
+    ...cancelledOrder, palletways_draft: { ...draft, delete_verification: 'outstanding', can_delete: true, delete_version: 1 },
+  };
+  const expectNoManualControls = () => {
+    expect(screen.queryByRole('region', { name: 'Palletways cancellation' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Record cancellation|Check status/i })).toBeNull();
+    expect(screen.queryByText(/Palletways cancellation required|Palletways draft outstanding|Palletways still|before deleting it/i)).toBeNull();
+  };
+
+  it('checks an uncertain deletion on open and only deletes the verified outstanding draft on approval', async () => {
     const success = vi.spyOn(toast, 'success');
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
-    await open(cancelledOrder);
+    await open(cancelledOrder, { state: 'pending', order: outstanding });
     const panel = within(screen.getByRole('region', { name: 'Palletways draft' }));
-    expect(panel.queryByRole('button', { name: 'Delete draft' })).toBeNull();
-    expect(screen.getByRole('region', { name: 'Palletways cancellation' })).toBeVisible();
-    const outstanding = {
-      ...cancelledOrder, palletways_draft: { ...draft, delete_verification: 'outstanding', can_delete: true, delete_version: 1 },
-    };
-    fetchMock.mockResolvedValueOnce({ state: 'pending', order: outstanding }).mockResolvedValueOnce(page(outstanding));
-    fireEvent.click(panel.getByRole('button', { name: 'Check status' }));
     const discard = await panel.findByRole('button', { name: 'Delete draft' });
     expect(discard).toBeEnabled();
-    expect(panel.queryByText(/retry/i)).toBeNull();
-    expect(screen.queryByRole('button', { name: /Confirm and send|Book and send|Create Palletways draft|Record cancellation/ })).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Palletways cancellation' })).toBeNull();
-    expect(screen.getByText('Palletways draft outstanding')).toBeVisible();
+    expect(panel.getAllByRole('button')).toEqual([discard]);
+    expect(panel.queryByRole('alert')).toBeNull();
+    expectNoManualControls();
     expect(success).not.toHaveBeenCalled();
 
     fireEvent.click(discard);
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining(draft.reference));
-    const endpoint = '/admin/orders/1/shipping/palletways/draft';
-    const posts = () => fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST');
-    const check = [endpoint, { method: 'POST', body: JSON.stringify({ action: 'check', reference: draft.reference }) }];
-    expect(posts()).toEqual([check]);
+    expect(posts()).toEqual([draftCheck]);
     const removed = {
       ...cancelledOrder, palletways_draft: null, palletways_draft_deleted: true, palletways_cancellation: null, shipping_status: 'voided',
       shipping_metadata: { ...cancelledOrder.shipping_metadata, shipments: [] },
@@ -119,7 +120,7 @@ describe('admin shipping and DPD pickup', () => {
     expect(screen.queryByText('Palletways draft outstanding')).toBeNull();
     expect(screen.queryByRole('region', { name: 'Palletways draft' })).toBeNull();
     expect(posts()).toEqual([
-      check, [endpoint, { method: 'POST', body: JSON.stringify({ action: 'delete', reference: draft.reference, delete_version: 1 }) }],
+      draftCheck, [draftEndpoint, { method: 'POST', body: JSON.stringify({ action: 'delete', reference: draft.reference, delete_version: 1 }) }],
     ]);
   });
 
@@ -139,49 +140,81 @@ describe('admin shipping and DPD pickup', () => {
   it.each([
     { reason: 'missing', savedDraft: { ...draft, missing: true, delete_verification: 'missing' }, consignments: cancellation.consignments },
     { reason: 'confirmed', savedDraft: null, consignments: [{ reference: draft.reference, draft: false, uncertain: false }] },
-    { reason: 'additional', savedDraft: { ...draft, delete_verification: 'outstanding', can_delete: true, delete_version: 1 },
+    { reason: 'additional', savedDraft: outstanding.palletways_draft,
       consignments: [...cancellation.consignments, { reference: 'MM-OTHER', draft: false, uncertain: false }] },
-  ])('retains manual cancellation for $reason consignments', async ({ savedDraft, consignments }) => {
+  ])('omits the cancellation screen for $reason consignments', async ({ reason, savedDraft, consignments }) => {
     const record = { ...cancelledOrder, palletways_draft: savedDraft, palletways_cancellation: { ...cancellation, consignments } };
-    await open(record);
-    const manual = within(screen.getByRole('region', { name: 'Palletways cancellation' }));
-    expect(manual.getByText(consignments[consignments.length - 1].reference)).toBeVisible();
-    expect(manual.getByRole('button', { name: 'Record cancellation' })).toBeDisabled();
+    await open(record, { state: 'pending', order: record });
+    expectNoManualControls();
     if (!savedDraft?.can_delete) expect(screen.queryByRole('button', { name: 'Delete draft' })).toBeNull();
+    expect(posts()).toEqual(reason === 'missing' ? [draftCheck] : []);
   });
 
-  it('keeps a Palletways deletion blocked when status checks do not grant deletion permission', async () => {
+  it('keeps unverified actions blocked when a check fails, and checks once on the next open', async () => {
     const warning = vi.spyOn(toast, 'warning');
     const success = vi.spyOn(toast, 'success');
     const record = {
       ...pickupOrder(null), palletways_booking_mode: 'confirm', can_book_palletways: true,
       palletways_draft: draft, shipping_metadata: { mode: 'live', shipments: [], selected_delivery_option: { carrier_options: { palletways: {} } } },
     };
-    await open(record);
-    const panel = within(screen.getByRole('region', { name: 'Palletways draft' }));
-    expect(panel.getByRole('alert')).toHaveTextContent('Deletion is unverified');
-    const check = panel.getByRole('button', { name: 'Check status' });
-    for (const [verification, message] of [
-      ['outstanding', /still lists this draft as NOT SENT/],
-      ['missing', /Ask the depot to verify deletion/],
-    ] as const) {
-      const updated = { ...record, palletways_draft: { ...draft, delete_verification: verification } };
-      fetchMock.mockResolvedValueOnce({ state: 'pending', order: updated }).mockResolvedValueOnce(page(updated));
-      fireEvent.click(check);
-      await waitFor(() => expect(panel.getByRole('alert')).toHaveTextContent(message));
-      expect(warning).toHaveBeenLastCalledWith(expect.stringMatching(message));
-      expect(success).not.toHaveBeenCalled();
-      expect(check).toBeEnabled();
-      expect(screen.queryByRole('button', { name: /Delete draft|Confirm and send|Book and send|Create Palletways draft/ })).toBeNull();
-    }
-    const removed = { ...record, palletways_draft: null };
-    fetchMock.mockResolvedValueOnce({ state: 'deleted', order: removed }).mockResolvedValueOnce(page(removed));
-    fireEvent.click(check);
-    expect(await screen.findByRole('button', { name: 'Create Palletways draft' })).toBeEnabled();
-    expect(success).toHaveBeenCalledWith(expect.stringMatching(/draft deleted/));
-    expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toEqual(
-      Array(3).fill(['/admin/orders/1/shipping/palletways/draft', { method: 'POST', body: JSON.stringify({ action: 'check', reference: draft.reference }) }]),
-    );
+    fetchMock.mockResolvedValueOnce(page(record)).mockResolvedValueOnce(record).mockRejectedValueOnce(new Error('offline'));
+    render(<AdminOrders />);
+    fireEvent.click(await screen.findByRole('button', { name: 'View order ORDER-1' }));
+    expect(await screen.findByText('Deletion unverified')).toBeVisible();
+    expectNoManualControls();
+    expect(screen.queryByRole('button', { name: /Delete draft|Confirm and send|Book and send|Create Palletways draft/ })).toBeNull();
+    expect(posts()).toEqual([draftCheck]);
+
+    fetchMock.mockResolvedValueOnce(record).mockResolvedValueOnce(page(record));
+    fireEvent.click(screen.getByRole('button', { name: 'Close order' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5));
+    expect(posts()).toEqual([draftCheck]);
+    const removed = { ...record, palletways_draft: null, palletways_draft_deleted: true };
+    fetchMock.mockResolvedValueOnce(record).mockResolvedValueOnce({ state: 'deleted', order: removed });
+    fireEvent.click(await screen.findByRole('button', { name: 'View order ORDER-1' }));
+    expect(await screen.findByText('Draft deleted')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Create Palletways draft' })).toBeEnabled();
+    expect(warning).not.toHaveBeenCalled();
+    expect(success).not.toHaveBeenCalled();
+    expect(posts()).toEqual([draftCheck, draftCheck]);
+  });
+
+  it('does not repeat a deletion or show the old warning when the follow-up lookup is inconclusive', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const warning = vi.spyOn(toast, 'warning');
+    await open(outstanding);
+    fetchMock.mockResolvedValueOnce({ state: 'pending', order: cancelledOrder })
+      .mockResolvedValueOnce({ state: 'pending', order: cancelledOrder }).mockResolvedValueOnce(page(cancelledOrder));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete draft' }));
+    expect(await screen.findByText('Deletion unverified')).toBeVisible();
+    expectNoManualControls();
+    expect(screen.queryByRole('button', { name: 'Delete draft' })).toBeNull();
+    expect(warning).not.toHaveBeenCalled();
+    expect(posts()).toEqual([
+      [draftEndpoint, { method: 'POST', body: JSON.stringify({ action: 'delete', reference: draft.reference, delete_version: 1 }) }],
+      draftCheck,
+    ]);
+  });
+
+  it('cannot dispatch or create a replacement while a pending dispatch is being checked', async () => {
+    const record = {
+      ...pickupOrder(null), palletways_booking_mode: 'confirm', can_book_palletways: true,
+      palletways_draft: { ...draft, pending_action: 'confirm', delete_verification: null },
+      shipping_metadata: { mode: 'live', shipments: [], selected_delivery_option: { carrier_options: { palletways: {} } } },
+    };
+    let finish!: (result: unknown) => void;
+    const check = new Promise(resolve => { finish = resolve; });
+    await open(record, check);
+    expect(screen.getByText('Dispatch unverified')).toBeVisible();
+    expectNoManualControls();
+    expect(screen.queryByRole('button', { name: /Delete draft|send to depot|Create Palletways draft/i })).toBeNull();
+    fetchMock.mockResolvedValueOnce(record).mockResolvedValueOnce(page(record));
+    fireEvent.click(screen.getByRole('button', { name: 'Close order' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5));
+    finish({ state: 'confirmed', order: { ...record, palletways_draft: null } });
+    await check;
+    expect(screen.queryByRole('heading', { name: 'Order #ORDER-1' })).toBeNull();
+    expect(posts()).toEqual([draftCheck]);
   });
 
   it('opens and closes with current tracking and pickup, and shows the carrier number read-only', async () => {
