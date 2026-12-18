@@ -611,7 +611,31 @@ def smoke_checks(target, release_id, commit, *, timeout=60):
     raise ValueError("QA release failed bounded HTTP verification: " + last_failure)
 
 
+def record_retention(root, outcome_file, outcome, started):
+    """Run under deploy.lock, after success. Maintenance must never trigger rollback."""
+    try:
+        if time.monotonic() - started >= 600:
+            # The deploy client allows 900 seconds, including this maintenance step.
+            outcome["retention"] = {"status": "deferred"}
+        else:
+            helper = require_owned_path(root / "control/retention.py", private=True)
+            spec = importlib.util.spec_from_file_location("qa_retention", helper)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            result = module.archive_old_releases(root, outcome["release"])
+            outcome["retention"] = {"status": "review" if result["skipped"] else "complete", **result}
+        write_json_atomic(outcome_file, outcome)
+    except Exception as error:
+        # Never expose file contents or credentials, even if the journal update failed.
+        outcome["retention"] = {"status": "review", "error_type": type(error).__name__}
+        try:
+            write_json_atomic(outcome_file, outcome)
+        except Exception:
+            pass
+
+
 def deploy(target_file, archive, release_id, commit, digest):
+    started = time.monotonic()
     validate_release_identity(release_id, commit, digest)
     target_file, archive = Path(target_file), Path(archive)
     target = load_target(require_owned_path(target_file, private=True))
@@ -717,7 +741,6 @@ def deploy(target_file, archive, release_id, commit, digest):
             outcome["stage"] = "complete"
             outcome["completed_at"] = datetime.now(timezone.utc).isoformat()
             write_json_atomic(outcome_file, outcome)
-            return outcome
         except Exception as error:
             outcome["status"] = "failed"
             outcome["error_type"] = type(error).__name__
@@ -739,6 +762,9 @@ def deploy(target_file, archive, release_id, commit, digest):
                 outcome["reason"] += "; the outcome file could not be updated"
             raise DeploymentFailure("QA deployment failed during " + outcome["stage"] + ": " + outcome["reason"] + "; no database rollback was performed") from None
 
+        record_retention(root, outcome_file, outcome, started)
+        return outcome
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -754,7 +780,8 @@ def main():
         raise SystemExit(str(error)) from None
     except Exception:
         raise SystemExit("QA deployment preflight failed before staging. Check the pinned target, account/control paths, provision marker, archive location, and prior attempt outcome; no database rollback was performed.")
-    print(json.dumps({"status": outcome["status"], "release": outcome["release"], "commit": outcome["commit"]}))
+    print(json.dumps({"status": outcome["status"], "release": outcome["release"], "commit": outcome["commit"],
+                      "retention": outcome.get("retention")}))
 
 
 if __name__ == "__main__":

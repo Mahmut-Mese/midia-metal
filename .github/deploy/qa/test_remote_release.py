@@ -663,5 +663,30 @@ class StaleQaWorkerTests(unittest.TestCase):
             self.assertEqual(len(closed), 3)
 
 
+class RetentionHookTests(unittest.TestCase):
+    def test_retention_error_cannot_reverse_a_successful_deployment(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            journal = root / "deployment.json"
+            outcome = {"release": "qa-" + COMMIT[:12] + "-1-1", "status": "success", "stage": "complete"}
+            remote.write_json_atomic(journal, outcome)
+            # The optional helper is absent. A warning must leave deployment success intact.
+            remote.record_retention(root, journal, outcome, remote.time.monotonic())
+            saved = remote.read_json(journal)
+            self.assertEqual(saved["status"], "success")
+            self.assertEqual(saved["stage"], "complete")
+            self.assertEqual(saved["retention"]["status"], "review")
+            with patch.object(remote, "write_json_atomic", side_effect=OSError("disk full")):
+                remote.record_retention(root, journal, outcome, remote.time.monotonic())
+            self.assertEqual(outcome["status"], "success")
+
+    def test_slow_deployments_defer_cleanup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            outcome = {"status": "success"}
+            remote.record_retention(root, root / "deployment.json", outcome, remote.time.monotonic() - 601)
+            self.assertEqual(outcome["retention"]["status"], "deferred")
+
+
 if __name__ == "__main__":
     unittest.main()

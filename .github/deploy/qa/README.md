@@ -22,6 +22,8 @@ are independent. This branch starts from Irfan's `content` commit
 8. Atomically switch the common `current` link for PHP and Node; restart
    only the QA runtime. Verify release/commit headers, frontend and database health,
    public pages, CSRF cookie, an image and an available product PDF.
+9. After recording a successful deployment, keep the latest three ready QA
+   releases and compress older releases and finished failed attempts.
 
 Any required CI failure prevents deployment. Workflow concurrency queues up to
 100 runs without cancelling an active deployment; the server also uses a lock.
@@ -64,6 +66,7 @@ Within this domain only, the private `.midia-qa` directory contains:
 control/                 trusted SSH gate, release controller and validators
 incoming/                verified uploaded archives
 releases/<release-id>/   frontend, backend and release manifest
+release-archives/        private compressed QA releases, checksums and receipts
 current -> releases/<release-id>
 backups/                 private QA-only compressed database backups
 shared/
@@ -124,8 +127,34 @@ the pipeline will not treat a partly initialized database as empty.
 If activation health checks fail, the controller restores the previous common
 release link only when the schema remains compatible and the link still points
 to its own candidate. A failed first activation removes only that candidate's
-link. It never reverses database changes automatically. Backups and release
-directories are retained; cleanup is an explicit maintenance action.
+link. It never reverses database changes automatically.
+
+### QA release retention
+
+The trusted controller loads `control/retention.py` only after the deployment
+passes its health checks and records success, while it still holds `deploy.lock`.
+Install that helper privately (0600) with the controller on the QA host.
+Ready releases are ranked by successful completion time and checked against their
+manifests, installed runtimes and shared links. The active release and direct
+rollback must match the two newest ready releases. Fewer than three ready
+releases disables cleanup. Failed deployments never trigger cleanup.
+
+Each archived release gets a private `<release-id>.tar.gz`, a SHA-256 file and a
+`.verified.json` receipt. The controller checks every file, directory and link,
+then checks the published checksum and source tree before removing the inactive
+copy. Shared data stays outside the archive. Keep the directory private (0700)
+because cached configuration may contain secrets. Archives, incoming packages
+and database backups have no automatic expiry.
+
+Look for `retention` in the deployment result. A skipped or deferred cleanup
+leaves the successful deployment active. Check for a running worker, an unfinished
+deployment record or an existing archive before retrying. Never overwrite an
+archive to resolve a conflict. To recover an older build, verify its checksum
+and extract it under `releases/` while holding the deploy lock. Some earlier
+receipts also name a separate dependency archive. Check its SHA-256 and extract
+it under that build's `frontend/`. Verify shared links and schema compatibility
+before activating any recovered build. Failed or interrupted attempts are
+diagnostic copies only.
 
 Inspect the GitHub run, its browser diagnostics, and the private deployment
 outcome to identify the failing stage. Set `QA_DEPLOY_ENABLED=false` to stop new
