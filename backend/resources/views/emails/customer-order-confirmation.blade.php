@@ -86,7 +86,6 @@
                                         @endif
                                         @isset($bankTransferContact)
                                         <p style="color:#333333;font-size:14px;line-height:1.6;margin:16px 0 0;">
-                                            @if($testOnly)<strong>For live orders only</strong><br>@endif
                                             After making your bank transfer, please email or call us and quote order <strong>{{ $order->order_number }}</strong>.
                                             We will confirm your payment and arrange {{ $order->isClickAndCollect() ? 'collection from our workshop' : 'delivery' }}.
                                         </p>
