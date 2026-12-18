@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import CarrierShipments, { carrierDisplayName, shippingStatusLabel } from "@/components/admin/CarrierShipments";
 import DpdPickupControls, { dpdPickupStatus } from "@/components/admin/DpdPickupControls";
 import PalletwaysCancellationPanel from "@/components/admin/PalletwaysCancellationPanel";
-import PalletwaysDraftPanel, { PalletwaysPacking, type DraftAction, type PalletwaysDraft } from "@/components/admin/PalletwaysDraftPanel";
+import PalletwaysDraftPanel, { deletionNotice, PalletwaysPacking, type DraftAction, type PalletwaysDraft } from "@/components/admin/PalletwaysDraftPanel";
 import PalletwaysFuelReview from "@/components/admin/PalletwaysFuelReview";
 import type { CarrierShipment, DpdPickup, PalletwaysCancellation } from "@/types/order";
 
@@ -347,7 +347,8 @@ export default function AdminOrders() {
       else if (result.state === "deleted") toast.success("Palletways draft deleted. Discard any printed labels.");
       else if (result.state === "draft") toast.info("The draft is still outstanding in Pallet Connect.");
       else if (result.state === "missing") toast.warning("Palletways could not find this draft. Check with the depot before rebooking.");
-      else toast.warning("Action awaiting verification. Use Check status before taking further action.");
+      else toast.warning(deletionNotice(result.order.palletways_draft)?.message
+        ?? "Action awaiting verification. Use Check status before taking further action.");
       await loadOrders();
     } catch (error: any) {
       toast.error(error?.message || "Check the draft in Pallet Connect before retrying.");
@@ -482,7 +483,8 @@ export default function AdminOrders() {
   const newPalletwaysBooking = hasPalletways && !palletwaysRecords.length;
   const canRetrievePalletwaysLabels = !simulatedShipping && palletwaysRecords.length > 0;
   const replacePalletwaysLabels = canRetrievePalletwaysLabels && palletwaysRecords.every(row => row.label_path);
-  const needsShippingLabel = (labelledParcelCount < expectedParcelCount || Boolean(viewingOrder?.dpd_ready_warning))
+  const needsShippingLabel = viewingOrder?.palletways_draft?.pending_action !== "delete"
+    && (labelledParcelCount < expectedParcelCount || Boolean(viewingOrder?.dpd_ready_warning))
     && !(palletwaysOnly && canRetrievePalletwaysLabels);
   const bookingWarning = !hasPalletways || !needsShippingLabel ? null
     : !viewingOrder?.can_book_palletways ? "New Palletways bookings require payment and an active delivery order."

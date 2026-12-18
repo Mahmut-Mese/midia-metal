@@ -38,6 +38,8 @@ final class PalletwaysDraft
         return [
             'reference' => $booking['reference'],
             'pending_action' => $pending,
+            'delete_verification' => $pending === 'delete'
+                ? ($missing ? 'missing' : ($booking['delete_verification'] ?? 'unverified')) : null,
             'missing' => $missing,
             'can_confirm' => $enabled && config('services.shipping.carriers.palletways.confirm_bookings', false)
                 && PalletwaysGateway::canBook($order),
@@ -54,7 +56,7 @@ final class PalletwaysDraft
             $draft = $this->check($order, $reference, $action);
             $booking = $order->shipping_metadata['palletways_booking'];
             $id = (string) $booking['shipment_id'];
-            $status = $this->carrier->draftStatus($id, $reference);
+            $status = $this->carrier->draftStatus($id, $reference, $order->order_number);
             if ($action === 'check' || $status['state'] !== 'draft') {
                 return $this->reconcile($order, $status, $actor);
             }
@@ -68,14 +70,23 @@ final class PalletwaysDraft
             $meta = $order->shipping_metadata;
             $meta['palletways_booking']['pending_action'] = $action;
             $meta['palletways_history'][] = $this->event($booking, $action.'_requested', $actor);
+            $requestIndex = array_key_last($meta['palletways_history']);
             $order->update(['shipping_metadata' => $meta]);
 
             try {
-                $this->carrier->changeDraft($id, $action);
-                $meta = $order->refresh()->shipping_metadata;
-                $meta['palletways_booking']['acknowledged'] = true;
-                $order->update(['shipping_metadata' => $meta]);
-                $status = $this->carrier->draftStatus($id, $reference);
+                $receipt = $this->carrier->changeDraft($id, $action);
+            } catch (ShippingQuoteException $exception) {
+                $receipt = ['acknowledged' => false, 'failure' => $exception->reason];
+            }
+            $meta = $order->refresh()->shipping_metadata;
+            $meta['palletways_history'][$requestIndex]['response'] = $receipt;
+            $meta['palletways_booking']['acknowledged'] = $receipt['acknowledged'];
+            $order->update(['shipping_metadata' => $meta]);
+            if (! $receipt['acknowledged']) {
+                return 'pending';
+            }
+            try {
+                $status = $this->carrier->draftStatus($id, $reference, $order->order_number);
             } catch (RuntimeException) {
                 return 'pending';
             }
@@ -124,13 +135,15 @@ final class PalletwaysDraft
         $meta = $order->refresh()->shipping_metadata;
         $booking = $meta['palletways_booking'];
         $state = $status['state'];
-        if ($state === 'missing' && ($booking['pending_action'] ?? '') === 'delete' && ! empty($booking['acknowledged'])) {
-            $state = 'deleted';
-        }
+        // Even a successful delete request plus an empty lookup is inconclusive.
+        // Only a verified deletion of this order can release its booking lock.
         if ($state === 'draft' || $state === 'missing') {
             $missing = $state === 'missing';
-            if ($missing !== ($booking['missing'] ?? false)) {
-                $meta['palletways_booking']['missing'] = $missing;
+            $meta['palletways_booking']['missing'] = $missing;
+            if (($booking['pending_action'] ?? null) === 'delete') {
+                $meta['palletways_booking']['delete_verification'] = $missing ? 'missing' : 'outstanding';
+            }
+            if ($booking !== $meta['palletways_booking']) {
                 $order->update(['shipping_metadata' => $meta]);
             }
 
@@ -140,7 +153,8 @@ final class PalletwaysDraft
         $meta['palletways_history'][] = $this->event($booking, $state, $actor);
         if ($state === 'confirmed') {
             $meta['palletways_booking']['state'] = 'confirmed';
-            unset($meta['palletways_booking']['pending_action'], $meta['palletways_booking']['acknowledged'], $meta['palletways_booking']['missing']);
+            unset($meta['palletways_booking']['pending_action'], $meta['palletways_booking']['acknowledged'],
+                $meta['palletways_booking']['missing'], $meta['palletways_booking']['delete_verification']);
             foreach ($meta['shipments'] as &$record) {
                 if (($record['provider'] ?? '') === 'palletways') {
                     $record['requires_confirmation'] = false;
