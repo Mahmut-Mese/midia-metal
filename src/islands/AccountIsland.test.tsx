@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { apiFetch, ApiError } from '@/lib/api';
 import { $customer, loginCustomer, logoutCustomer, type Customer } from '@/stores/auth';
@@ -17,6 +17,24 @@ beforeEach(() => {
   vi.mocked(apiFetch).mockResolvedValue([]);
 });
 afterEach(() => { cleanup(); logoutCustomer(); vi.unstubAllGlobals(); });
+
+it('labels profile and security inputs and distinguishes billing from shipping fields', () => {
+  render(<AccountIsland />);
+  fireEvent.click(screen.getByRole('button', { name: 'Profile' }));
+  expect(screen.getByLabelText('Full Name *')).toHaveValue(customer.name);
+  expect(screen.getByLabelText('Phone')).toHaveAttribute('autocomplete', 'tel');
+  fireEvent.click(screen.getByRole('button', { name: 'Addresses' }));
+  for (const kind of ['Billing', 'Shipping']) {
+    const address = within(screen.getByRole('group', { name: `${kind} Address` }));
+    for (const label of ['Street Address', 'City', 'Postcode', 'Country']) {
+      expect(address.getByLabelText(label).getAttribute('autocomplete')).toMatch(new RegExp(`^${kind.toLowerCase()} `));
+    }
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Security' }));
+  expect(screen.getByLabelText('Current Password *')).toHaveAttribute('autocomplete', 'current-password');
+  expect(screen.getByLabelText('New Password *')).toHaveAttribute('autocomplete', 'new-password');
+  expect(screen.getByLabelText('Confirm New Password *')).toHaveAttribute('autocomplete', 'new-password');
+});
 
 it.each([
   ['Profile', 'Save Changes', 'name', 'Test Customer', 'Updated Customer'],

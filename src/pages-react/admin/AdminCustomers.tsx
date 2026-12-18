@@ -1,3 +1,4 @@
+import AdminDialog, { AdminDialogTitle } from "@/components/admin/AdminDialog";
 import { useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
@@ -46,6 +47,7 @@ export default function AdminCustomers() {
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
                         <input
                             type="text"
+                            aria-label="Search customers"
                             placeholder="Search customers..."
                             value={search}
                             onChange={(e) => { setSearch(e.target.value); setPage(1); }}
@@ -78,10 +80,10 @@ export default function AdminCustomers() {
                                 <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{customer.orders_count || 0}</td>
                                 <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900 font-bold">£{parseFloat(customer.orders_sum_total || 0).toFixed(2)}</td>
                                 <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                                    <button onClick={() => viewDetails(customer)} className="text-indigo-600 hover:text-indigo-900 mr-4">
+                                    <button aria-label={`View ${customer.name}`} onClick={() => viewDetails(customer)} className="text-indigo-600 hover:text-indigo-900 mr-4">
                                         <Eye className="h-4 w-4" />
                                     </button>
-                                    <button onClick={() => handleDelete(customer.id)} className="text-red-600 hover:text-red-900">
+                                    <button aria-label={`Delete ${customer.name}`} onClick={() => handleDelete(customer.id)} className="text-red-600 hover:text-red-900">
                                         <Trash2 className="h-4 w-4" />
                                     </button>
                                 </td>
@@ -95,15 +97,15 @@ export default function AdminCustomers() {
 
             {/* Customer Details Modal */}
             {selectedCustomer && (
-                <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4">
-                    <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col">
+                <AdminDialog onClose={() => setSelectedCustomer(null)}>
+                    <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[90dvh] overflow-hidden flex flex-col">
                         <div className="flex items-center justify-between p-6 border-b border-gray-100 bg-white">
-                            <h2 className="text-xl font-bold font-sans text-[#10275c]">Customer Details</h2>
-                            <button onClick={() => setSelectedCustomer(null)} className="text-gray-400 hover:text-gray-500">
+                            <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold font-sans text-[#10275c]">Customer Details</AdminDialogTitle>
+                            <button aria-label="Close customer details" onClick={() => setSelectedCustomer(null)} className="text-gray-400 hover:text-gray-500">
                                 <X className="h-6 w-6" />
                             </button>
                         </div>
-                        <div className="p-6 overflow-y-auto space-y-6">
+                        <div className="p-6 overflow-y-auto space-y-6 [overflow-wrap:anywhere]">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
                                 <div><p className="text-gray-500">Full Name</p><p className="font-semibold">{selectedCustomer.name}</p></div>
                                 <div><p className="text-gray-500">Email Address</p><p className="font-semibold">{selectedCustomer.email}</p></div>
@@ -135,7 +137,7 @@ export default function AdminCustomers() {
                             </div>
                         </div>
                     </div>
-                </div>
+                </AdminDialog>
             )}
         </div>
     );

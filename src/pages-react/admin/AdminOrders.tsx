@@ -1,3 +1,4 @@
+import AdminDialog, { AdminDialogTitle } from "@/components/admin/AdminDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch, getResolvedApiUrl } from "@/lib/api";
 import { toast } from "sonner";
@@ -123,7 +124,7 @@ export default function AdminOrders() {
 
   const loadOrders = useCallback(async () => {
     const request = ++requestSequence.current;
-    setLoading(true);
+    // Keep the triggering row mounted during modal refreshes so focus can return to it.
     setLoadError(false);
     const params = new URLSearchParams({ page: String(page) });
     if (searchTerm.trim()) params.set("search", searchTerm.trim());
@@ -567,7 +568,7 @@ export default function AdminOrders() {
             {loading || loadError ? (
               <tr>
                 <td colSpan={7} className="px-6 py-10 text-center text-sm text-gray-500">
-                  {loading ? <span role="status">Loading orders...</span> : <span role="alert">Failed to load orders. <button onClick={() => void loadOrders()} className="underline">Try again</button></span>}
+                  {loading ? <span role="status">Loading orders...</span> : <span role="alert">Failed to load orders. <button onClick={() => { setLoading(true); void loadOrders(); }} className="underline">Try again</button></span>}
                 </td>
               </tr>
             ) : filteredOrders.length === 0 ? (
@@ -645,16 +646,16 @@ export default function AdminOrders() {
       </nav>
 
       {viewingOrder && (
-        <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4 overflow-y-auto">
-          <div role="dialog" aria-modal="true" aria-labelledby="order-dialog-title" className="bg-white rounded-lg shadow-xl w-full max-w-4xl mt-20 md:mt-0 max-h-[90vh] overflow-y-auto flex flex-col">
+        <AdminDialog onClose={() => syncOrderModal(viewingOrder.id, false)}>
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90dvh] overflow-y-auto flex flex-col">
             <div className="flex items-center justify-between p-6 border-b border-gray-100 sticky top-0 bg-white z-10 flex-shrink-0">
-              <h2 id="order-dialog-title" className="text-xl font-bold font-sans text-[#10275c]">Order #{viewingOrder.order_number}</h2>
+              <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold font-sans text-[#10275c]">Order #{viewingOrder.order_number}</AdminDialogTitle>
               <button type="button" aria-label="Close order" onClick={() => syncOrderModal(viewingOrder.id, false)} className="text-gray-400 hover:text-gray-500">
                 <X className="h-6 w-6" />
               </button>
             </div>
 
-            <div className="p-6 space-y-8">
+            <div className="p-4 sm:p-6 space-y-8 [overflow-wrap:anywhere]">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 <div>
                   <h3 className="text-lg font-medium leading-6 text-gray-900 mb-4">Customer Details</h3>
@@ -1052,7 +1053,7 @@ export default function AdminOrders() {
               </div>
             </div>
           </div>
-        </div>
+        </AdminDialog>
       )}
       <Dialog
         open={Boolean(bankRefundRequest)}

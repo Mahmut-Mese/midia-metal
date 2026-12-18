@@ -1,3 +1,4 @@
+import AdminDialog, { AdminDialogTitle } from "@/components/admin/AdminDialog";
 import { useState, useEffect } from "react";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
@@ -83,6 +84,7 @@ export default function AdminCoupons() {
             <div className="flex flex-col lg:flex-row gap-4 mb-4">
                 <input
                     type="text"
+                    aria-label="Search coupons"
                     placeholder="Search coupons..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
@@ -134,44 +136,44 @@ export default function AdminCoupons() {
 
             {/* Form Modal */}
             {showForm && (
-                <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4">
-                    <div className="bg-white rounded-lg shadow-xl w-full max-w-lg">
+                <AdminDialog onClose={() => setShowForm(false)}>
+                    <div className="bg-white rounded-lg shadow-xl w-full max-w-lg max-h-[90dvh] overflow-y-auto">
                         <div className="flex items-center justify-between p-6 border-b">
-                            <h2 className="text-xl font-bold text-[#10275c]">{editing ? "Edit Coupon" : "New Coupon"}</h2>
+                            <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold text-[#10275c]">{editing ? "Edit Coupon" : "New Coupon"}</AdminDialogTitle>
                             <button onClick={() => setShowForm(false)} aria-label="Close coupon form"><X className="h-6 w-6 text-gray-400" /></button>
                         </div>
                         <form onSubmit={handleSave} className="p-6 space-y-4">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Code *</label>
-                                    <input required value={form.code} onChange={e => setForm({ ...form, code: e.target.value.toUpperCase() })}
+                                    <label htmlFor="coupon-code" className="block text-sm font-medium text-gray-700 mb-1">Code *</label>
+                                    <input id="coupon-code" required value={form.code} onChange={e => setForm({ ...form, code: e.target.value.toUpperCase() })}
                                         className="border rounded px-3 py-2 text-sm w-full font-mono" placeholder="SAVE10" />
                                 </div>
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Type *</label>
-                                    <select value={form.type} onChange={e => setForm({ ...form, type: e.target.value })} className="border rounded px-3 py-2 text-sm w-full">
+                                    <label htmlFor="coupon-type" className="block text-sm font-medium text-gray-700 mb-1">Type *</label>
+                                    <select id="coupon-type" value={form.type} onChange={e => setForm({ ...form, type: e.target.value })} className="border rounded px-3 py-2 text-sm w-full">
                                         <option value="percentage">Percentage (%)</option>
                                         <option value="fixed">Fixed Amount (£)</option>
                                     </select>
                                 </div>
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Value *</label>
-                                    <input required type="number" step="0.01" min="0" max={form.type === "percentage" ? 100 : undefined} value={form.value} onChange={e => setForm({ ...form, value: e.target.value })}
+                                    <label htmlFor="coupon-value" className="block text-sm font-medium text-gray-700 mb-1">Value *</label>
+                                    <input id="coupon-value" required type="number" step="0.01" min="0" max={form.type === "percentage" ? 100 : undefined} value={form.value} onChange={e => setForm({ ...form, value: e.target.value })}
                                         className="border rounded px-3 py-2 text-sm w-full" placeholder={form.type === "percentage" ? "10" : "15.00"} />
                                 </div>
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Min Order (£)</label>
-                                    <input type="number" step="0.01" min="0" value={form.min_order_amount} onChange={e => setForm({ ...form, min_order_amount: e.target.value })}
+                                    <label htmlFor="coupon-min-order" className="block text-sm font-medium text-gray-700 mb-1">Min Order (£)</label>
+                                    <input id="coupon-min-order" type="number" step="0.01" min="0" value={form.min_order_amount} onChange={e => setForm({ ...form, min_order_amount: e.target.value })}
                                         className="border rounded px-3 py-2 text-sm w-full" placeholder="0" />
                                 </div>
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Max Uses</label>
-                                    <input type="number" min="1" value={form.max_uses} onChange={e => setForm({ ...form, max_uses: e.target.value })}
+                                    <label htmlFor="coupon-max-uses" className="block text-sm font-medium text-gray-700 mb-1">Max Uses</label>
+                                    <input id="coupon-max-uses" type="number" min="1" value={form.max_uses} onChange={e => setForm({ ...form, max_uses: e.target.value })}
                                         className="border rounded px-3 py-2 text-sm w-full" placeholder="Unlimited" />
                                 </div>
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Expires At</label>
-                                    <input type="date" value={form.expires_at} onChange={e => setForm({ ...form, expires_at: e.target.value })}
+                                    <label htmlFor="coupon-expires-at" className="block text-sm font-medium text-gray-700 mb-1">Expires At</label>
+                                    <input id="coupon-expires-at" type="date" value={form.expires_at} onChange={e => setForm({ ...form, expires_at: e.target.value })}
                                         className="border rounded px-3 py-2 text-sm w-full" />
                                 </div>
                             </div>
@@ -185,7 +187,7 @@ export default function AdminCoupons() {
                             </div>
                         </form>
                     </div>
-                </div>
+                </AdminDialog>
             )}
         </div>
     );

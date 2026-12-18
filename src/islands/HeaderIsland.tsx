@@ -28,6 +28,7 @@ export default function HeaderIsland({ initialSettings }: HeaderIslandProps) {
   const [isHydrated, setIsHydrated] = useState(false);
 
   const [mobileOpen, setMobileOpen] = useState(false);
+  const mobileToggle = useRef<HTMLButtonElement>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isInfoSidebarOpen, setIsInfoSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -41,6 +42,23 @@ export default function HeaderIsland({ initialSettings }: HeaderIslandProps) {
   useEffect(() => {
     setIsHydrated(true);
   }, []);
+
+  useEffect(() => {
+    if (!mobileOpen) return undefined;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setMobileOpen(false);
+      mobileToggle.current?.focus();
+    };
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const closeMenu = () => setMobileOpen(false);
+    document.addEventListener('keydown', dismiss);
+    desktop.addEventListener('change', closeMenu);
+    return () => {
+      document.removeEventListener('keydown', dismiss);
+      desktop.removeEventListener('change', closeMenu);
+    };
+  }, [mobileOpen]);
 
   const t = (key: string, def: string) => settings[key] || def;
 
@@ -137,7 +155,7 @@ export default function HeaderIsland({ initialSettings }: HeaderIslandProps) {
           </a>
           <button
             className="text-primary hover:text-orange transition-colors"
-            onClick={() => setIsSearchOpen(!isSearchOpen)}
+            onClick={() => { setMobileOpen(false); setIsSearchOpen(!isSearchOpen); }}
             aria-label={isSearchOpen ? 'Close search' : 'Open search'}
           >
             <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-[18px] h-[18px]"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
@@ -149,7 +167,9 @@ export default function HeaderIsland({ initialSettings }: HeaderIslandProps) {
           >
             <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-[18px] h-[18px]"><rect width="7" height="7" x="3" y="3" rx="1" /><rect width="7" height="7" x="14" y="3" rx="1" /><rect width="7" height="7" x="14" y="14" rx="1" /><rect width="7" height="7" x="3" y="14" rx="1" /></svg>
           </button>
-          <button className="lg:hidden text-primary" onClick={() => setMobileOpen(!mobileOpen)} aria-label={mobileOpen ? 'Close mobile menu' : 'Open mobile menu'}>
+          <button ref={mobileToggle} className="lg:hidden text-primary" onClick={() => setMobileOpen(!mobileOpen)}
+            aria-label={mobileOpen ? 'Close mobile menu' : 'Open mobile menu'} aria-expanded={mobileOpen}
+            aria-controls={mobileOpen ? 'mobile-navigation' : undefined}>
             {mobileOpen ? (
               <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
             ) : (
@@ -188,7 +208,7 @@ export default function HeaderIsland({ initialSettings }: HeaderIslandProps) {
 
       {/* Mobile Nav */}
       {mobileOpen && (
-        <nav className="lg:hidden absolute top-full left-0 right-0 bg-white border-b border-border shadow-lg flex flex-col">
+        <nav id="mobile-navigation" className="lg:hidden absolute top-full left-0 right-0 max-h-[calc(100dvh-4rem)] overflow-y-auto bg-white border-b border-border shadow-lg flex flex-col">
           {navItems.map((item) => (
             <a
               key={item.path}

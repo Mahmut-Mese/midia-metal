@@ -1,3 +1,4 @@
+import AdminDialog, { AdminDialogTitle } from "@/components/admin/AdminDialog";
 import { priceRangeError } from "@/lib/price-filter";
 import { useState, useEffect, useRef } from "react";
 import { apiFetch } from "@/lib/api";
@@ -1386,6 +1387,7 @@ export default function AdminProducts() {
             <div className="flex flex-col lg:flex-row gap-4 mb-4">
                 <input
                     type="text"
+                    aria-label="Search products"
                     placeholder="Search products..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
@@ -1393,6 +1395,7 @@ export default function AdminProducts() {
                 />
                 <div className="flex flex-col sm:flex-row gap-4 w-full lg:w-auto">
                     <select
+                        aria-label="Filter by category"
                         value={categoryFilter}
                         onChange={(e) => setCategoryFilter(e.target.value)}
                         className="h-10 px-4 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary text-sm bg-white flex-1 sm:flex-none"
@@ -1503,19 +1506,19 @@ export default function AdminProducts() {
             {/* Editing Modal */}
             {
                 isEditing && (
-                    <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4 overflow-y-auto">
-                        <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl mt-20 md:mt-0 max-h-[90vh] overflow-y-auto">
+                    <AdminDialog onClose={() => setIsEditing(false)}>
+                        <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90dvh] overflow-y-auto">
                             <div className="flex items-center justify-between p-6 border-b border-gray-100 sticky top-0 bg-white z-10">
-                                <h2 className="text-xl font-bold font-sans text-[#10275c]">{currentProduct.id ? "Edit Product" : "New Product"}</h2>
-                                <button type="button" onClick={() => setIsEditing(false)} className="text-gray-400 hover:text-gray-500">
+                                <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold font-sans text-[#10275c]">{currentProduct.id ? "Edit Product" : "New Product"}</AdminDialogTitle>
+                                <button aria-label="Close product editor" type="button" onClick={() => setIsEditing(false)} className="text-gray-400 hover:text-gray-500">
                                     <X className="h-6 w-6" />
                                 </button>
                             </div>
                             <form onSubmit={handleSave} className="p-6 space-y-4">
                                 <div className="grid grid-cols-2 gap-4">
                                     <div className="col-span-2">
-                                        <label className="block text-sm font-medium text-gray-700">Name</label>
-                                        <input
+                                        <label htmlFor="product-name" className="block text-sm font-medium text-gray-700">Name</label>
+                                        <input id="product-name"
                                             type="text"
                                             required
                                             value={currentProduct.name}
@@ -1524,8 +1527,8 @@ export default function AdminProducts() {
                                         />
                                     </div>
                                     <div className="col-span-2 sm:col-span-1">
-                                        <label className="block text-sm font-medium text-gray-700">Product Code (Optional)</label>
-                                        <input
+                                        <label htmlFor="product-code" className="block text-sm font-medium text-gray-700">Product Code (Optional)</label>
+                                        <input id="product-code"
                                             type="text"
                                             maxLength={100}
                                             value={currentProduct.product_code || ""}
@@ -1575,8 +1578,8 @@ export default function AdminProducts() {
                                         {derivedPrice !== null && <p id="product-price-help" className="mt-2 text-sm text-gray-600">The starting price is calculated from the lowest variant price. Edit prices in the variant rows below.</p>}
                                     </div>
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-700">Old Price (Optional)</label>
-                                        <input
+                                        <label htmlFor="product-old-price" className="block text-sm font-medium text-gray-700">Old Price (Optional)</label>
+                                        <input id="product-old-price"
                                             type="text"
                                             value={currentProduct.old_price || ""}
                                             disabled={Boolean(currentProduct.price_on_request)}
@@ -1649,8 +1652,8 @@ export default function AdminProducts() {
                                     <ProductSearchFields product={currentProduct} siteName={settings.site_name || DEFAULT_SITE_NAME}
                                         onChange={(field, value) => setCurrentProduct({ ...currentProduct, [field]: value })} />
                                     <div className="col-span-2 sm:col-span-1">
-                                        <label className="block text-sm font-medium text-gray-700">Category</label>
-                                        <select
+                                        <label htmlFor="product-category" className="block text-sm font-medium text-gray-700">Category</label>
+                                        <select id="product-category"
                                             value={currentProduct.product_category_id || ""}
                                             onChange={(e) => setCurrentProduct({ ...currentProduct, product_category_id: e.target.value })}
                                             className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2 border bg-white"
@@ -1662,8 +1665,8 @@ export default function AdminProducts() {
                                         </select>
                                     </div>
                                     <div className="col-span-2 sm:col-span-1">
-                                        <label className="block text-sm font-medium text-gray-700">Badge (Optional)</label>
-                                        <input
+                                        <label htmlFor="product-badge" className="block text-sm font-medium text-gray-700">Badge (Optional)</label>
+                                        <input id="product-badge"
                                             type="text"
                                             value={currentProduct.badge || ""}
                                             onChange={(e) => setCurrentProduct({ ...currentProduct, badge: e.target.value })}
@@ -1672,8 +1675,8 @@ export default function AdminProducts() {
                                         />
                                     </div>
                                     <div className="col-span-2">
-                                        <label className="block text-sm font-medium text-gray-700">Tags (Comma separated)</label>
-                                        <input
+                                        <label htmlFor="product-tags" className="block text-sm font-medium text-gray-700">Tags (Comma separated)</label>
+                                        <input id="product-tags"
                                             type="text"
                                             value={tagsInput}
                                             onChange={(e) => setTagsInput(e.target.value)}
@@ -1862,8 +1865,8 @@ export default function AdminProducts() {
                                                     Selection table works only with combination pricing.
                                                 </div>
                                                                 <div className="hidden">
-                                                                    <label className="block text-sm font-medium text-gray-700">Tab Group Source</label>
-                                                                    <select
+                                                                    <label htmlFor="product-tab-group-source" className="block text-sm font-medium text-gray-700">Tab Group Source</label>
+                                                                    <select id="product-tab-group-source"
                                                                         value={selectionTableConfig.tab_option}
                                                                         onChange={(event) => updateSelectionTableConfig({
                                                                             tab_option: event.target.value,
@@ -1881,8 +1884,8 @@ export default function AdminProducts() {
                                                                     </p>
                                                                 </div>
                                                 <div>
-                                                    <label className="block text-sm font-medium text-gray-700">Default Tab</label>
-                                                    <select
+                                                    <label htmlFor="product-default-tab" className="block text-sm font-medium text-gray-700">Default Tab</label>
+                                                    <select id="product-default-tab"
                                                         value={selectionTableConfig.default_tab}
                                                         onChange={(event) => updateSelectionTableConfig({ default_tab: event.target.value })}
                                                         className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2 border bg-white"
@@ -2368,7 +2371,7 @@ export default function AdminProducts() {
                                 </div>
                             </form>
                         </div>
-                    </div>
+                    </AdminDialog>
                 )
             }
         </div >

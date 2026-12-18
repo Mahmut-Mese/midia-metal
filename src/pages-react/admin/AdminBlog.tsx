@@ -1,7 +1,9 @@
+import AdminDialog, { AdminDialogTitle } from "@/components/admin/AdminDialog";
 import { useState, useEffect } from "react";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { Plus, Edit2, Trash2, X } from "lucide-react";
+import { normalizeMediaUrl } from "@/lib/media";
 import ImageUpload from "@/components/admin/ImageUpload";
 import VideoEditor from "@/components/admin/VideoEditor";
 import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
@@ -123,6 +125,7 @@ export default function AdminBlog() {
             <div className="flex flex-col lg:flex-row gap-4 mb-4">
                 <input
                     type="text"
+                    aria-label="Search posts"
                     placeholder="Search posts..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
@@ -130,6 +133,7 @@ export default function AdminBlog() {
                 />
                 <div className="flex flex-col sm:flex-row gap-4 w-full lg:w-auto">
                     <select
+                        aria-label="Filter by category"
                         value={categoryFilter}
                         onChange={(e) => setCategoryFilter(e.target.value)}
                         className="h-10 px-4 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary text-sm bg-white flex-1 sm:flex-none"
@@ -163,7 +167,7 @@ export default function AdminBlog() {
                                     <td className="px-6 py-4 whitespace-nowrap">
                                         <div className="flex items-center">
                                             <div className="h-10 w-10 flex-shrink-0">
-                                                {post.image ? <img className="h-10 w-10 rounded object-cover" src={post.image} alt="" /> : <div className="h-10 w-10 bg-gray-200 rounded"></div>}
+                                                {post.image ? <img className="h-10 w-10 rounded object-cover" src={normalizeMediaUrl(post.image)} alt="" /> : <div className="h-10 w-10 bg-gray-200 rounded"></div>}
                                             </div>
                                             <div className="ml-4">
                                                 <div className="text-sm font-medium text-orange">{post.title}</div>
@@ -181,7 +185,7 @@ export default function AdminBlog() {
                                         <button aria-label={`Edit ${post.title}`} onClick={() => openEdit(post)} className="text-indigo-600 hover:text-indigo-900 mr-4">
                                             <Edit2 className="h-4 w-4" />
                                         </button>
-                                        <button onClick={() => handleDelete(post.id)} className="text-red-600 hover:text-red-900">
+                                        <button aria-label={`Delete ${post.title}`} onClick={() => handleDelete(post.id)} className="text-red-600 hover:text-red-900">
                                             <Trash2 className="h-4 w-4" />
                                         </button>
                                     </td>
@@ -194,11 +198,11 @@ export default function AdminBlog() {
 
             {/* Editing Modal */}
             {isEditing && (
-                <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4 overflow-y-auto">
-                    <div className="bg-white rounded-lg shadow-xl w-full max-w-3xl mt-20 md:mt-0 max-h-[90vh] overflow-y-auto flex flex-col">
+                <AdminDialog onClose={() => setIsEditing(false)}>
+                    <div className="bg-white rounded-lg shadow-xl w-full max-w-3xl max-h-[90dvh] overflow-y-auto flex flex-col">
                         <div className="flex items-center justify-between p-6 border-b border-gray-100 sticky top-0 bg-white z-10 flex-shrink-0">
-                            <h2 className="text-xl font-bold font-sans text-[#10275c]">{currentPost.id ? "Edit Post" : "New Post"}</h2>
-                            <button onClick={() => setIsEditing(false)} className="text-gray-400 hover:text-gray-500">
+                            <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold font-sans text-[#10275c]">{currentPost.id ? "Edit Post" : "New Post"}</AdminDialogTitle>
+                            <button aria-label="Close post editor" onClick={() => setIsEditing(false)} className="text-gray-400 hover:text-gray-500">
                                 <X className="h-6 w-6" />
                             </button>
                         </div>
@@ -206,8 +210,8 @@ export default function AdminBlog() {
                             <div className="p-6 space-y-4 flex-1">
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     <div className="col-span-2">
-                                        <label className="block text-sm font-medium text-gray-700">Title</label>
-                                        <input
+                                        <label htmlFor="post-title" className="block text-sm font-medium text-gray-700">Title</label>
+                                        <input id="post-title"
                                             type="text"
                                             aria-label="Title"
                                             required
@@ -217,8 +221,8 @@ export default function AdminBlog() {
                                         />
                                     </div>
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-700">Category</label>
-                                        <input
+                                        <label htmlFor="post-category" className="block text-sm font-medium text-gray-700">Category</label>
+                                        <input id="post-category"
                                             type="text"
                                             value={currentPost.category || ""}
                                             onChange={(e) => setCurrentPost({ ...currentPost, category: e.target.value })}
@@ -226,8 +230,8 @@ export default function AdminBlog() {
                                         />
                                     </div>
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-700">Author</label>
-                                        <input
+                                        <label htmlFor="post-author" className="block text-sm font-medium text-gray-700">Author</label>
+                                        <input id="post-author"
                                             type="text"
                                             value={currentPost.author || ""}
                                             onChange={(e) => setCurrentPost({ ...currentPost, author: e.target.value })}
@@ -257,8 +261,8 @@ export default function AdminBlog() {
                                         />
                                     </div>
                                     <div className="col-span-2">
-                                        <label className="block text-sm font-medium text-gray-700">Excerpt</label>
-                                        <textarea
+                                        <label htmlFor="post-excerpt" className="block text-sm font-medium text-gray-700">Excerpt</label>
+                                        <textarea id="post-excerpt"
                                             rows={2}
                                             value={currentPost.excerpt || ""}
                                             onChange={(e) => setCurrentPost({ ...currentPost, excerpt: e.target.value })}
@@ -310,7 +314,7 @@ export default function AdminBlog() {
                             </div>
                         </form>
                     </div>
-                </div>
+                </AdminDialog>
             )}
         </div>
     );

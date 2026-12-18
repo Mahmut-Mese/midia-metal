@@ -1,3 +1,4 @@
+import AdminDialog, { AdminDialogTitle } from "@/components/admin/AdminDialog";
 import { useState, useEffect } from "react";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
@@ -44,9 +45,16 @@ export default function AdminQuotes() {
         try {
             const updated = await apiFetch(`/admin/quotes/${id}`, { method: "PUT", body: JSON.stringify(data) });
             setQuotes((prev) => prev.map((q) => (q.id === id ? updated : q)));
-            if (viewing?.id === id) setViewing(updated);
+            // The editor already has the new value. A delayed response must not
+            // reopen a closed quote or overwrite the next field being edited.
             toast.success("Quote updated");
         } catch { toast.error("Failed to update"); }
+    };
+
+    const closeQuote = () => {
+        // Escape should trigger the same save-on-blur as clicking Close.
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        setViewing(null);
     };
 
     const handleDelete = async (id: number) => {
@@ -72,7 +80,7 @@ export default function AdminQuotes() {
             });
             const updated = await apiFetch(`/admin/quotes/${id}/send-response`, { method: "POST" });
             setQuotes((prev) => prev.map((q) => (q.id === id ? updated : q)));
-            setViewing(updated);
+            setViewing((current: any) => current?.id === id ? updated : current);
             toast.success("Quote response email sent");
         } catch (error: any) {
             toast.error(error.message || "Failed to send quote response");
@@ -101,12 +109,14 @@ export default function AdminQuotes() {
             <div className="flex flex-col lg:flex-row gap-4 mb-4">
                 <input
                     type="text"
+                    aria-label="Search quotes"
                     placeholder="Search quotes..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                     className="h-10 px-4 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary w-full lg:w-80 text-sm"
                 />
                 <select
+                    aria-label="Filter by status"
                     value={statusFilter}
                     onChange={(e) => setStatusFilter(e.target.value)}
                     className="h-10 px-4 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary text-sm bg-white w-full lg:w-48"
@@ -144,8 +154,8 @@ export default function AdminQuotes() {
                                         <span className={`px-2 py-1 text-xs font-semibold rounded-full ${sc.color}`}>{sc.label}</span>
                                     </td>
                                     <td className="px-6 py-4 text-right text-sm font-medium flex gap-2 justify-end">
-                                        <button onClick={() => setViewing(q)} className="text-indigo-600 hover:text-indigo-900"><Eye className="h-4 w-4" /></button>
-                                        <button onClick={() => handleDelete(q.id)} className="text-red-500 hover:text-red-700"><Trash2 className="h-4 w-4" /></button>
+                                        <button aria-label={`View quote from ${q.name}`} onClick={() => setViewing(q)} className="text-indigo-600 hover:text-indigo-900"><Eye className="h-4 w-4" /></button>
+                                        <button aria-label={`Delete quote from ${q.name}`} onClick={() => handleDelete(q.id)} className="text-red-500 hover:text-red-700"><Trash2 className="h-4 w-4" /></button>
                                     </td>
                                 </tr>
                             );
@@ -159,13 +169,13 @@ export default function AdminQuotes() {
 
             {/* Detail Modal */}
             {viewing && (
-                <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4">
-                    <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] overflow-y-auto">
+                <AdminDialog onClose={closeQuote}>
+                    <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90dvh] overflow-y-auto">
                         <div className="flex items-center justify-between p-6 border-b sticky top-0 bg-white z-10">
-                            <h2 className="text-xl font-bold text-[#10275c]">Quote from {viewing.name}</h2>
-                            <button onClick={() => setViewing(null)}><X className="h-6 w-6 text-gray-400" /></button>
+                            <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold text-[#10275c]">Quote from {viewing.name}</AdminDialogTitle>
+                            <button aria-label="Close quote" onClick={closeQuote}><X className="h-6 w-6 text-gray-400" /></button>
                         </div>
-                        <div className="p-6 space-y-6">
+                        <div className="p-4 sm:p-6 space-y-6 [overflow-wrap:anywhere]">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
                                 <div><span className="font-medium text-gray-500">Email:</span><p>{viewing.email}</p></div>
                                 <div><span className="font-medium text-gray-500">Phone:</span><p>{viewing.phone || "—"}</p></div>
@@ -210,8 +220,8 @@ export default function AdminQuotes() {
                                 </div>
                             )}
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">Update Status</label>
-                                <select
+                                <label htmlFor="quote-update-status" className="block text-sm font-medium text-gray-700 mb-1">Update Status</label>
+                                <select id="quote-update-status"
                                     value={viewing.status}
                                     onChange={(e) => {
                                         setViewing({ ...viewing, status: e.target.value });
@@ -225,8 +235,8 @@ export default function AdminQuotes() {
                                 </select>
                             </div>
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">Valid Until</label>
-                                <input
+                                <label htmlFor="quote-valid-until" className="block text-sm font-medium text-gray-700 mb-1">Valid Until</label>
+                                <input id="quote-valid-until"
                                     type="date"
                                     value={viewing.quoted_valid_until ? String(viewing.quoted_valid_until).slice(0, 10) : ""}
                                     onChange={(e) => setViewing({ ...viewing, quoted_valid_until: e.target.value })}
@@ -235,8 +245,8 @@ export default function AdminQuotes() {
                                 />
                             </div>
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">Customer Response</label>
-                                <textarea
+                                <label htmlFor="quote-customer-response" className="block text-sm font-medium text-gray-700 mb-1">Customer Response</label>
+                                <textarea id="quote-customer-response"
                                     rows={4}
                                     value={viewing.response_message ?? ""}
                                     onChange={(e) => setViewing({ ...viewing, response_message: e.target.value })}
@@ -257,7 +267,7 @@ export default function AdminQuotes() {
                             </div>
                         </div>
                     </div>
-                </div>
+                </AdminDialog>
             )}
         </div>
     );

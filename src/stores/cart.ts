@@ -287,7 +287,9 @@ export function addToCart(product: AddToCartProduct, quantity: number = 1) {
 }
 
 export function removeFromCart(id: number | string) {
-  $cart.set($cart.get().filter((item) => item.id !== id));
+  const remaining = $cart.get().filter((item) => item.id !== id);
+  if (remaining.length === 0) clearCart();
+  else $cart.set(remaining);
 }
 
 export function updateQuantity(id: number | string, qty: number) {

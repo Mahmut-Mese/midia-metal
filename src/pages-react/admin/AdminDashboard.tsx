@@ -120,7 +120,7 @@ export default function AdminDashboard() {
                 })}
             </div>
 
-            <div className="grid gap-6 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
                 {/* Recent Orders */}
                 <div className="rounded-lg bg-white shadow">
                     <div className="border-b border-gray-200 px-4 py-5 sm:px-6">
@@ -131,7 +131,7 @@ export default function AdminDashboard() {
                             <li className="py-4 text-sm text-gray-500">No recent orders found.</li>
                         ) : (
                             data.recent_orders?.map((order: any) => (
-                                <li key={order.id} className="flex justify-between gap-x-6 py-5">
+                                <li key={order.id} className="flex flex-col justify-between gap-2 py-5 sm:flex-row sm:gap-x-6 [overflow-wrap:anywhere]">
                                     <div className="flex min-w-0 gap-x-4">
                                         <div className="min-w-0 flex-auto">
                                             <p className="text-sm font-semibold leading-6 text-gray-900">
@@ -140,9 +140,9 @@ export default function AdminDashboard() {
                                             <p className="mt-1 truncate text-xs leading-5 text-gray-500">£{order.total}</p>
                                         </div>
                                     </div>
-                                    <div className="flex flex-col items-end">
-                                        <p className="text-sm leading-6 text-gray-900 capitalize">{order.status}</p>
-                                        <p className="mt-1 text-xs leading-5 text-gray-500">
+                                    <div className="flex items-center justify-between gap-x-2 sm:flex-col sm:items-end">
+                                        <p className="text-sm leading-6 text-gray-900 capitalize">{order.status?.replaceAll("_", " ")}</p>
+                                        <p className="mt-1 shrink-0 whitespace-nowrap text-xs leading-5 text-gray-500">
                                             {new Date(order.created_at).toLocaleDateString()}
                                         </p>
                                     </div>
@@ -162,18 +162,16 @@ export default function AdminDashboard() {
                             <li className="py-4 text-sm text-gray-500">No recent messages found.</li>
                         ) : (
                             data.recent_messages?.map((msg: any) => (
-                                <li key={msg.id} className="flex justify-between gap-x-6 py-5">
+                                <li key={msg.id} className="flex flex-col justify-between gap-2 py-5 sm:flex-row sm:gap-x-4 [overflow-wrap:anywhere]">
                                     <div className="min-w-0 flex-auto">
-                                        <p className="text-sm font-semibold leading-6 text-gray-900">
-                                            {msg.name} {!msg.read && <span className="inline-block w-2 h-2 ml-1 bg-[#eb5c10] rounded-full"></span>}
+                                        <p className="flex items-center gap-2 text-sm font-semibold leading-6 text-gray-900">
+                                            {msg.name} {!msg.read && <span className="h-2 w-2 shrink-0 bg-[#eb5c10] rounded-full" role="img" aria-label="Unread"></span>}
                                         </p>
                                         <p className="mt-1 truncate text-xs leading-5 text-gray-500">{msg.subject || msg.email}</p>
                                     </div>
-                                    <div className="flex flex-col items-end">
-                                        <p className="mt-1 text-xs leading-5 text-gray-500">
-                                            {new Date(msg.created_at).toLocaleDateString()}
-                                        </p>
-                                    </div>
+                                    <p className="shrink-0 whitespace-nowrap text-xs leading-5 text-gray-500 sm:mt-1">
+                                        {new Date(msg.created_at).toLocaleDateString()}
+                                    </p>
                                 </li>
                             ))
                         )}

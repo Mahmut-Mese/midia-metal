@@ -56,9 +56,9 @@ const savedPayload = (endpoint: string, method: string) => {
 
 describe.each(editors)('Videos in the $name editor', ({ Component, add, save, endpoint, image, content }) => {
   it('adds a video and its title to a new record without changing its text or main image', async () => {
-    const { container } = render(<Component />);
+    render(<Component />);
     fireEvent.click(await screen.findByRole('button', { name: add }));
-    fireEvent.change(container.querySelector('form input[required]')!, { target: { value: 'New installation' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'New installation' } });
     fireEvent.change(screen.getByLabelText(image), { target: { value: '/images/installation.webp' } });
     fireEvent.change(screen.getByLabelText(content), { target: { value: '<p>Installation details</p>' } });
     fireEvent.change(screen.getByLabelText('Video URL'), { target: { value: 'https://youtu.be/dQw4w9WgXcQ' } });
@@ -118,9 +118,9 @@ describe.each(editors)('Videos in the $name editor', ({ Component, add, save, en
   it('waits for a video upload before allowing the record to be saved', async () => {
     let finishUpload!: (value: { url: string }) => void;
     state.upload = new Promise(resolve => { finishUpload = resolve; });
-    const { container } = render(<Component />);
+    render(<Component />);
     fireEvent.click(await screen.findByRole('button', { name: add }));
-    fireEvent.change(container.querySelector('form input[required]')!, { target: { value: 'Uploaded installation' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Uploaded installation' } });
     fireEvent.change(screen.getByLabelText(image), { target: { value: '/images/installation.webp' } });
     fireEvent.change(screen.getByLabelText('Upload video file'), { target: { files: [new File(['video'], 'installation.mp4', { type: 'video/mp4' })] } });
     await waitFor(() => expect(screen.getByRole('button', { name: save })).toBeDisabled());
@@ -137,7 +137,7 @@ describe.each(editors)('Videos in the $name editor', ({ Component, add, save, en
   it('does not attach a cancelled upload to a different draft or leave saving disabled', async () => {
     let finishUpload!: (value: { url: string }) => void;
     state.upload = new Promise(resolve => { finishUpload = resolve; });
-    const { container } = render(<Component />);
+    render(<Component />);
     fireEvent.click(await screen.findByRole('button', { name: add }));
     fireEvent.change(screen.getByLabelText('Upload video file'), { target: { files: [new File(['video'], 'cancelled.mp4', { type: 'video/mp4' })] } });
     await waitFor(() => expect(screen.getByRole('button', { name: save })).toBeDisabled());
@@ -145,7 +145,7 @@ describe.each(editors)('Videos in the $name editor', ({ Component, add, save, en
 
     fireEvent.click(screen.getByRole('button', { name: add }));
     expect(screen.getByRole('button', { name: save })).toBeEnabled();
-    fireEvent.change(container.querySelector('form input[required]')!, { target: { value: 'Different draft' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Different draft' } });
     fireEvent.change(screen.getByLabelText(image), { target: { value: '/images/different.webp' } });
     await act(async () => { finishUpload({ url: '/storage/uploads/cancelled.mp4' }); });
     expect(screen.queryByLabelText('Video 1 title')).not.toBeInTheDocument();

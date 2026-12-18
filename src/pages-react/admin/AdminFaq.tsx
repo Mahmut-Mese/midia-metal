@@ -1,3 +1,4 @@
+import AdminDialog, { AdminDialogTitle } from "@/components/admin/AdminDialog";
 import { useState, useEffect } from "react";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
@@ -98,6 +99,7 @@ export default function AdminFaq() {
             <div className="flex flex-col lg:flex-row gap-4 mb-4">
                 <input
                     type="text"
+                    aria-label="Search FAQs"
                     placeholder="Search FAQs..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
@@ -135,10 +137,10 @@ export default function AdminFaq() {
                                         </span>
                                     </td>
                                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                                        <button onClick={() => openEdit(faq)} className="text-indigo-600 hover:text-indigo-900 mr-4">
+                                        <button aria-label={`Edit ${faq.question}`} onClick={() => openEdit(faq)} className="text-indigo-600 hover:text-indigo-900 mr-4">
                                             <Edit2 className="h-4 w-4" />
                                         </button>
-                                        <button onClick={() => handleDelete(faq.id)} className="text-red-600 hover:text-red-900">
+                                        <button aria-label={`Delete ${faq.question}`} onClick={() => handleDelete(faq.id)} className="text-red-600 hover:text-red-900">
                                             <Trash2 className="h-4 w-4" />
                                         </button>
                                     </td>
@@ -150,19 +152,19 @@ export default function AdminFaq() {
             </div>
 
             {isEditing && (
-                <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4 overflow-y-auto">
-                    <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl mt-20 md:mt-0 max-h-[90vh] overflow-y-auto">
+                <AdminDialog onClose={() => setIsEditing(false)}>
+                    <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto">
                         <div className="flex items-center justify-between p-6 border-b border-gray-100 sticky top-0 bg-white z-10">
-                            <h2 className="text-xl font-bold font-sans text-[#10275c]">{currentFaq.id ? "Edit FAQ" : "New FAQ"}</h2>
-                            <button onClick={() => setIsEditing(false)} className="text-gray-400 hover:text-gray-500">
+                            <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold font-sans text-[#10275c]">{currentFaq.id ? "Edit FAQ" : "New FAQ"}</AdminDialogTitle>
+                            <button aria-label="Close FAQ editor" onClick={() => setIsEditing(false)} className="text-gray-400 hover:text-gray-500">
                                 <X className="h-6 w-6" />
                             </button>
                         </div>
                         <form onSubmit={handleSave} className="p-6 space-y-4">
                             <div className="grid grid-cols-1 gap-4">
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700">Question</label>
-                                    <input
+                                    <label htmlFor="faq-question" className="block text-sm font-medium text-gray-700">Question</label>
+                                    <input id="faq-question"
                                         type="text"
                                         required
                                         value={currentFaq.question}
@@ -172,8 +174,8 @@ export default function AdminFaq() {
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700">Answer</label>
-                                    <textarea
+                                    <label htmlFor="faq-answer" className="block text-sm font-medium text-gray-700">Answer</label>
+                                    <textarea id="faq-answer"
                                         rows={4}
                                         required
                                         value={currentFaq.answer}
@@ -184,8 +186,8 @@ export default function AdminFaq() {
                                 </div>
                                 <div className="grid grid-cols-2 gap-4">
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-700">Display Order</label>
-                                        <input
+                                        <label htmlFor="faq-display-order" className="block text-sm font-medium text-gray-700">Display Order</label>
+                                        <input id="faq-display-order"
                                             type="number"
                                             value={currentFaq.order}
                                             onChange={(e) => setCurrentFaq({ ...currentFaq, order: parseInt(e.target.value) || 0 })}
@@ -204,7 +206,7 @@ export default function AdminFaq() {
                                     </div>
                                 </div>
                             </div>
-                            <div className="pt-4 border-t flex justify-end gap-3 sticky bottom-0 bg-white">
+                            <div className="py-4 border-t flex justify-end gap-3 sticky bottom-0 bg-white">
                                 <button
                                     type="button"
                                     onClick={() => setIsEditing(false)}
@@ -221,7 +223,7 @@ export default function AdminFaq() {
                             </div>
                         </form>
                     </div>
-                </div>
+                </AdminDialog>
             )}
         </div>
     );

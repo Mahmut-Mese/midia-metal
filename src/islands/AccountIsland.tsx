@@ -11,6 +11,7 @@ import CustomerSessionError from "@/components/CustomerSessionError";
 import { $wishlist, removeFromWishlist } from "@/stores/wishlist";
 import { addToCart } from "@/stores/cart";
 import { apiFetch, ApiError } from "@/lib/api";
+import { stripVariantLabelPrefix } from "@/lib/variants";
 import { normalizeMediaUrl } from "@/lib/media";
 import { getStandardizedDisplayPrice, getProductQuoteUrl } from "@/lib/pricing";
 import type { Product } from "@/types/product";
@@ -548,7 +549,7 @@ function AccountIsland() {
                                                                                 <p>{item.quantity}x {item.product_name}</p>
                                                                                 {item.variant_details && Object.entries(item.variant_details).map(([opt, value]: [string, any]) => (
                                                                                     <p key={opt} className="text-[10px] text-orange font-bold uppercase tracking-tight mt-1">
-                                                                                        {opt}: {value?.value ?? value}
+                                                                                        {opt}: {stripVariantLabelPrefix(value?.value ?? value, opt)}
                                                                                     </p>
                                                                                 ))}
                                                                             </div>
@@ -765,12 +766,12 @@ function AccountIsland() {
                                     <h3 className="font-semibold text-primary mb-4 text-lg">Personal Information</h3>
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                                         <div>
-                                            <label className="block text-[13px] font-semibold text-primary mb-2">Full Name *</label>
-                                            <input type="text" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
+                                            <label htmlFor="account-name" className="block text-[13px] font-semibold text-primary mb-2">Full Name *</label>
+                                            <input id="account-name" autoComplete="name" type="text" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
                                         </div>
                                         <div>
-                                            <label className="block text-[13px] font-semibold text-primary mb-2">Phone</label>
-                                            <input type="text" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
+                                            <label htmlFor="account-phone" className="block text-[13px] font-semibold text-primary mb-2">Phone</label>
+                                            <input id="account-phone" autoComplete="tel" type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
                                         </div>
                                     </div>
                                 </div>
@@ -790,51 +791,51 @@ function AccountIsland() {
 
                             <form onSubmit={(e) => handleSaveProfile(e, "addresses")} className="space-y-8 max-w-2xl">
                                 {/* Billing Address */}
-                                <div>
-                                    <h3 className="font-semibold text-primary mb-4 text-lg">Billing Address</h3>
+                                <div role="group" aria-labelledby="billing-title">
+                                    <h3 id="billing-title" className="font-semibold text-primary mb-4 text-lg">Billing Address</h3>
                                     <div className="space-y-4">
                                         <div>
-                                            <label className="block text-[13px] font-semibold text-primary mb-2">Street Address</label>
-                                            <input type="text" value={form.billing_address} onChange={(e) => setForm({ ...form, billing_address: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
+                                            <label htmlFor="account-billing-address" className="block text-[13px] font-semibold text-primary mb-2">Street Address</label>
+                                            <input id="account-billing-address" autoComplete="billing street-address" type="text" value={form.billing_address} onChange={(e) => setForm({ ...form, billing_address: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
                                         </div>
                                         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                             <div>
-                                                <label className="block text-[13px] font-semibold text-primary mb-2">City</label>
-                                                <input type="text" value={form.billing_city} onChange={(e) => setForm({ ...form, billing_city: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
+                                                <label htmlFor="account-billing-city" className="block text-[13px] font-semibold text-primary mb-2">City</label>
+                                                <input id="account-billing-city" autoComplete="billing address-level2" type="text" value={form.billing_city} onChange={(e) => setForm({ ...form, billing_city: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
                                             </div>
                                             <div>
-                                                <label className="block text-[13px] font-semibold text-primary mb-2">Postcode</label>
-                                                <input type="text" value={form.billing_postcode} onChange={(e) => setForm({ ...form, billing_postcode: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
+                                                <label htmlFor="account-billing-postcode" className="block text-[13px] font-semibold text-primary mb-2">Postcode</label>
+                                                <input id="account-billing-postcode" autoComplete="billing postal-code" type="text" value={form.billing_postcode} onChange={(e) => setForm({ ...form, billing_postcode: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
                                             </div>
                                             <div>
-                                                <label className="block text-[13px] font-semibold text-primary mb-2">Country</label>
-                                                <input type="text" value={form.billing_country} onChange={(e) => setForm({ ...form, billing_country: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
+                                                <label htmlFor="account-billing-country" className="block text-[13px] font-semibold text-primary mb-2">Country</label>
+                                                <input id="account-billing-country" autoComplete="billing country-name" type="text" value={form.billing_country} onChange={(e) => setForm({ ...form, billing_country: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
                                             </div>
                                         </div>
                                     </div>
                                 </div>
 
                                 {/* Shipping Address */}
-                                <div className="border-t border-[#cad4e4] pt-6">
-                                    <h3 className="font-semibold text-primary mb-1 text-lg">Shipping Address</h3>
+                                <div className="border-t border-[#cad4e4] pt-6" role="group" aria-labelledby="shipping-title">
+                                    <h3 id="shipping-title" className="font-semibold text-primary mb-1 text-lg">Shipping Address</h3>
                                     <p className="text-[#6e7a92] text-xs mb-4">Leave blank to use the same as billing address.</p>
                                     <div className="space-y-4">
                                         <div>
-                                            <label className="block text-[13px] font-semibold text-primary mb-2">Street Address</label>
-                                            <input type="text" value={form.shipping_address} onChange={(e) => setForm({ ...form, shipping_address: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
+                                            <label htmlFor="account-shipping-address" className="block text-[13px] font-semibold text-primary mb-2">Street Address</label>
+                                            <input id="account-shipping-address" autoComplete="shipping street-address" type="text" value={form.shipping_address} onChange={(e) => setForm({ ...form, shipping_address: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
                                         </div>
                                         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                             <div>
-                                                <label className="block text-[13px] font-semibold text-primary mb-2">City</label>
-                                                <input type="text" value={form.shipping_city} onChange={(e) => setForm({ ...form, shipping_city: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
+                                                <label htmlFor="account-shipping-city" className="block text-[13px] font-semibold text-primary mb-2">City</label>
+                                                <input id="account-shipping-city" autoComplete="shipping address-level2" type="text" value={form.shipping_city} onChange={(e) => setForm({ ...form, shipping_city: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
                                             </div>
                                             <div>
-                                                <label className="block text-[13px] font-semibold text-primary mb-2">Postcode</label>
-                                                <input type="text" value={form.shipping_postcode} onChange={(e) => setForm({ ...form, shipping_postcode: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
+                                                <label htmlFor="account-shipping-postcode" className="block text-[13px] font-semibold text-primary mb-2">Postcode</label>
+                                                <input id="account-shipping-postcode" autoComplete="shipping postal-code" type="text" value={form.shipping_postcode} onChange={(e) => setForm({ ...form, shipping_postcode: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
                                             </div>
                                             <div>
-                                                <label className="block text-[13px] font-semibold text-primary mb-2">Country</label>
-                                                <input type="text" value={form.shipping_country} onChange={(e) => setForm({ ...form, shipping_country: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
+                                                <label htmlFor="account-shipping-country" className="block text-[13px] font-semibold text-primary mb-2">Country</label>
+                                                <input id="account-shipping-country" autoComplete="shipping country-name" type="text" value={form.shipping_country} onChange={(e) => setForm({ ...form, shipping_country: e.target.value })} className="w-full h-12 border border-[#cad4e4] bg-[#f4f7f9] px-4 text-[14px] outline-none focus:border-orange" />
                                             </div>
                                         </div>
                                     </div>
@@ -912,8 +913,8 @@ function AccountIsland() {
 
                             <form onSubmit={handleChangePassword} className="space-y-5 max-w-md">
                                 <div>
-                                    <label className="block text-[13px] font-semibold text-primary mb-2">Current Password *</label>
-                                    <input
+                                    <label htmlFor="account-current-password" className="block text-[13px] font-semibold text-primary mb-2">Current Password *</label>
+                                    <input id="account-current-password" autoComplete="current-password"
                                         type="password"
                                         value={secForm.current_password}
                                         onChange={(e) => setSecForm({ ...secForm, current_password: e.target.value })}
@@ -922,8 +923,8 @@ function AccountIsland() {
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-[13px] font-semibold text-primary mb-2">New Password *</label>
-                                    <input
+                                    <label htmlFor="account-password" className="block text-[13px] font-semibold text-primary mb-2">New Password *</label>
+                                    <input id="account-password" autoComplete="new-password"
                                         type="password"
                                         value={secForm.password}
                                         onChange={(e) => setSecForm({ ...secForm, password: e.target.value })}
@@ -933,8 +934,8 @@ function AccountIsland() {
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-[13px] font-semibold text-primary mb-2">Confirm New Password *</label>
-                                    <input
+                                    <label htmlFor="account-password-confirmation" className="block text-[13px] font-semibold text-primary mb-2">Confirm New Password *</label>
+                                    <input id="account-password-confirmation" autoComplete="new-password"
                                         type="password"
                                         value={secForm.password_confirmation}
                                         onChange={(e) => setSecForm({ ...secForm, password_confirmation: e.target.value })}

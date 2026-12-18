@@ -82,6 +82,7 @@ export default function AdminMessages() {
             <div className="flex flex-col lg:flex-row gap-4 mb-4">
                 <input
                     type="text"
+                    aria-label="Search by customer, order or subject"
                     placeholder="Search by customer, order or subject..."
                     value={searchTerm}
                     onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
@@ -89,6 +90,7 @@ export default function AdminMessages() {
                 />
                 <div className="flex flex-col sm:flex-row gap-4 w-full lg:w-auto">
                     <select
+                        aria-label="Filter by message type"
                         value={filterType}
                         onChange={(e) => { setFilterType(e.target.value); setPage(1); }}
                         className="h-10 px-4 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary text-sm bg-white w-full lg:w-52"
@@ -98,6 +100,7 @@ export default function AdminMessages() {
                         <option value="contact">Contact</option>
                     </select>
                     <select
+                        aria-label="Filter by read status"
                         value={filterStatus}
                         onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
                         className="h-10 px-4 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary text-sm bg-white w-full lg:w-48"
@@ -117,21 +120,21 @@ export default function AdminMessages() {
                             <li className="p-8 text-center text-gray-500">No messages found.</li>
                         ) : (
                             filteredMessages.map((msg) => (
-                                <li
-                                    key={msg.id}
-                                    onClick={() => {
-                                        setSelectedMessage(msg);
-                                        if (!msg.read) handleMarkAsRead(msg.id);
-                                    }}
-                                    className={`p-4 hover:bg-gray-50 cursor-pointer flex items-center justify-between group ${selectedMessage?.id === msg.id ? "bg-blue-50/50" : ""
-                                        }`}
-                                >
-                                    <div className="flex-1 min-w-0 pr-4">
-                                        <div className="flex items-center gap-2 mb-1">
+                                <li key={msg.id} className={`flex items-center gap-2 pr-3 hover:bg-gray-50 ${selectedMessage?.id === msg.id ? "bg-blue-50/50" : ""}`}>
+                                    <button
+                                        type="button"
+                                        aria-pressed={selectedMessage?.id === msg.id}
+                                        onClick={() => {
+                                            setSelectedMessage(msg);
+                                            if (!msg.read) handleMarkAsRead(msg.id);
+                                        }}
+                                        className="min-w-0 flex-1 p-4 text-left"
+                                    >
+                                        <span className="flex flex-wrap items-center gap-2 mb-1 [overflow-wrap:anywhere]">
                                             {!msg.read && <span className="w-2 h-2 rounded-full bg-orange"></span>}
-                                            <p className={`text-sm ${!msg.read ? "font-bold text-[#10275c]" : "text-gray-600"}`}>
+                                            <span className={`text-sm ${!msg.read ? "font-bold text-[#10275c]" : "text-gray-600"}`}>
                                                 {msg.name}
-                                            </p>
+                                            </span>
                                             <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${msg.message_type === "order_request" ? "bg-orange-100 text-orange" : "bg-slate-100 text-slate-600"}`}>
                                                 {getMessageTypeLabel(msg.message_type)}
                                             </span>
@@ -140,22 +143,23 @@ export default function AdminMessages() {
                                                     {getRequestStatusLabel(msg.request_status)}
                                                 </span>
                                             ) : msg.message_type !== "order_request" ? (
-                                                <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${msg.status === "resolved" ? "bg-green-100 text-green-700" : msg.status === "in_progress" ? "bg-blue-100 text-blue-700" : "bg-yellow-100 text-yellow-700"}`}>
+                                                <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${msg.request_status === "resolved" ? "bg-green-100 text-green-700" : msg.request_status === "in_progress" ? "bg-blue-100 text-blue-700" : "bg-yellow-100 text-yellow-700"}`}>
                                                     {MESSAGE_STATUS_LABELS[msg.request_status] || "Under Review"}
                                                 </span>
                                             ) : null}
-                                        </div>
-                                        <p className="text-xs text-gray-500 truncate">{msg.subject || msg.email}</p>
+                                        </span>
+                                        <span className="block text-xs text-gray-500 truncate">{msg.subject || msg.email}</span>
                                         {msg.order?.order_number && (
-                                            <p className="text-[11px] text-[#6e7a92] mt-1">Order {msg.order.order_number}</p>
+                                            <span className="block text-[11px] text-[#6e7a92] mt-1">Order {msg.order.order_number}</span>
                                         )}
-                                        <p className="text-[10px] text-gray-400 mt-1">
+                                        <span className="block text-[10px] text-gray-400 mt-1">
                                             {new Date(msg.created_at).toLocaleString()}
-                                        </p>
-                                    </div>
+                                        </span>
+                                    </button>
                                     <div className="flex gap-2">
                                         <button
-                                            onClick={(e) => { e.stopPropagation(); handleDelete(msg.id); }}
+                                            aria-label={`Delete message from ${msg.name}`}
+                                            onClick={() => handleDelete(msg.id)}
                                             className="p-1.5 text-red-500 hover:bg-red-50 rounded"
                                         >
                                             <Trash2 className="h-4 w-4" />
@@ -201,7 +205,7 @@ export default function AdminMessages() {
                                             {getRequestStatusLabel(selectedMessage.request_status)}
                                         </span>
                                     ) : selectedMessage.message_type !== "order_request" ? (
-                                        <span className={`inline-flex items-center rounded-full px-3 py-1 text-[11px] font-semibold uppercase tracking-wider ${selectedMessage.status === "resolved" ? "bg-green-100 text-green-700" : selectedMessage.status === "in_progress" ? "bg-blue-100 text-blue-700" : "bg-yellow-100 text-yellow-700"}`}>
+                                        <span className={`inline-flex items-center rounded-full px-3 py-1 text-[11px] font-semibold uppercase tracking-wider ${selectedMessage.request_status === "resolved" ? "bg-green-100 text-green-700" : selectedMessage.request_status === "in_progress" ? "bg-blue-100 text-blue-700" : "bg-yellow-100 text-yellow-700"}`}>
                                             {MESSAGE_STATUS_LABELS[selectedMessage.request_status] || "Under Review"}
                                         </span>
                                     ) : null}
@@ -226,8 +230,8 @@ export default function AdminMessages() {
                                 )}
                                 {selectedMessage.message_type !== "order_request" && (
                                     <div>
-                                        <label className="text-xs font-bold uppercase tracking-wider text-gray-400">Message Status</label>
-                                        <select
+                                        <label htmlFor="message-status" className="text-xs font-bold uppercase tracking-wider text-gray-400">Message Status</label>
+                                        <select id="message-status"
                                             value={selectedMessage.request_status || "pending"}
                                             onChange={(event) => handleMessageStatusChange(selectedMessage.id, event.target.value)}
                                             className="mt-2 block w-full max-w-xs rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-[#10275c] focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"

@@ -47,6 +47,17 @@ it('prefills contact details without reviving business fields from an existing c
   render(<CheckoutIsland />);
   expect(await screen.findByLabelText(/First Name/i)).toHaveValue('Account');
   expect(screen.getByLabelText(/Email Address/i)).toHaveValue(customer.email);
-  expect(screen.queryByLabelText(/business|company/i)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/business|VAT/i)).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Company name (optional)')).toHaveValue('');
   expect(screen.queryByDisplayValue('Existing Ltd')).not.toBeInTheDocument();
+});
+
+it('restores the delivery company only in the shipping address', async () => {
+  sessionStorage.setItem('checkoutForm', JSON.stringify({ fulfillmentMethod: 'delivery', shipping_company_name: 'Smith & Co.' }));
+  render(<CheckoutIsland />);
+  const company = await screen.findByLabelText('Company name (optional)');
+  expect(company).toHaveValue('Smith & Co.');
+  expect(company).not.toBeRequired();
+  fireEvent.click(screen.getByRole('button', { name: /Click & Collect/ }));
+  expect(screen.queryByLabelText('Company name (optional)')).not.toBeInTheDocument();
 });

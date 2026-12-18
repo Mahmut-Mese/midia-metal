@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { loadStripe } from '@stripe/stripe-js/pure';
 import { apiFetch } from '@/lib/api';
 import { $cart, $coupon, clearCart } from '@/stores/cart';
 import { $customer, $isAuthLoading, $authError } from '@/stores/auth';
@@ -9,6 +10,7 @@ import PaymentIsland from './PaymentIsland';
 vi.mock('@/hooks/use-cart-availability', () => ({ useCartAvailability: () => ({ blocked: false, checking: false, error: '', issues: [], refresh: vi.fn() }) }));
 vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), apiFetch: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@stripe/stripe-js/pure', () => ({ loadStripe: vi.fn() }));
 vi.mock('@stripe/react-stripe-js', () => ({
   Elements: ({ children }: { children: React.ReactNode }) => <div data-testid="stripe-elements">{children}</div>,
   PaymentElement: () => <div>Secure payment fields</div>,
@@ -21,6 +23,7 @@ const setup = { client_secret: 'test-client-secret', payment_intent_id: 'pi_test
 beforeEach(() => {
   clearCart();
   vi.resetAllMocks();
+  vi.stubEnv('PUBLIC_STRIPE_KEY', '');
   sessionStorage.clear();
   vi.stubGlobal('crypto', { randomUUID: () => 'test-attempt' });
   $customer.set(null);
@@ -34,7 +37,23 @@ beforeEach(() => {
     billingSameAsShipping: true, fulfillmentMethod: 'delivery', shippingOptionToken: 'test-quote', selectedShippingOption: { service: 'Delivery', rate: 6.5 },
   }));
 });
-afterEach(() => { cleanup(); clearCart(); sessionStorage.clear(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); clearCart(); sessionStorage.clear(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+it('keeps bank transfer available if the card script cannot load', async () => {
+  vi.stubEnv('PUBLIC_STRIPE_KEY', 'pk_test_local');
+  vi.mocked(loadStripe).mockRejectedValue(new Error('Script blocked'));
+  $coupon.set(null);
+  vi.mocked(apiFetch).mockImplementation(async endpoint => {
+    if (endpoint === '/v1/payment/intent') return { ...setup, amount: 19 };
+    if (endpoint === '/v1/payment/status') return { status: 'requires_payment_method' };
+    throw new Error(`Unexpected request: ${endpoint}`);
+  });
+  render(<PaymentIsland />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('The secure card form could not load');
+  expect(screen.queryByTestId('stripe-elements')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('Bank Transfer', { selector: 'p' }));
+  expect(screen.getByRole('button', { name: 'Place Order & Get Transfer Details' })).toBeEnabled();
+});
 
 it('waits for the current coupon amount before creating either card or bank payment setup', async () => {
   let resolve!: (value: AppliedCoupon) => void;
