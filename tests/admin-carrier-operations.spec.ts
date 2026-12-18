@@ -278,7 +278,7 @@ for (const scenario of ['confirm', 'delete', 'refunded draft'] as const) {
       expect(requests).toHaveLength(2);
       return;
     }
-    await expect(panel.getByText('Not sent')).toBeVisible();
+    await expect(panel.getByText('Draft saved – Awaiting confirmation', { exact: true })).toBeVisible();
     await expect(page.getByText('Draft Delivery Ltd', { exact: true })).toBeVisible();
     await expect(page.getByText(/120 × 110 × 107 cm/)).toBeVisible();
     await expect(page.getByText(/Check this wider base with the depot/)).toBeVisible();

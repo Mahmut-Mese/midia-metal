@@ -93,7 +93,7 @@ export default function PalletwaysDraftPanel({ draft, busy, onAction }: Props) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-semibold text-[#10275c]">Pallet Connect draft</h4>
         <span className="rounded bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-900">
-          {deletion?.badge ?? (pending ? "Verification pending" : draft.missing ? "Draft not found" : "Not sent")}
+          {deletion?.badge ?? (pending ? "Verification pending" : draft.missing ? "Draft not found" : "Draft saved – Awaiting confirmation")}
         </span>
       </div>
       <p className="break-all font-mono text-xs">{draft.reference}</p>
