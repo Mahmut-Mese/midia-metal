@@ -41,6 +41,7 @@ import {
   getVariantAttributes,
   getProductVariantMode,
   getVariantOptionNames,
+  stripVariantLabelPrefix,
   getVariantOptionValues,
   isCompleteVariantSelection,
   resolveSelectedVariantRecord,
@@ -85,14 +86,6 @@ const cmToInches = (value: number): string => value < 1
 
 const formatSpecValue = (value: unknown): string => String(value ?? "").trim();
 const formatVariantOptionLabel = (value: unknown): string => String(value ?? "").trim().replace(/([a-z])([A-Z0-9])/g, "$1 $2");
-const stripVariantLabelPrefix = (value: unknown, label: string): string => {
-  const text = String(value ?? "").trim();
-  if (!text) return "";
-
-  const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return text.replace(new RegExp(`^${escapedLabel}\\s*:?\\s*`, "i"), "").trim() || text;
-};
-
 const dedupeSpecEntries = (entries: Array<[string, string]>): Array<[string, string]> => {
   const seen = new Set<string>();
 

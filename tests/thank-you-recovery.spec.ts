@@ -16,6 +16,9 @@ test('restores stored confirmation credentials and fetches authoritative order d
     await route.fulfill({ json: { ...confirmation, payment_status: 'paid' } });
   });
   await page.goto('/thank-you');
+  await expect(page.getByRole('heading', { name: 'Thank You' })).toBeVisible();
+  await expect(page.locator('main [aria-current="step"]')).toContainText('Complete');
+  await expect(page.locator('[data-confirmed-order] ol a')).toHaveCount(0);
   await expect(page.locator('#order-number')).toHaveText('ORD-BANK-123');
   await expect(page.locator('#order-items')).toHaveText('Steel Beam × 2');
   await expect(page.locator('#order-total')).toHaveText('£56.50');
@@ -51,8 +54,10 @@ test('failed confirmation lookup shows recovery and can be retried', async ({ pa
   });
   await page.goto(`/thank-you?${query}`);
   await expect(page.locator('#order-payment-status')).toHaveText('We could not load your order details. Please try again or refer to your confirmation email.');
+  await expect(page.getByText('Your order has been placed successfully', { exact: false })).toBeHidden();
   await page.locator('#refresh-payment-status').click();
   await expect(page.locator('#order-payment-status')).toHaveText('Payment received');
+  await expect(page.getByText('Your order has been placed successfully', { exact: false })).toBeVisible();
   expect(calls).toBe(2);
 });
 
@@ -79,8 +84,43 @@ test('legacy cached order details alone cannot stand in for a verified confirmat
   await page.route('**/api/v1/orders/confirmation?*', async route => { calls++; await route.abort(); });
   await page.goto('/thank-you');
   await expect(page.locator('#order-payment-status')).toHaveText('Order details are unavailable. Please use your confirmation email or sign in to your account.');
+  await expect(page.getByRole('heading', { name: 'Order confirmation' })).toBeVisible();
+  await expect(page.locator('[data-confirmed-order]:visible')).toHaveCount(0);
   await expect(page.getByText('UNVERIFIED')).toHaveCount(0);
   expect(calls).toBe(0);
+});
+
+test('an incomplete link cannot show a previous confirmation even after reload', async ({ page }) => {
+  await page.addInitScript(value => {
+    if (location.search) sessionStorage.setItem('orderConfirmation', JSON.stringify(value));
+  }, credentials);
+  let calls = 0;
+  await page.route('**/api/v1/orders/confirmation?*', async route => {
+    calls++;
+    await route.fulfill({ json: confirmation });
+  });
+  await page.goto('/thank-you?order=ORD-OTHER');
+  await expect(page.locator('#order-payment-status')).toContainText('Order details are unavailable');
+  await expect(page).toHaveURL(/\/thank-you$/);
+  await page.reload();
+  await expect(page.locator('#order-payment-status')).toContainText('Order details are unavailable');
+  expect(calls).toBe(0);
+});
+
+test('success and bank details stay hidden during lookup and on a mismatched response', async ({ page }) => {
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/v1/orders/confirmation?*', async route => {
+    await ready;
+    await route.fulfill({ json: { ...confirmation, order_number: 'ORD-OTHER' } });
+  });
+  await page.goto(`/thank-you?${query}`);
+  await expect(page.locator('#order-payment-status')).toContainText('Checking your order');
+  await expect(page.locator('[data-confirmed-order]:visible')).toHaveCount(0);
+  release();
+  await expect(page.locator('#order-payment-status')).toContainText('We could not load');
+  await expect(page.locator('[data-confirmed-order]:visible')).toHaveCount(0);
+  await expect(page.locator('#stripe-transfer-details')).toBeHidden();
 });
 
 test('transfer instructions never link to an untrusted lookalike domain', async ({ page }) => {

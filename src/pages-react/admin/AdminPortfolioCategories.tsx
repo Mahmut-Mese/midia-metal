@@ -1,3 +1,4 @@
+import AdminDialog, { AdminDialogTitle } from "@/components/admin/AdminDialog";
 import { useState, useEffect } from "react";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
@@ -95,6 +96,7 @@ export default function AdminPortfolioCategories() {
             <div className="flex flex-col lg:flex-row gap-4 mb-4">
                 <input
                     type="text"
+                    aria-label="Search categories"
                     placeholder="Search categories..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
@@ -130,10 +132,10 @@ export default function AdminPortfolioCategories() {
                                         {category.projects_count || 0}
                                     </td>
                                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                                        <button onClick={() => openEdit(category)} className="text-indigo-600 hover:text-indigo-900 mr-4">
+                                        <button aria-label={`Edit ${category.name}`} onClick={() => openEdit(category)} className="text-indigo-600 hover:text-indigo-900 mr-4">
                                             <Edit2 className="h-4 w-4" />
                                         </button>
-                                        <button onClick={() => handleDelete(category.id)} className="text-red-600 hover:text-red-900">
+                                        <button aria-label={`Delete ${category.name}`} onClick={() => handleDelete(category.id)} className="text-red-600 hover:text-red-900">
                                             <Trash2 className="h-4 w-4" />
                                         </button>
                                     </td>
@@ -145,18 +147,18 @@ export default function AdminPortfolioCategories() {
             </div>
 
             {isEditing && (
-                <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4">
-                    <div className="bg-white rounded-lg shadow-xl w-full max-w-md">
+                <AdminDialog onClose={() => setIsEditing(false)}>
+                    <div className="bg-white rounded-lg shadow-xl w-full max-w-md max-h-[90dvh] overflow-y-auto">
                         <div className="flex items-center justify-between p-6 border-b border-gray-100">
-                            <h2 className="text-xl font-bold font-sans text-[#10275c]">{currentCategory.id ? "Edit Category" : "New Category"}</h2>
-                            <button onClick={() => setIsEditing(false)} className="text-gray-400 hover:text-gray-500">
+                            <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold font-sans text-[#10275c]">{currentCategory.id ? "Edit Category" : "New Category"}</AdminDialogTitle>
+                            <button aria-label="Close category editor" onClick={() => setIsEditing(false)} className="text-gray-400 hover:text-gray-500">
                                 <X className="h-6 w-6" />
                             </button>
                         </div>
                         <form onSubmit={handleSave} className="p-6 space-y-4">
                             <div>
-                                <label className="block text-sm font-medium text-gray-700">Name</label>
-                                <input
+                                <label htmlFor="portfolio-category-name" className="block text-sm font-medium text-gray-700">Name</label>
+                                <input id="portfolio-category-name"
                                     type="text"
                                     required
                                     value={currentCategory.name}
@@ -181,7 +183,7 @@ export default function AdminPortfolioCategories() {
                             </div>
                         </form>
                     </div>
-                </div>
+                </AdminDialog>
             )}
         </div>
     );

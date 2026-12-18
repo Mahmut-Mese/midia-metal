@@ -10,6 +10,21 @@ test.describe('Auth hydration', () => {
     await expect(page.locator('input[type="email"]')).toHaveValue(customer.email);
   });
 
+  test('saved addresses on the same street retain different billing and shipping postcodes', async ({ page }) => {
+    await mockCheckoutApi(page, true);
+    await seedCheckout(page, false);
+    await page.route('**/api/v1/customer/me', route => route.fulfill({ json: {
+      ...customer, shipping_address: customer.address, shipping_city: 'Manchester', shipping_postcode: 'M1 1AE',
+      billing_address: customer.address, billing_city: customer.city, billing_postcode: customer.postcode,
+    } }));
+    await page.route('**/api/v1/shipping/options', route => route.fulfill({ json: { options: [] } }));
+    await page.goto('/checkout');
+    await hydrated(page);
+    await expect(page.locator('#checkout-postcode')).toHaveValue(customer.postcode);
+    await expect(page.locator('#billingSame')).not.toBeChecked();
+    await expect(page.locator('#checkout-shipping_postcode')).toHaveValue('M1 1AE');
+  });
+
   test('fresh payment load waits for customer hydration before fetching saved payment methods', async ({ page }) => {
     await mockCheckoutApi(page, true);
     await seedCheckout(page);

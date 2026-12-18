@@ -11,6 +11,14 @@ export type VariantRecord = Record<string, any>;
 
 const normalizeText = (value: unknown): string => String(value ?? "").trim();
 
+export const stripVariantLabelPrefix = (value: unknown, label: string): string => {
+  const text = String(value ?? "").trim();
+  if (!text) return "";
+
+  const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`^${escapedLabel}(?:\\s*:\\s*|\\s+)`, "i"), "").trim() || text;
+};
+
 const uniqueStrings = (values: string[]): string[] => {
   const seen = new Set<string>();
 

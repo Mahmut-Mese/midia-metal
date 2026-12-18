@@ -17,6 +17,38 @@ interface Confirmation {
   } | null;
 }
 
+function transferUrl(value: string | undefined) {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && (url.hostname === 'stripe.com' || url.hostname.endsWith('.stripe.com'))
+      ? url.href : null;
+  } catch { return null; }
+}
+
+function confirmationCredentials(): { order: string; token: string } | null {
+  const params = new URLSearchParams(window.location.search);
+  const order = params.get('order');
+  const token = params.get('token');
+  if (order !== null || token !== null) {
+    // A partial link must never display the previous order from this tab.
+    const credentials = order?.trim() && token?.trim() ? { order, token } : null;
+    try {
+      if (credentials) sessionStorage.setItem('orderConfirmation', JSON.stringify(credentials));
+      else sessionStorage.removeItem('orderConfirmation');
+    } catch { /* The current link can still be used without browser storage. */ }
+    window.history.replaceState(window.history.state, '', window.location.pathname);
+    return credentials;
+  }
+  try {
+    const saved = JSON.parse(sessionStorage.getItem('orderConfirmation') || 'null');
+    if (typeof saved?.order === 'string' && saved.order.trim() && typeof saved.token === 'string' && saved.token.trim()) {
+      return { order: saved.order, token: saved.token };
+    }
+  } catch { /* Show recovery instructions if storage is unavailable or invalid. */ }
+  return null;
+}
+
 export function initialiseOrderConfirmation() {
   const status = document.getElementById('order-payment-status');
   if (!status || status.dataset.initialised) return;
@@ -24,21 +56,21 @@ export function initialiseOrderConfirmation() {
   const refresh = document.getElementById('refresh-payment-status') as HTMLButtonElement;
   const money = (amount: number) => new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(amount);
   const setText = (id: string, value: string) => { const el = document.getElementById(id); if (el) el.textContent = value; };
-  let credentials: { order: string; token: string } | null = null;
-  const params = new URLSearchParams(window.location.search);
-  if (params.get('order') && params.get('token')) {
-    credentials = { order: params.get('order')!, token: params.get('token')! };
-    sessionStorage.setItem('orderConfirmation', JSON.stringify(credentials));
-    window.history.replaceState(null, '', window.location.pathname);
-  } else {
-    try { credentials = JSON.parse(sessionStorage.getItem('orderConfirmation') || 'null'); } catch { /* Show recovery message below. */ }
-  }
+  const credentials = confirmationCredentials();
+  const showConfirmation = (confirmed: boolean) => {
+    document.querySelectorAll<HTMLElement>('[data-confirmed-order]').forEach(el => { el.hidden = !confirmed; });
+    setText('order-heading', confirmed ? 'Thank You' : 'Order confirmation');
+    document.getElementById('order-heading')?.classList.toggle('pt-16', !confirmed);
+  };
 
   const load = async () => {
     if (!credentials) { status.textContent = 'Order details are unavailable. Please use your confirmation email or sign in to your account.'; return; }
     refresh.disabled = true;
+    status.textContent = 'Checking your order…';
     try {
       const data = await apiFetch<Confirmation>(`/v1/orders/confirmation?${new URLSearchParams(credentials)}`);
+      if (!status.isConnected) return;
+      if (data.order_number !== credentials.order) throw new Error('Unexpected order number');
       setText('order-number', data.order_number);
       setText('order-date', new Date(data.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }));
       setText('payment-method', ({ card: 'Credit / Debit Card', bank_transfer: 'Bank Transfer via Stripe' } as Record<string, string>)[data.payment_method] || data.payment_method);
@@ -62,15 +94,16 @@ export function initialiseOrderConfirmation() {
           return [term, detail];
         }));
         const link = document.getElementById('stripe-transfer-link') as HTMLAnchorElement;
-        link.classList.add('hidden');
-        if (bank.hosted_instructions_url) {
-          const url = new URL(bank.hosted_instructions_url);
-          if (url.protocol === 'https:' && (url.hostname === 'stripe.com' || url.hostname.endsWith('.stripe.com'))) {
-            link.href = url.href; link.classList.remove('hidden');
-          }
-        }
+        const url = transferUrl(bank.hosted_instructions_url);
+        link.classList.toggle('hidden', !url);
+        if (url) link.href = url;
+        else link.removeAttribute('href');
       }
+      showConfirmation(true);
     } catch {
+      if (!status.isConnected) return;
+      showConfirmation(false);
+      document.getElementById('stripe-transfer-details')?.classList.add('hidden');
       status.textContent = 'We could not load your order details. Please try again or refer to your confirmation email.';
       refresh.classList.remove('hidden');
     } finally { refresh.disabled = false; }

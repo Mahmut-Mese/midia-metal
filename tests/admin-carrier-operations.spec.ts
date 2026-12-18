@@ -44,7 +44,9 @@ test('admin separates FedEx cancellation from manual carriers and retrieves Pall
     }
   });
   await page.goto('/admin/orders');
-  await page.getByRole('button', { name: 'View order CARRIER-UI-TEST', exact: true }).click();
+  const viewOrder = page.getByRole('button', { name: 'View order CARRIER-UI-TEST', exact: true });
+  await viewOrder.click();
+  await expect(page.getByRole('button', { name: 'Close order' })).toBeFocused();
   const statuses = page.getByRole('region', { name: 'Order & payment' });
   await expect(statuses.getByText('Processing', { exact: true })).toBeVisible();
   await expect(statuses.getByText('Paid', { exact: true })).toBeVisible();
@@ -73,6 +75,11 @@ test('admin separates FedEx cancellation from manual carriers and retrieves Pall
   await expect(download).toHaveCSS('background-color', 'rgb(38, 38, 38)');
   expect(labelRetrievals).toBe(1);
   await page.screenshot({ path: 'output/carrier-completion/admin-carrier-operations.png', fullPage: true });
+  const refreshed = page.waitForResponse(response => response.url().includes('/api/admin/orders?page='));
+  await page.keyboard.press('Escape');
+  await refreshed;
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(viewOrder).toBeFocused();
 });
 
 test('Palletways label recovery and refunds do not dispatch or open a cancellation form', async ({ page }) => {

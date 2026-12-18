@@ -1,7 +1,9 @@
+import AdminDialog, { AdminDialogTitle } from "@/components/admin/AdminDialog";
 import { useState, useEffect } from "react";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { Plus, Edit2, Trash2, X } from "lucide-react";
+import { normalizeMediaUrl } from "@/lib/media";
 import ImageUpload from "@/components/admin/ImageUpload";
 import { SortableTableHeader, sortRows, useTableSort } from "@/components/admin/SortableTableHeader";
 
@@ -101,6 +103,7 @@ export default function AdminProductCategories() {
             <div className="flex flex-col lg:flex-row gap-4 mb-4">
                 <input
                     type="text"
+                    aria-label="Search categories"
                     placeholder="Search categories..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
@@ -129,7 +132,7 @@ export default function AdminProductCategories() {
                                     <td className="px-6 py-4 whitespace-nowrap">
                                         <div className="flex items-center">
                                             <div className="h-10 w-10 flex-shrink-0">
-                                                {category.image ? <img className="h-10 w-10 rounded object-cover" src={category.image} alt="" /> : <div className="h-10 w-10 bg-gray-200 rounded"></div>}
+                                                {category.image ? <img className="h-10 w-10 rounded object-cover" src={normalizeMediaUrl(category.image)} alt="" /> : <div className="h-10 w-10 bg-gray-200 rounded"></div>}
                                             </div>
                                             <div className="ml-4">
                                                 <div className="text-sm font-medium text-gray-900">{category.name}</div>
@@ -149,7 +152,7 @@ export default function AdminProductCategories() {
                                         <button aria-label={`Edit ${category.name}`} onClick={() => openEdit(category)} className="text-indigo-600 hover:text-indigo-900 mr-4">
                                             <Edit2 className="h-4 w-4" />
                                         </button>
-                                        <button onClick={() => handleDelete(category.id)} className="text-red-600 hover:text-red-900">
+                                        <button aria-label={`Delete ${category.name}`} onClick={() => handleDelete(category.id)} className="text-red-600 hover:text-red-900">
                                             <Trash2 className="h-4 w-4" />
                                         </button>
                                     </td>
@@ -161,11 +164,11 @@ export default function AdminProductCategories() {
             </div>
 
             {isEditing && (
-                <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4 overflow-y-auto">
-                    <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl mt-20 md:mt-0 max-h-[90vh] overflow-y-auto">
+                <AdminDialog onClose={() => setIsEditing(false)}>
+                    <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto">
                         <div className="flex items-center justify-between p-6 border-b border-gray-100 sticky top-0 bg-white z-10">
-                            <h2 className="text-xl font-bold font-sans text-[#10275c]">{currentCategory.id ? "Edit Category" : "New Category"}</h2>
-                            <button onClick={() => setIsEditing(false)} className="text-gray-400 hover:text-gray-500">
+                            <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold font-sans text-[#10275c]">{currentCategory.id ? "Edit Category" : "New Category"}</AdminDialogTitle>
+                            <button aria-label="Close category editor" onClick={() => setIsEditing(false)} className="text-gray-400 hover:text-gray-500">
                                 <X className="h-6 w-6" />
                             </button>
                         </div>
@@ -239,7 +242,7 @@ export default function AdminProductCategories() {
                             </div>
                         </form>
                     </div>
-                </div>
+                </AdminDialog>
             )}
         </div>
     );

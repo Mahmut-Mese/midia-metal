@@ -7,7 +7,6 @@
  *   - Removed Header, Footer, Seo, FloatingSidebar imports/JSX
  *   - Replaced useLocation().state with sessionStorage('checkoutForm')
  *   - Replaced useNavigate() with sessionStorage('lastOrder') + window.location.href
- *   - Inline CheckoutSteps component (no react-router dependency)
  *   - Kept Stripe Elements, useCart, useCustomerAuth as-is
  */
 import { useState, useEffect, useMemo, useRef } from "react";
@@ -24,18 +23,18 @@ import { useCartAvailability } from '@/hooks/use-cart-availability';
 import CartAvailabilityNotice from '@/components/CartAvailabilityNotice';
 import { useCartCoupon } from '@/hooks/use-cart-coupon';
 import CartCouponNotice from '@/components/CartCouponNotice';
+import { CheckoutSteps, EmptyCart } from '@/components/CheckoutSteps';
+import { stripVariantLabelPrefix } from '@/lib/variants';
+import withErrorBoundary from "@/lib/withErrorBoundary";
 
 // Stripe
-import { loadStripe } from "@stripe/stripe-js";
+import { loadStripe } from "@stripe/stripe-js/pure";
 import {
   Elements,
   PaymentElement,
   useStripe,
   useElements,
 } from "@stripe/react-stripe-js";
-
-const stripePromise = import.meta.env.PUBLIC_STRIPE_KEY ? loadStripe(import.meta.env.PUBLIC_STRIPE_KEY) : null;
-import withErrorBoundary from "@/lib/withErrorBoundary";
 
 interface PaymentSetup {
   client_secret: string;
@@ -48,73 +47,6 @@ interface CheckoutSession {
   attempt: string;
   setup?: PaymentSetup;
   confirmed?: boolean;
-}
-
-// Astro-compatible CheckoutSteps (inline, no react-router)
-function CheckoutSteps({ currentStep }: { currentStep: 1 | 2 | 3 | 4 }) {
-  const steps = [
-    { id: 1, label: "Cart", path: "/cart" },
-    { id: 2, label: "Deliver / Collect", path: "/checkout" },
-    { id: 3, label: "Checkout", path: "/payment" },
-    { id: 4, label: "Complete", path: null as string | null },
-  ];
-
-  return (
-    <div className="mx-auto mb-8 max-w-5xl px-2 md:mb-14 md:px-4">
-      <ol className="grid grid-cols-2 gap-x-4 gap-y-6 md:grid-cols-4 md:gap-x-6 md:gap-y-0">
-        {steps.map((step, index) => {
-          const isCurrent = currentStep === step.id;
-          const isDone = currentStep > step.id;
-          const canNavigate = Boolean(step.path) && !isCurrent;
-          const circleClass =
-            isCurrent || isDone
-              ? "border-primary bg-primary text-white"
-              : "border-[#c3cad9] bg-transparent text-primary";
-
-          const content = (
-            <>
-              <span
-                className={`grid h-12 w-12 place-items-center rounded-full border text-base font-semibold transition-colors ${circleClass}`}
-              >
-                {isDone ? (
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
-                ) : (
-                  step.id
-                )}
-              </span>
-              <span
-                className={`mt-3 block text-[13px] leading-tight md:text-sm ${
-                  isCurrent ? "font-bold text-primary" : "font-semibold text-[#4f5d79]"
-                }`}
-              >
-                {step.label}
-              </span>
-            </>
-          );
-
-          return (
-            <li key={step.id} className="relative">
-              {canNavigate ? (
-                <a href={step.path!} className="group block transition-opacity hover:opacity-85">
-                  {content}
-                </a>
-              ) : (
-                <div>{content}</div>
-              )}
-              {index < steps.length - 1 && (
-                <span
-                  className={`absolute left-14 top-6 hidden h-[2px] w-[calc(100%-3.5rem)] md:block ${
-                    isDone ? "bg-primary" : "bg-[#c3cad9]"
-                  }`}
-                  aria-hidden="true"
-                />
-              )}
-            </li>
-          );
-        })}
-      </ol>
-    </div>
-  );
 }
 
 // ─── Inner form (wrapped in <Elements>) ──────────────────────────────────────
@@ -275,6 +207,8 @@ function PaymentIsland() {
 
   const [method, setMethod] = useState<"card" | "bank">("card");
   const [clientSecret, setClientSecret] = useState<string | null>(null);
+  const [stripePromise, setStripePromise] = useState<ReturnType<typeof loadStripe> | null>(null);
+  const [stripeUnavailable, setStripeUnavailable] = useState(false);
   const [loadingIntent, setLoadingIntent] = useState(false);
   const [paymentError, setPaymentError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -284,6 +218,19 @@ function PaymentIsland() {
 
   const paymentSession = useRef<CheckoutSession | null>(null);
   const [confirmedPayment, setConfirmedPayment] = useState<string | null>(null);
+
+  // A missing checkout draft or a bank transfer does not need the card script.
+  useEffect(() => {
+    if (!clientSecret || method !== "card" || confirmedPayment || !import.meta.env.PUBLIC_STRIPE_KEY) return undefined;
+    let active = true;
+    setStripeUnavailable(false);
+    const stripe = loadStripe(import.meta.env.PUBLIC_STRIPE_KEY).catch(() => {
+      if (active) setStripeUnavailable(true);
+      return null;
+    });
+    setStripePromise(stripe);
+    return () => { active = false; };
+  }, [clientSecret, method, confirmedPayment]);
 
   const fulfilmentMethod = checkoutForm?.fulfillmentMethod === "click_collect" ? "click_collect" : "delivery";
   const selectedShippingOption = checkoutForm?.selectedShippingOption ?? null;
@@ -481,6 +428,7 @@ function PaymentIsland() {
     }
     : undefined;
 
+  if (checkoutForm && !cart.length && !confirmedPayment) return <EmptyCart />;
   if (authError) return <section className="container mx-auto px-4 py-20"><CustomerSessionError /></section>;
 
   // Show loading while reading checkout data from sessionStorage
@@ -566,7 +514,9 @@ function PaymentIsland() {
                   </div>
                 )}
 
-                {selectedCardId === "new" ? (
+                {stripeUnavailable ? (
+                  <p role="alert" className="text-sm text-red-700">The secure card form could not load. Refresh the page or choose bank transfer.</p>
+                ) : selectedCardId === "new" ? (
                   loadingIntent ? (
                     <div className="text-center py-8 text-[#6e7a92]">
                       <div className="w-6 h-6 border-2 border-orange border-t-transparent rounded-full animate-spin mx-auto mb-3" />
@@ -650,7 +600,7 @@ function PaymentIsland() {
                     {item.name} x {item.qty}
                     {item.selected_variants && Object.entries(item.selected_variants).map(([opt, v]: [string, any]) => (
                       <div key={opt} className="text-[10px] text-orange font-bold uppercase tracking-tight mt-1">
-                        {opt}: {v.value}
+                        {opt}: {stripVariantLabelPrefix(v.value, opt)}
                       </div>
                     ))}
                   </div>

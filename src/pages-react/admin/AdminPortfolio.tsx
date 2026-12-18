@@ -1,7 +1,9 @@
+import AdminDialog, { AdminDialogTitle } from "@/components/admin/AdminDialog";
 import { useState, useEffect } from "react";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { Plus, Edit2, Trash2, X } from "lucide-react";
+import { normalizeMediaUrl } from "@/lib/media";
 import ImageUpload from "@/components/admin/ImageUpload";
 import VideoEditor from "@/components/admin/VideoEditor";
 import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
@@ -146,6 +148,7 @@ export default function AdminPortfolio() {
             <div className="flex flex-col lg:flex-row gap-4 mb-4">
                 <input
                     type="text"
+                    aria-label="Search projects"
                     placeholder="Search projects..."
                     value={searchTerm}
                     onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
@@ -153,6 +156,7 @@ export default function AdminPortfolio() {
                 />
                 <div className="flex flex-col sm:flex-row gap-4 w-full lg:w-auto">
                     <select
+                        aria-label="Filter by category"
                         value={categoryFilter}
                         onChange={(e) => { setCategoryFilter(e.target.value); setPage(1); }}
                         className="h-10 px-4 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary text-sm bg-white flex-1 sm:flex-none"
@@ -187,7 +191,7 @@ export default function AdminPortfolio() {
                                     <td className="px-6 py-4 whitespace-nowrap">
                                         <div className="flex items-center">
                                             <div className="h-10 w-10 flex-shrink-0">
-                                                {project.image ? <img className="h-10 w-10 rounded object-cover" src={project.image} alt="" /> : <div className="h-10 w-10 bg-gray-200 rounded"></div>}
+                                                {project.image ? <img className="h-10 w-10 rounded object-cover" src={normalizeMediaUrl(project.image)} alt="" /> : <div className="h-10 w-10 bg-gray-200 rounded"></div>}
                                             </div>
                                             <div className="ml-4">
                                                 <div className="text-sm font-medium text-gray-900">{project.title}</div>
@@ -224,10 +228,10 @@ export default function AdminPortfolio() {
             <ListPagination label="Portfolio" {...pagination} />
 
             {isEditing && (
-                <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4 overflow-y-auto">
-                    <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl mt-20 md:mt-0 max-h-[90vh] overflow-y-auto">
+                <AdminDialog onClose={() => setIsEditing(false)}>
+                    <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto">
                         <div className="flex items-center justify-between p-6 border-b border-gray-100 sticky top-0 bg-white z-10">
-                            <h2 className="text-xl font-bold font-sans text-[#10275c]">{currentProject.id ? "Edit Project" : "New Project"}</h2>
+                            <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold font-sans text-[#10275c]">{currentProject.id ? "Edit Project" : "New Project"}</AdminDialogTitle>
                             <button aria-label="Close project editor" onClick={() => setIsEditing(false)} className="text-gray-400 hover:text-gray-500">
                                 <X className="h-6 w-6" />
                             </button>
@@ -246,8 +250,8 @@ export default function AdminPortfolio() {
                                     />
                                 </div>
                                 <div className="col-span-1">
-                                    <label className="block text-sm font-medium text-gray-700">Category</label>
-                                    <select
+                                    <label htmlFor="project-category" className="block text-sm font-medium text-gray-700">Category</label>
+                                    <select id="project-category"
                                         value={currentProject.portfolio_category_id || ""}
                                         onChange={(e) => setCurrentProject({ ...currentProject, portfolio_category_id: e.target.value })}
                                         className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2 border bg-white"
@@ -259,8 +263,8 @@ export default function AdminPortfolio() {
                                     </select>
                                 </div>
                                 <div className="col-span-1">
-                                    <label className="block text-sm font-medium text-gray-700">Client</label>
-                                    <input
+                                    <label htmlFor="project-client" className="block text-sm font-medium text-gray-700">Client</label>
+                                    <input id="project-client"
                                         type="text"
                                         value={currentProject.client || ""}
                                         onChange={(e) => setCurrentProject({ ...currentProject, client: e.target.value })}
@@ -268,8 +272,8 @@ export default function AdminPortfolio() {
                                     />
                                 </div>
                                 <div className="col-span-1">
-                                    <label className="block text-sm font-medium text-gray-700">Client Phone</label>
-                                    <input
+                                    <label htmlFor="project-client-phone" className="block text-sm font-medium text-gray-700">Client Phone</label>
+                                    <input id="project-client-phone"
                                         type="tel"
                                         value={currentProject.customer_number || ""}
                                         onChange={(e) => setCurrentProject({ ...currentProject, customer_number: e.target.value })}
@@ -277,8 +281,8 @@ export default function AdminPortfolio() {
                                     />
                                 </div>
                                 <div className="col-span-1">
-                                    <label className="block text-sm font-medium text-gray-700">Location</label>
-                                    <input
+                                    <label htmlFor="project-location" className="block text-sm font-medium text-gray-700">Location</label>
+                                    <input id="project-location"
                                         type="text"
                                         value={currentProject.location || ""}
                                         onChange={(e) => setCurrentProject({ ...currentProject, location: e.target.value })}
@@ -286,8 +290,8 @@ export default function AdminPortfolio() {
                                     />
                                 </div>
                                 <div className="col-span-1">
-                                    <label className="block text-sm font-medium text-gray-700">Year</label>
-                                    <input
+                                    <label htmlFor="project-year" className="block text-sm font-medium text-gray-700">Year</label>
+                                    <input id="project-year"
                                         type="text"
                                         value={currentProject.year || ""}
                                         onChange={(e) => setCurrentProject({ ...currentProject, year: e.target.value })}
@@ -309,7 +313,7 @@ export default function AdminPortfolio() {
                                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                                         {(currentProject.gallery || []).map((imgUrl: string, idx: number) => (
                                             <div key={idx} className="relative group aspect-square border-2 border-dashed border-gray-300 rounded-lg overflow-hidden bg-gray-50">
-                                                <img src={imgUrl} alt={`Gallery ${idx}`} className="w-full h-full object-cover" />
+                                                <img src={normalizeMediaUrl(imgUrl)} alt={`Gallery ${idx}`} className="w-full h-full object-cover" />
                                                 <button
                                                     type="button"
                                                     onClick={() => handleRemoveGalleryImage(idx)}
@@ -377,7 +381,7 @@ export default function AdminPortfolio() {
                             </div>
                         </form>
                     </div>
-                </div>
+                </AdminDialog>
             )}
         </div>
     );

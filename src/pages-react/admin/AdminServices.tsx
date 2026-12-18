@@ -1,7 +1,9 @@
+import AdminDialog, { AdminDialogTitle } from "@/components/admin/AdminDialog";
 import { useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { Plus, Edit2, Trash2, X } from "lucide-react";
+import { normalizeMediaUrl } from "@/lib/media";
 import ImageUpload from "@/components/admin/ImageUpload";
 import VideoEditor from "@/components/admin/VideoEditor";
 import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
@@ -99,6 +101,7 @@ export default function AdminServices() {
             <div className="flex flex-col lg:flex-row gap-4 mb-4">
                 <input
                     type="text"
+                    aria-label="Search services"
                     placeholder="Search services..."
                     value={searchTerm}
                     onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
@@ -126,7 +129,7 @@ export default function AdminServices() {
                                     <td className="px-6 py-4 whitespace-nowrap">
                                         <div className="flex items-center">
                                             <div className="h-10 w-10 flex-shrink-0">
-                                                {service.image ? <img className="h-10 w-10 rounded object-cover" src={service.image} alt="" /> : <div className="h-10 w-10 bg-gray-200 rounded"></div>}
+                                                {service.image ? <img className="h-10 w-10 rounded object-cover" src={normalizeMediaUrl(service.image)} alt="" /> : <div className="h-10 w-10 bg-gray-200 rounded"></div>}
                                             </div>
                                             <div className="ml-4">
                                                 <div className="text-sm font-medium text-gray-900">{service.title}</div>
@@ -156,19 +159,19 @@ export default function AdminServices() {
             <ListPagination label="Services" {...pagination} />
 
             {isEditing && (
-                <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4 overflow-y-auto">
-                    <div className="bg-white rounded-lg shadow-xl w-full max-w-6xl mt-20 md:mt-0 max-h-[90vh] overflow-y-auto">
+                <AdminDialog onClose={() => setIsEditing(false)}>
+                    <div className="bg-white rounded-lg shadow-xl w-full max-w-6xl max-h-[90dvh] overflow-y-auto">
                         <div className="flex items-center justify-between p-6 border-b border-gray-100 sticky top-0 bg-white z-10">
-                            <h2 className="text-xl font-bold font-sans text-[#10275c]">{currentService.id ? "Edit Service" : "New Service"}</h2>
-                            <button onClick={() => setIsEditing(false)} className="text-gray-400 hover:text-gray-500">
+                            <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold font-sans text-[#10275c]">{currentService.id ? "Edit Service" : "New Service"}</AdminDialogTitle>
+                            <button aria-label="Close service editor" onClick={() => setIsEditing(false)} className="text-gray-400 hover:text-gray-500">
                                 <X className="h-6 w-6" />
                             </button>
                         </div>
                         <form onSubmit={handleSave} className="p-6 space-y-4">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div className="col-span-2">
-                                    <label className="block text-sm font-medium text-gray-700">Title</label>
-                                    <input
+                                    <label htmlFor="service-title" className="block text-sm font-medium text-gray-700">Title</label>
+                                    <input id="service-title"
                                         type="text"
                                         aria-label="Title"
                                         required
@@ -185,8 +188,8 @@ export default function AdminServices() {
                                     />
                                 </div>
                                 <div className="col-span-2">
-                                    <label className="block text-sm font-medium text-gray-700">Excerpt</label>
-                                    <textarea
+                                    <label htmlFor="service-excerpt" className="block text-sm font-medium text-gray-700">Excerpt</label>
+                                    <textarea id="service-excerpt"
                                         rows={2}
                                         value={currentService.excerpt || ""}
                                         onChange={(e) => setCurrentService({ ...currentService, excerpt: e.target.value })}
@@ -232,7 +235,7 @@ export default function AdminServices() {
                                     <span className="ml-2 text-sm text-gray-600">Active</span>
                                 </label>
                             </div>
-                            <div className="pt-4 border-t flex justify-end gap-3 sticky bottom-0 bg-white">
+                            <div className="py-4 border-t flex justify-end gap-3 sticky bottom-0 bg-white">
                                 <button
                                     type="button"
                                     onClick={() => setIsEditing(false)}
@@ -250,7 +253,7 @@ export default function AdminServices() {
                             </div>
                         </form>
                     </div>
-                </div>
+                </AdminDialog>
             )}
         </div>
     );

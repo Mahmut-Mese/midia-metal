@@ -2,6 +2,7 @@ import React, { useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { Upload, X, Loader2 } from "lucide-react";
+import { normalizeMediaUrl } from "@/lib/media";
 import ProductImage from "@/components/ProductImage";
 
 interface ImageUploadProps {
@@ -17,6 +18,8 @@ const MAX_IMAGE_SIZE_BYTES = 2 * 1024 * 1024;
 const MAX_IMAGE_SIZE_LABEL = "2MB";
 
 const ImageUpload: React.FC<ImageUploadProps> = ({ id, value, onChange, label, hidePreview = false, adaptiveBackground = false }) => {
+    const generatedId = React.useId();
+    const inputId = id ?? generatedId;
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [isUploading, setIsUploading] = useState(false);
 
@@ -59,7 +62,7 @@ const ImageUpload: React.FC<ImageUploadProps> = ({ id, value, onChange, label, h
 
     return (
         <div className={hidePreview ? "inline-block" : "space-y-4"}>
-            {label && <label htmlFor={id} className="block text-sm font-semibold text-[#10275c]">{label}</label>}
+            {label && <label htmlFor={inputId} className="block text-sm font-semibold text-[#10275c]">{label}</label>}
             <div className={hidePreview ? "flex flex-col" : "flex items-center gap-6"}>
                 {!hidePreview && (
                     <div className="relative group w-32 h-32 border-2 border-dashed border-gray-300 rounded-lg flex items-center justify-center overflow-hidden bg-gray-50 bg-[#F9FBFC]">
@@ -68,13 +71,13 @@ const ImageUpload: React.FC<ImageUploadProps> = ({ id, value, onChange, label, h
                                 {adaptiveBackground ? (
                                     <ProductImage src={value} alt="Preview" className="h-full w-full" />
                                 ) : (
-                                    <img src={value} alt="Preview" className="w-full h-full object-cover" />
+                                    <img src={normalizeMediaUrl(value)} alt="Preview" className="w-full h-full object-cover" />
                                 )}
                                 <button
                                     type="button"
                                     aria-label="Remove image"
                                     onClick={handleRemove}
-                                    className="absolute top-2 right-2 p-1.5 bg-red-500 rounded-full text-white opacity-0 group-hover:opacity-100 transition-opacity shadow-lg"
+                                    className="absolute top-2 right-2 p-1.5 bg-red-500 rounded-full text-white opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity shadow-lg"
                                 >
                                     <X className="w-4 h-4" />
                                 </button>
@@ -94,7 +97,7 @@ const ImageUpload: React.FC<ImageUploadProps> = ({ id, value, onChange, label, h
                 )}
                 <div className={hidePreview ? "w-full" : ""}>
                     <input
-                        id={id}
+                        id={inputId}
                         type="file"
                         ref={fileInputRef}
                         onChange={handleUpload}

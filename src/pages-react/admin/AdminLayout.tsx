@@ -49,6 +49,8 @@ export default function AdminLayout() {
     const [logoutError, setLogoutError] = useState(false);
     const sidebarRef = useRef<HTMLElement>(null);
     const location = useLocation();
+    const pathname = location.pathname.replace(/\/+$/, "");
+    const activePath = pathname === "/admin/dashboard" ? "/admin" : pathname;
     const navigate = useNavigate();
     const navigateRef = useRef(navigate);
     navigateRef.current = navigate;
@@ -140,7 +142,7 @@ export default function AdminLayout() {
                 <nav aria-label="Admin navigation" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6">
                     <ul className="space-y-1">
                         {navigation.map((item) => {
-                            const isActive = location.pathname === item.href || (location.pathname.startsWith(item.href) && item.href !== "/admin");
+                            const isActive = activePath === item.href;
                             return (
                                 <li key={item.name}>
                                     <Link

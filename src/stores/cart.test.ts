@@ -1,8 +1,16 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { $cart, $cartIssues, addToCart, refreshCartAvailability } from './cart';
+import { $cart, $cartIssues, $coupon, addToCart, removeFromCart, refreshCartAvailability } from './cart';
 import { apiFetch, ApiError } from '@/lib/api';
 vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), apiFetch: vi.fn() }));
 afterEach(() => { $cart.set([]); vi.clearAllMocks(); });
+
+it('clears the coupon when the last item is removed', () => {
+  addToCart({ id: 83, name: 'Stocked product', price: '10.00', image: '' }, 1);
+  $coupon.set({ code: 'SAVE10', type: 'percentage', value: 10, discount: 1, message: 'Applied' });
+  removeFromCart($cart.get()[0].id);
+  expect($cart.get()).toHaveLength(0);
+  expect($coupon.get()).toBeNull();
+});
 
 it('does not report an addition when the basket already contains all available stock', () => {
   const product = { id: 83, name: 'Stocked product', price: '10.00', image: '', track_stock: true, stock_quantity: 2 };

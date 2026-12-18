@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   normalizeVariantOptionName,
+  stripVariantLabelPrefix,
   getVariantAttributes,
   isCombinationVariant,
   getProductVariantMode,
@@ -14,6 +15,12 @@ import {
   buildVariantSizeSummary,
   formatVariantDimensionValue,
 } from "@/lib/variants";
+
+it('removes a duplicated variant label without stripping part of the value', () => {
+  expect(stripVariantLabelPrefix('SIZE : 500 x 500mm', 'Size')).toBe('500 x 500mm');
+  expect(stripVariantLabelPrefix('Finished steel', 'Finish')).toBe('Finished steel');
+  expect(stripVariantLabelPrefix('Size', 'Size')).toBe('Size');
+});
 
 describe('small variant size summaries', () => {
   it.each([
