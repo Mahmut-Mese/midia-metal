@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import CarrierShipments, { carrierDisplayName, shippingStatusLabel } from "@/components/admin/CarrierShipments";
 import DpdPickupControls, { dpdPickupStatus } from "@/components/admin/DpdPickupControls";
 import PalletwaysCancellationPanel from "@/components/admin/PalletwaysCancellationPanel";
-import PalletwaysDraftPanel, { deletionNotice, PalletwaysPacking, type DraftAction, type PalletwaysDraft } from "@/components/admin/PalletwaysDraftPanel";
+import PalletwaysDraftPanel, { canDeleteDraft, deletionNotice, PalletwaysPacking, type DraftAction, type PalletwaysDraft } from "@/components/admin/PalletwaysDraftPanel";
 import PalletwaysFuelReview from "@/components/admin/PalletwaysFuelReview";
 import type { CarrierShipment, DpdPickup, PalletwaysCancellation } from "@/types/order";
 
@@ -20,6 +20,16 @@ type AdminOrder = Record<string, any> & {
   can_book_palletways?: boolean;
   palletways_cancellation?: PalletwaysCancellation | null;
   palletways_draft?: PalletwaysDraft | null;
+  palletways_draft_deleted?: boolean;
+};
+
+// Keep the cancellation task open until Palletways verifies deletion. Only
+// replace the manual form when the draft controls cover the entire task.
+const draftHandlesCancellation = (order: AdminOrder) => {
+  const { palletways_draft: draft, palletways_cancellation: task } = order;
+  if (!task?.required || task.consignments.length !== 1 || !draft || !canDeleteDraft(draft)) return false;
+  const [job] = task.consignments;
+  return job.reference === draft.reference && (job.uncertain ? draft.pending_action === "delete" : job.draft);
 };
 
 const shippingButton = "h-auto min-h-10 min-w-0 whitespace-normal rounded-lg font-semibold";
@@ -340,7 +350,10 @@ export default function AdminOrders() {
     try {
       const result = await apiFetch<{ order: AdminOrder; state: "draft" | "confirmed" | "deleted" | "pending" | "missing" }>(
         `/admin/orders/${id}/shipping/palletways/draft`,
-        { method: "POST", body: JSON.stringify({ action, reference: draft.reference }) },
+        { method: "POST", body: JSON.stringify({
+          action, reference: draft.reference,
+          delete_version: action === "delete" ? draft.delete_version ?? undefined : undefined,
+        }) },
       );
       await applyOrderResponse(result.order);
       if (result.state === "confirmed") toast.success("Palletways has sent this consignment to the depot.");
@@ -351,7 +364,7 @@ export default function AdminOrders() {
         ?? "Action awaiting verification. Use Check status before taking further action.");
       await loadOrders();
     } catch (error: any) {
-      toast.error(error?.message || "Check the draft in Pallet Connect before retrying.");
+      toast.error(error?.message || "Check the draft in Pallet Connect before taking further action.");
       if (modalVisit.current === visit) await syncOrderModal(id, true);
     } finally {
       setShippingBusy(null);
@@ -387,7 +400,8 @@ export default function AdminOrders() {
       });
       await applyOrderResponse(res.order);
       await loadOrders();
-      if (res.order.palletways_cancellation?.required) toast.warning(res.message);
+      if (draftHandlesCancellation(res.order)) toast.info("Refund processed. Delete the outstanding Palletways draft under Shipping.");
+      else if (res.order.palletways_cancellation?.required) toast.warning(res.message);
       else toast.success(res.message || "Refund processed successfully");
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : "Failed to process refund");
@@ -481,9 +495,11 @@ export default function AdminOrders() {
   const hasPalletways = Boolean(deliveryOption?.carrier_options?.palletways || palletwaysMode);
   const palletwaysOnly = hasPalletways && Object.keys(deliveryOption?.carrier_options ?? {}).length === 1;
   const newPalletwaysBooking = hasPalletways && !palletwaysRecords.length;
+  const draftDeleted = viewingOrder?.palletways_draft_deleted && !viewingOrder.palletways_draft && !palletwaysRecords.length;
   const canRetrievePalletwaysLabels = !simulatedShipping && palletwaysRecords.length > 0;
   const replacePalletwaysLabels = canRetrievePalletwaysLabels && palletwaysRecords.every(row => row.label_path);
-  const needsShippingLabel = viewingOrder?.palletways_draft?.pending_action !== "delete"
+  const needsShippingLabel = !(draftDeleted && !viewingOrder?.can_book_palletways)
+    && viewingOrder?.palletways_draft?.pending_action !== "delete"
     && (labelledParcelCount < expectedParcelCount || Boolean(viewingOrder?.dpd_ready_warning))
     && !(palletwaysOnly && canRetrievePalletwaysLabels);
   const bookingWarning = !hasPalletways || !needsShippingLabel ? null
@@ -611,7 +627,9 @@ export default function AdminOrders() {
                       <p className="mt-1 text-xs text-gray-700">DPD pickup · {dpdPickupStatus(order.dpd_pickup, order.dpd_ready_warning)}</p>
                     )}
                     {order.palletways_cancellation?.required && (
-                      <p className="mt-1 text-xs font-semibold text-amber-800">Palletways cancellation required</p>
+                      <p className="mt-1 text-xs font-semibold text-amber-800">
+                        {draftHandlesCancellation(order) ? "Palletways draft outstanding" : "Palletways cancellation required"}
+                      </p>
                     )}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
@@ -936,13 +954,18 @@ export default function AdminOrders() {
                     </div>
                   </div>
                   {bookingWarning && <p role="status" className="mx-4 mb-3 text-sm text-amber-800 sm:mx-5">{bookingWarning}</p>}
-                  {(newPalletwaysBooking || viewingOrder.palletways_draft) && (
+                  {draftDeleted && (
+                    <p role="status" className="mx-4 mb-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950 sm:mx-5">
+                      <strong>Draft deleted</strong> · Palletways confirmed deletion. Discard any printed labels.
+                    </p>
+                  )}
+                  {((newPalletwaysBooking && needsShippingLabel) || viewingOrder.palletways_draft) && (
                     <PalletwaysPacking parcels={deliveryOption?.carrier_options?.palletways?.parcels} />
                   )}
                   {viewingOrder.palletways_draft && (
                     <PalletwaysDraftPanel draft={viewingOrder.palletways_draft} busy={shippingDisabled} onAction={managePalletwaysDraft} />
                   )}
-                  {viewingOrder.palletways_cancellation && (
+                  {viewingOrder.palletways_cancellation && !draftHandlesCancellation(viewingOrder) && (
                     <PalletwaysCancellationPanel key={viewingOrder.palletways_cancellation.token}
                       task={viewingOrder.palletways_cancellation} busy={shippingDisabled} onRecord={recordPalletwaysCancellation} />
                   )}

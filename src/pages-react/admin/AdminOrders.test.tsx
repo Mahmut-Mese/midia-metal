@@ -66,13 +66,93 @@ describe('admin shipping and DPD pickup', () => {
   beforeEach(() => fetchMock.mockReset());
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-  it('keeps a Palletways deletion blocked until Check status verifies removal', async () => {
+  const draft = {
+    reference: 'MM-TEST', pending_action: 'delete', delete_verification: 'unverified',
+    can_confirm: false, can_delete: false, weight_kg: 51, lifts: 1, units: { MQP: 1 },
+  };
+  const cancellation = {
+    required: true, token: 'cancel-1', response: null, recorded_at: null,
+    consignments: [{ reference: draft.reference, draft: false, uncertain: true }],
+  };
+  const cancelledOrder = {
+    ...pickupOrder(null), status: 'cancelled', payment_status: 'refunded', can_book_palletways: false,
+    palletways_booking_mode: 'confirm', palletways_draft: draft, palletways_cancellation: cancellation,
+    shipping_metadata: {
+      mode: 'live', selected_delivery_option: { carrier_options: { palletways: {} } },
+      shipments: [{ provider: 'palletways', shipment_id: '123', status: 'pre_transit', requires_confirmation: true }],
+    },
+  };
+
+  it('offers Delete draft on a refunded order after Check status verifies that the draft is still outstanding', async () => {
+    const success = vi.spyOn(toast, 'success');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await open(cancelledOrder);
+    const panel = within(screen.getByRole('region', { name: 'Palletways draft' }));
+    expect(panel.queryByRole('button', { name: 'Delete draft' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Palletways cancellation' })).toBeVisible();
+    const outstanding = {
+      ...cancelledOrder, palletways_draft: { ...draft, delete_verification: 'outstanding', can_delete: true, delete_version: 1 },
+    };
+    fetchMock.mockResolvedValueOnce({ state: 'pending', order: outstanding }).mockResolvedValueOnce(page(outstanding));
+    fireEvent.click(panel.getByRole('button', { name: 'Check status' }));
+    const discard = await panel.findByRole('button', { name: 'Delete draft' });
+    expect(discard).toBeEnabled();
+    expect(panel.queryByText(/retry/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Confirm and send|Book and send|Create Palletways draft|Record cancellation/ })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Palletways cancellation' })).toBeNull();
+    expect(screen.getByText('Palletways draft outstanding')).toBeVisible();
+    expect(success).not.toHaveBeenCalled();
+
+    fireEvent.click(discard);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining(draft.reference));
+    const endpoint = '/admin/orders/1/shipping/palletways/draft';
+    const posts = () => fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST');
+    const check = [endpoint, { method: 'POST', body: JSON.stringify({ action: 'check', reference: draft.reference }) }];
+    expect(posts()).toEqual([check]);
+    const removed = {
+      ...cancelledOrder, palletways_draft: null, palletways_draft_deleted: true, palletways_cancellation: null, shipping_status: 'voided',
+      shipping_metadata: { ...cancelledOrder.shipping_metadata, shipments: [] },
+    };
+    fetchMock.mockResolvedValueOnce({ state: 'deleted', order: removed }).mockResolvedValueOnce(page(removed));
+    fireEvent.click(discard);
+    expect(await screen.findByText('Draft deleted')).toBeVisible();
+    expect(screen.queryByText('Palletways draft outstanding')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Palletways draft' })).toBeNull();
+    expect(posts()).toEqual([
+      check, [endpoint, { method: 'POST', body: JSON.stringify({ action: 'delete', reference: draft.reference, delete_version: 1 }) }],
+    ]);
+  });
+
+  it('shows a single Delete draft action instead of manual cancellation for an unsent draft', async () => {
+    const unsent = {
+      ...cancelledOrder, palletways_draft_deleted: true,
+      palletways_draft: { ...draft, pending_action: null, delete_verification: null, can_delete: true },
+      palletways_cancellation: { ...cancellation, consignments: [{ reference: draft.reference, draft: true, uncertain: false }] },
+    };
+    await open(unsent);
+    expect(screen.getByRole('button', { name: 'Delete draft' })).toBeEnabled();
+    expect(screen.queryByText('Draft deleted')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Palletways cancellation' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Confirm and send to depot' })).toBeNull();
+  });
+
+  it.each([
+    { reason: 'missing', savedDraft: { ...draft, missing: true, delete_verification: 'missing' }, consignments: cancellation.consignments },
+    { reason: 'confirmed', savedDraft: null, consignments: [{ reference: draft.reference, draft: false, uncertain: false }] },
+    { reason: 'additional', savedDraft: { ...draft, delete_verification: 'outstanding', can_delete: true, delete_version: 1 },
+      consignments: [...cancellation.consignments, { reference: 'MM-OTHER', draft: false, uncertain: false }] },
+  ])('retains manual cancellation for $reason consignments', async ({ savedDraft, consignments }) => {
+    const record = { ...cancelledOrder, palletways_draft: savedDraft, palletways_cancellation: { ...cancellation, consignments } };
+    await open(record);
+    const manual = within(screen.getByRole('region', { name: 'Palletways cancellation' }));
+    expect(manual.getByText(consignments[consignments.length - 1].reference)).toBeVisible();
+    expect(manual.getByRole('button', { name: 'Record cancellation' })).toBeDisabled();
+    if (!savedDraft?.can_delete) expect(screen.queryByRole('button', { name: 'Delete draft' })).toBeNull();
+  });
+
+  it('keeps a Palletways deletion blocked when status checks do not grant deletion permission', async () => {
     const warning = vi.spyOn(toast, 'warning');
     const success = vi.spyOn(toast, 'success');
-    const draft = {
-      reference: 'MM-TEST', pending_action: 'delete', delete_verification: 'unverified',
-      can_confirm: false, can_delete: false, weight_kg: 51, lifts: 1, units: { MQP: 1 },
-    };
     const record = {
       ...pickupOrder(null), palletways_booking_mode: 'confirm', can_book_palletways: true,
       palletways_draft: draft, shipping_metadata: { mode: 'live', shipments: [], selected_delivery_option: { carrier_options: { palletways: {} } } },

@@ -294,7 +294,7 @@ class PalletwaysCheckoutTest extends TestCase
         $this->assertSame(array_fill(0, count($invalid), '/constatusbyid/123456789'), $this->carrierPaths());
     }
 
-    public function test_delete_ok_but_still_not_sent_blocks_resubmission_until_verified_then_allows_explicit_rebooking(): void
+    public function test_outstanding_draft_blocks_replayed_requests_and_rebooking_until_verified_deletion(): void
     {
         [$order, $url, $reference] = $this->savedDraft();
         $unchanged = $this->draftResponse($reference);
@@ -306,7 +306,8 @@ class PalletwaysCheckoutTest extends TestCase
             ->assertJsonPath('order.palletways_draft.pending_action', 'delete')
             ->assertJsonPath('order.palletways_draft.delete_verification', 'outstanding')
             ->assertJsonPath('order.palletways_draft.can_confirm', false)
-            ->assertJsonPath('order.palletways_draft.can_delete', false);
+            ->assertJsonPath('order.palletways_draft.can_delete', true)
+            ->assertJsonPath('order.palletways_draft.delete_version', 1);
         $this->assertSame($message, $order->refresh()->shipping_metadata['palletways_history'][0]['response']['detail_message']);
         $this->postJson($url, $request)->assertConflict();
         $this->postJson($url, ['reference' => $reference, 'action' => 'confirm'])->assertConflict();
@@ -316,9 +317,92 @@ class PalletwaysCheckoutTest extends TestCase
         $this->assertSame(['/constatusbyid/123456789', '/deletepcconsignment/123456789', '/constatusbyid/123456789',
             '/constatusbyid/123456789', '/constatusbyid/123456789'], $this->carrierPaths());
         $this->fakeCarrier();
-        $this->postJson('/api/admin/orders/'.$order->id.'/shipping/label', ['palletways_draft' => true])->assertOk();
+        $this->postJson('/api/admin/orders/'.$order->id.'/shipping/label', ['palletways_draft' => true])->assertOk()
+            ->assertJsonPath('palletways_draft_deleted', false);
         $this->assertNotSame($reference, $order->refresh()->shipping_metadata['palletways_booking']['reference']);
         $this->postJson($url, $request)->assertConflict();
+    }
+
+    public function test_cancelled_order_can_delete_an_earlier_outstanding_draft_only_after_verification(): void
+    {
+        [$order, $url, $reference] = $this->savedDraft();
+        // Earlier versions could acknowledge the request without committing it.
+        $meta = $order->shipping_metadata;
+        $meta['palletways_booking'] += ['pending_action' => 'delete', 'acknowledged' => true];
+        $meta['palletways_history'][] = ['event' => 'delete_requested', 'reference' => $reference];
+        $order->update(['status' => 'cancelled', 'payment_status' => 'refunded', 'shipping_metadata' => $meta]);
+        $draft = $this->draftResponse($reference, ['cust_ref' => $order->order_number]);
+        Http::fakeSequence()->push($draft)->push($draft)
+            ->push(['Status' => ['Code' => 'OK']])
+            ->push($this->draftResponse('', ['status' => 'deleted by customer', 'cust_ref' => $order->order_number]));
+
+        $delete = ['reference' => $reference, 'action' => 'delete', 'delete_version' => 1];
+        $this->postJson($url, $delete)->assertConflict();
+        $this->postJson($url, ['reference' => $reference, 'action' => 'check'])->assertOk()
+            ->assertJsonPath('order.palletways_draft.delete_verification', 'outstanding')
+            ->assertJsonPath('order.palletways_draft.can_delete', true)
+            ->assertJsonPath('order.palletways_draft.delete_version', 1)
+            ->assertJsonPath('order.palletways_draft.can_confirm', false)
+            ->assertJsonPath('order.palletways_cancellation.required', true)
+            ->assertJsonPath('order.palletways_draft_deleted', false);
+        $this->deleteJson('/api/admin/orders/'.$order->id)->assertConflict();
+        $this->postJson($url, ['reference' => $reference, 'action' => 'confirm'])->assertConflict();
+        $this->assertSame(['/constatusbyid/123456789'], $this->carrierPaths());
+        $this->postJson($url, $delete)->assertOk()->assertJsonPath('state', 'deleted')
+            ->assertJsonPath('order.palletways_draft', null)->assertJsonPath('order.palletways_cancellation', null)
+            ->assertJsonPath('order.palletways_draft_deleted', true)
+            ->assertJsonPath('order.status', 'cancelled')->assertJsonPath('order.payment_status', 'refunded');
+        $this->getJson('/api/admin/orders/'.$order->id)->assertOk()->assertJsonPath('palletways_draft_deleted', true);
+        $this->postJson($url, $delete)->assertConflict();
+        $this->assertSame(['/constatusbyid/123456789', '/constatusbyid/123456789',
+            '/deletepcconsignment/123456789', '/constatusbyid/123456789'], $this->carrierPaths());
+        Http::assertSent(fn (Request $request) => str_contains($request->url(), 'commit=true'));
+    }
+
+    public function test_each_outstanding_delete_consumes_its_version_and_uncertainty_removes_permission(): void
+    {
+        [$order, $url, $reference] = $this->savedDraft();
+        $draft = $this->draftResponse($reference);
+        $ok = ['Status' => ['Code' => 'OK']];
+        Http::fakeSequence()->push($draft)->push($ok)->push($draft)
+            ->push($draft)->push($ok)->push($draft)
+            ->push($draft)->push(['Status' => ['Code' => 'ERROR']])
+            ->push($draft)->push($this->draftResponse($reference, ['status' => 'sent']));
+        $delete = ['action' => 'delete', 'reference' => $reference];
+        $this->postJson($url, $delete)->assertOk()->assertJsonPath('order.palletways_draft.delete_version', 1);
+        $this->postJson($url, $delete + ['delete_version' => 1])->assertOk()->assertJsonPath('order.palletways_draft.delete_version', 2);
+        $this->postJson($url, $delete + ['delete_version' => 1])->assertConflict();
+        $this->postJson($url, $delete + ['delete_version' => 2])->assertOk()
+            ->assertJsonPath('order.palletways_draft.delete_verification', 'unverified')
+            ->assertJsonPath('order.palletways_draft.can_delete', false)
+            ->assertJsonPath('order.palletways_draft.delete_version', null);
+        $this->postJson($url, $delete + ['delete_version' => 3])->assertConflict();
+        $this->postJson($url, ['action' => 'check', 'reference' => $reference])->assertOk()
+            ->assertJsonPath('order.palletways_draft.delete_version', 3);
+        // Dispatch in the portal between Check status and Delete draft wins.
+        $this->postJson($url, $delete + ['delete_version' => 3])->assertOk()
+            ->assertJsonPath('state', 'confirmed')->assertJsonPath('order.palletways_draft_deleted', false);
+        $this->assertSame(3, array_count_values($this->carrierPaths())['/deletepcconsignment/123456789']);
+        $this->assertSame(['delete_requested', 'delete_requested', 'delete_requested', 'confirmed'],
+            array_column($order->refresh()->shipping_metadata['palletways_history'], 'event'));
+    }
+
+    public function test_mismatched_preflight_invalidates_the_earlier_outstanding_result_without_deleting(): void
+    {
+        [$order, $url, $reference] = $this->savedDraft();
+        $draft = $this->draftResponse($reference);
+        Http::fakeSequence()->push($draft)->push(['Status' => ['Code' => 'OK']])->push($draft)
+            ->push($this->draftResponse($reference, ['cust_ref' => 'OTHER-ORDER']));
+        $delete = ['action' => 'delete', 'reference' => $reference];
+        $this->postJson($url, $delete)->assertOk()->assertJsonPath('order.palletways_draft.delete_version', 1);
+        $this->postJson($url, $delete + ['delete_version' => 1])->assertUnprocessable();
+        $this->getJson('/api/admin/orders/'.$order->id)->assertOk()
+            ->assertJsonPath('palletways_draft.delete_verification', 'unverified')
+            ->assertJsonPath('palletways_draft.can_delete', false)
+            ->assertJsonPath('palletways_draft_deleted', false);
+        $this->postJson($url, $delete + ['delete_version' => 1])->assertConflict();
+        $this->assertSame(['/constatusbyid/123456789', '/deletepcconsignment/123456789',
+            '/constatusbyid/123456789', '/constatusbyid/123456789'], $this->carrierPaths());
     }
 
     public function test_uncertain_confirmation_cannot_be_repeated_and_an_absent_record_does_not_prove_deletion(): void

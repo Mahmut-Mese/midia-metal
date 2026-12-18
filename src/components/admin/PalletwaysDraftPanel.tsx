@@ -6,12 +6,19 @@ export interface PalletwaysDraft {
   reference: string;
   pending_action: "confirm" | "delete" | null;
   delete_verification?: "outstanding" | "missing" | "unverified" | null;
+  delete_version?: number | null;
   missing?: boolean;
   can_confirm: boolean;
   can_delete: boolean;
   weight_kg: number;
   lifts: number;
   units: Record<string, number>;
+}
+
+export function canDeleteDraft(draft: PalletwaysDraft) {
+  return draft.can_delete && !draft.missing && (!draft.pending_action || (
+    draft.pending_action === "delete" && draft.delete_verification === "outstanding" && draft.delete_version != null
+  ));
 }
 
 export function deletionNotice(draft?: PalletwaysDraft | null) {
@@ -69,6 +76,7 @@ export default function PalletwaysDraftPanel({ draft, busy, onAction }: Props) {
   const units = Object.entries(draft.units).map(([type, count]) => `${count} × ${type}`).join(", ");
   const pending = draft.pending_action;
   const deletion = deletionNotice(draft);
+  const deletable = canDeleteDraft(draft);
   const confirm = () => {
     if (window.confirm(`Send draft ${draft.reference} (${units}, ${draft.weight_kg} kg) to the depot now? Charges may apply. Once sent, contact the depot for changes or cancellation.`)) {
       void onAction("confirm");
@@ -91,19 +99,25 @@ export default function PalletwaysDraftPanel({ draft, busy, onAction }: Props) {
       <p className="break-all font-mono text-xs">{draft.reference}</p>
       <p className="tabular-nums">{draft.lifts} {draft.lifts === 1 ? "lift" : "lifts"} · {units} · {draft.weight_kg} kg declared</p>
       {deletion ? (
-        <p role="alert">{deletion.message} Use Check status to verify without resending the request. Do not book again.</p>
+        <p role="alert">
+          {deletion.message} {deletable
+            ? "We’ll check the status again before deleting it."
+            : "Use Check status to verify without resending the request. Do not book again."}
+        </p>
       ) : pending ? (
         <p role="alert">Palletways has yet to verify dispatch. Check Outstanding Consignments before taking further action. Do not book again.</p>
       ) : draft.missing ? (
         <p role="alert">Palletways could not find this draft. Confirm its status with the depot before rebooking.</p>
       ) : (
-        <p>Check the reference, weight and destination in Pallet Connect → Outstanding Cons. before dispatch.</p>
+        <p>{draft.can_confirm
+          ? "Check the reference, weight and destination in Pallet Connect → Outstanding Cons. before dispatch."
+          : "Check this reference in Pallet Connect → Outstanding Cons."}</p>
       )}
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void onAction("check")}>
           <RefreshCcw aria-hidden="true" />Check status
         </Button>
-        {!pending && !draft.missing && draft.can_delete && (
+        {deletable && (
           <Button type="button" variant="outline" size="sm" className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800" disabled={busy} onClick={discard}>
             <Trash2 aria-hidden="true" />Delete draft
           </Button>

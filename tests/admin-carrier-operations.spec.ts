@@ -174,8 +174,10 @@ test('Palletways portal draft, label recovery and cancellation stay separate fro
   await expect(page.getByRole('button', { name: 'Create Palletways draft' })).toHaveCount(0);
 });
 
-for (const action of ['confirm', 'delete'] as const) {
-  test(`saved Palletways draft requires approval to ${action} and a status check after an uncertain response`, async ({ page }) => {
+for (const scenario of ['confirm', 'delete', 'refunded draft'] as const) {
+  test(`saved Palletways draft requires approval and a status check after an uncertain response (${scenario})`, async ({ page }) => {
+    const refunded = scenario === 'refunded draft';
+    const action = scenario === 'confirm' ? 'confirm' : 'delete';
     const adminApi = API_BASE.replace(/\/v1$/, '/admin');
     const login = await page.request.post(`${adminApi}/login`, { data: seededAdmin });
     expect(login.ok()).toBeTruthy();
@@ -205,6 +207,15 @@ for (const action of ['confirm', 'delete'] as const) {
         }],
       },
     };
+    if (refunded) {
+      Object.assign(order, {
+        payment_status: 'refunded', status: 'cancelled', can_book_palletways: false,
+        palletways_cancellation: {
+          required: true, token: 'cancel-draft', consignments: [{ reference, draft: false, uncertain: true }],
+        },
+      });
+      Object.assign(draft, { pending_action: 'delete', can_confirm: false, can_delete: false, delete_verification: 'unverified' });
+    }
     const requests: unknown[] = [];
     await page.route('**/api/admin/orders**', async route => {
       const request = route.request();
@@ -215,6 +226,17 @@ for (const action of ['confirm', 'delete'] as const) {
       expect(request.method()).toBe('POST');
       const body = request.postDataJSON();
       requests.push(body);
+      if (refunded) {
+        if (requests.length === 1) {
+          expect(body).toEqual({ action: 'check', reference });
+          Object.assign(draft, { can_delete: true, delete_verification: 'outstanding', delete_version: 1 });
+          return route.fulfill({ json: { state: 'pending', order } });
+        }
+        expect(body).toEqual({ action: 'delete', reference, delete_version: 1 });
+        Object.assign(order, { palletways_draft: null, palletways_draft_deleted: true, palletways_cancellation: null, shipping_status: 'voided' });
+        order.shipping_metadata.shipments = [];
+        return route.fulfill({ json: { state: 'deleted', order } });
+      }
       if (requests.length === 1) {
         expect(body).toEqual({ action, reference });
         Object.assign(draft, { pending_action: action, can_confirm: false, can_delete: false });
@@ -238,6 +260,24 @@ for (const action of ['confirm', 'delete'] as const) {
     const send = panel.getByRole('button', { name: 'Confirm and send to depot' });
     const discard = panel.getByRole('button', { name: 'Delete draft' });
     const create = page.getByRole('button', { name: 'Create Palletways draft' });
+    if (refunded) {
+      await expect(discard).toHaveCount(0);
+      await panel.getByRole('button', { name: 'Check status' }).click();
+      await expect(discard).toBeEnabled();
+      await expect(page.getByRole('region', { name: 'Palletways cancellation' })).toHaveCount(0);
+      await expect(send).toHaveCount(0);
+      await expect(panel).not.toContainText(/retry/i);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(discard).toBeVisible();
+      expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      page.once('dialog', dialog => dialog.accept());
+      await discard.click();
+      await expect(page.getByText('Draft deleted', { exact: true })).toBeVisible();
+      await expect(create).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Book and send to depot' })).toHaveCount(0);
+      expect(requests).toHaveLength(2);
+      return;
+    }
     await expect(panel.getByText('Not sent')).toBeVisible();
     await expect(page.getByText('Draft Delivery Ltd', { exact: true })).toBeVisible();
     await expect(page.getByText(/120 × 110 × 107 cm/)).toBeVisible();
