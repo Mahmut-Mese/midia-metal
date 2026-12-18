@@ -32,7 +32,8 @@ final class PalletwaysDraft
         }
         $pending = $booking['pending_action'] ?? null;
         $missing = ! empty($booking['missing']);
-        $enabled = config('services.shipping.carriers.palletways.booking_enabled', false) && ! $pending && ! $missing;
+        $enabled = config('services.shipping.carriers.palletways.booking_enabled', false) && ! $missing;
+        $outstanding = $pending === 'delete' && ($booking['delete_verification'] ?? null) === 'outstanding';
         $pallets = $quote['carrier_options']['palletways']['pallets'] ?? [];
 
         return [
@@ -41,22 +42,35 @@ final class PalletwaysDraft
             'delete_verification' => $pending === 'delete'
                 ? ($missing ? 'missing' : ($booking['delete_verification'] ?? 'unverified')) : null,
             'missing' => $missing,
-            'can_confirm' => $enabled && config('services.shipping.carriers.palletways.confirm_bookings', false)
+            'can_confirm' => $enabled && ! $pending && config('services.shipping.carriers.palletways.confirm_bookings', false)
                 && PalletwaysGateway::canBook($order),
-            'can_delete' => $enabled,
+            'can_delete' => $enabled && (! $pending || $outstanding),
+            // Each request appends to the history. A stale click cannot delete again
+            // even if Palletways immediately reports the same draft as outstanding.
+            'delete_version' => $enabled && $outstanding ? count($meta['palletways_history'] ?? []) : null,
             'weight_kg' => (int) ceil(array_sum(array_column($pallets, 'weight_kg'))),
             'lifts' => $records->count(),
             'units' => array_count_values(array_column($pallets, 'type')),
         ];
     }
 
-    public function run(Order $order, string $reference, string $action, int $actor): string
+    public function run(Order $order, string $reference, string $action, int $actor, ?int $deleteVersion = null): string
     {
-        return Cache::lock('carrier-booking:'.$order->id, 180)->block(1, function () use ($order, $reference, $action, $actor) {
-            $draft = $this->check($order, $reference, $action);
+        return Cache::lock('carrier-booking:'.$order->id, 180)->block(1, function () use ($order, $reference, $action, $actor, $deleteVersion) {
+            $draft = $this->check($order, $reference, $action, $deleteVersion);
             $booking = $order->shipping_metadata['palletways_booking'];
             $id = (string) $booking['shipment_id'];
-            $status = $this->carrier->draftStatus($id, $reference, $order->order_number);
+            try {
+                $status = $this->carrier->draftStatus($id, $reference, $order->order_number);
+            } catch (RuntimeException $exception) {
+                // A failed lookup supersedes any earlier NOT SENT verification.
+                if ($draft['delete_version'] !== null) {
+                    $meta = $order->refresh()->shipping_metadata;
+                    unset($meta['palletways_booking']['delete_verification']);
+                    $order->update(['shipping_metadata' => $meta]);
+                }
+                throw $exception;
+            }
             if ($action === 'check' || $status['state'] !== 'draft') {
                 return $this->reconcile($order, $status, $actor);
             }
@@ -66,8 +80,12 @@ final class PalletwaysDraft
             }
             // Re-read payment and order state after the network lookup. Persist the
             // intent first so timeouts and repeat clicks cannot submit twice.
-            $this->check($order, $reference, $action);
+            $this->check($order, $reference, $action, $deleteVersion);
             $meta = $order->shipping_metadata;
+            if ((string) $meta['palletways_booking']['shipment_id'] !== $id) {
+                throw new ConflictHttpException('The Palletways consignment has changed. Reload this order.');
+            }
+            unset($meta['palletways_booking']['acknowledged'], $meta['palletways_booking']['delete_verification']);
             $meta['palletways_booking']['pending_action'] = $action;
             $meta['palletways_history'][] = $this->event($booking, $action.'_requested', $actor);
             $requestIndex = array_key_last($meta['palletways_history']);
@@ -95,7 +113,7 @@ final class PalletwaysDraft
         });
     }
 
-    private function check(Order $order, string $reference, string $action): array
+    private function check(Order $order, string $reference, string $action, ?int $deleteVersion): array
     {
         $draft = $this->details($order->refresh());
         if (! $draft || ! hash_equals($draft['reference'], $reference)) {
@@ -103,6 +121,9 @@ final class PalletwaysDraft
         }
         if ($action !== 'check' && empty($draft['can_'.$action])) {
             throw new ConflictHttpException('This draft action is unavailable. Check the payment and current Palletways status.');
+        }
+        if ($action === 'delete' && $draft['delete_version'] !== $deleteVersion) {
+            throw new ConflictHttpException('This deletion request is out of date. Check the current Palletways status.');
         }
 
         return $draft;
@@ -150,8 +171,8 @@ final class PalletwaysDraft
             return isset($booking['pending_action']) ? 'pending' : $state;
         }
 
-        $meta['palletways_history'][] = $this->event($booking, $state, $actor);
         if ($state === 'confirmed') {
+            $meta['palletways_history'][] = $this->event($booking, $state, $actor);
             $meta['palletways_booking']['state'] = 'confirmed';
             unset($meta['palletways_booking']['pending_action'], $meta['palletways_booking']['acknowledged'],
                 $meta['palletways_booking']['missing'], $meta['palletways_booking']['delete_verification']);
@@ -174,6 +195,7 @@ final class PalletwaysDraft
 
         // Keep other carriers, the paid quote and the order intact. A replacement
         // requires a new explicit booking action after this verified deletion.
+        $meta['palletways_history'][] = $this->event($booking, $state, $actor) + ['verified' => true];
         $meta['shipments'] = array_values(array_filter($meta['shipments'], fn ($r) => $r['provider'] !== 'palletways'));
         unset($meta['palletways_booking'], $meta['booking_attempts']['palletways'], $meta['carrier_metadata']['palletways'],
             $meta['label_path'], $meta['label_disk'], $meta['tracking_detail']);

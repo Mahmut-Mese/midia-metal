@@ -34,10 +34,16 @@ class AdminOrderResource extends JsonResource
         $summary = $readiness['summary'];
         $canQueue = ! $entry || in_array($entry->status, ['failed', 'cancelled'], true);
         $palletways = config('services.shipping.carriers.palletways');
-        $hasPalletways = data_get($order->shipping_metadata, 'selected_delivery_option.carrier_options.palletways') !== null;
+        $meta = $order->shipping_metadata ?? [];
+        $hasPalletways = data_get($meta, 'selected_delivery_option.carrier_options.palletways') !== null;
+        $lastEvent = last($meta['palletways_history'] ?? []);
+        $cancellation = PalletwaysCancellation::forOrder($order);
 
         return array_merge($order->toArray(), [
-            'palletways_cancellation' => PalletwaysCancellation::forOrder($order),
+            'palletways_cancellation' => $cancellation,
+            'palletways_draft_deleted' => ! $cancellation && empty($meta['palletways_booking'])
+                && empty($meta['booking_attempts']['palletways'])
+                && ($lastEvent['event'] ?? null) === 'deleted' && ($lastEvent['verified'] ?? false),
             'palletways_draft' => $hasPalletways ? app(PalletwaysDraft::class)->details($order) : null,
             'palletways_booking_mode' => $hasPalletways ? match (true) {
                 config('services.shipping.mock') && app()->environment('local', 'testing') => 'mock',

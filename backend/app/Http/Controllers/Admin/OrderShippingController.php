@@ -119,10 +119,12 @@ class OrderShippingController extends Controller
         $input = $request->validate([
             'reference' => 'required|string|max:100',
             'action' => 'required|string|in:check,confirm,delete',
+            'delete_version' => 'sometimes|prohibited_unless:action,delete|integer|min:0',
             'shipment_id' => 'prohibited',
         ]);
         try {
-            $state = $draft->run($order, $input['reference'], $input['action'], (int) $request->user()->id);
+            $state = $draft->run($order, $input['reference'], $input['action'], (int) $request->user()->id,
+                isset($input['delete_version']) ? (int) $input['delete_version'] : null);
         } catch (LockTimeoutException) {
             return response()->json(['message' => 'Another shipping action is in progress. Refresh the order.'], 409);
         } catch (ConflictHttpException $e) {
