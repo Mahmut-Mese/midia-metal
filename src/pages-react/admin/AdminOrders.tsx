@@ -7,8 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import CarrierShipments, { carrierDisplayName, shippingStatusLabel } from "@/components/admin/CarrierShipments";
 import DpdPickupControls, { dpdPickupStatus } from "@/components/admin/DpdPickupControls";
-import PalletwaysCancellationPanel from "@/components/admin/PalletwaysCancellationPanel";
-import PalletwaysDraftPanel, { canDeleteDraft, deletionNotice, PalletwaysPacking, type DraftAction, type PalletwaysDraft } from "@/components/admin/PalletwaysDraftPanel";
+import PalletwaysDraftPanel, { PalletwaysPacking, type DraftAction, type PalletwaysDraft } from "@/components/admin/PalletwaysDraftPanel";
 import PalletwaysFuelReview from "@/components/admin/PalletwaysFuelReview";
 import type { CarrierShipment, DpdPickup, PalletwaysCancellation } from "@/types/order";
 
@@ -23,14 +22,22 @@ type AdminOrder = Record<string, any> & {
   palletways_draft_deleted?: boolean;
 };
 
-// Keep the cancellation task open until Palletways verifies deletion. Only
-// replace the manual form when the draft controls cover the entire task.
-const draftHandlesCancellation = (order: AdminOrder) => {
-  const { palletways_draft: draft, palletways_cancellation: task } = order;
-  if (!task?.required || task.consignments.length !== 1 || !draft || !canDeleteDraft(draft)) return false;
-  const [job] = task.consignments;
-  return job.reference === draft.reference && (job.uncertain ? draft.pending_action === "delete" : job.draft);
-};
+type DraftResult = { order: AdminOrder; state: "draft" | "confirmed" | "deleted" | "pending" | "missing" };
+
+function requestDraftAction(id: number, draft: PalletwaysDraft, action: DraftAction | "check") {
+  return apiFetch<DraftResult>(`/admin/orders/${id}/shipping/palletways/draft`, {
+    method: "POST",
+    body: JSON.stringify({
+      action, reference: draft.reference,
+      delete_version: action === "delete" ? draft.delete_version ?? undefined : undefined,
+    }),
+  });
+}
+
+function needsDraftCheck(draft: PalletwaysDraft) {
+  return draft.missing || draft.pending_action === "confirm" ||
+    (draft.pending_action === "delete" && draft.delete_verification !== "outstanding");
+}
 
 const shippingButton = "h-auto min-h-10 min-w-0 whitespace-normal rounded-lg font-semibold";
 const primaryShippingButton = `${shippingButton} bg-[#10275c] text-white hover:bg-[#1b3879]`;
@@ -104,10 +111,10 @@ export default function AdminOrders() {
   const requestSequence = useRef(0);
   const modalVisit = useRef(0);
   const carrierRequests = useRef(new Map<number, Promise<AdminOrder>>());
-  const [trackingSync, setTrackingSync] = useState<"updating" | "failed" | null>(null);
+  const [trackingSync, setTrackingSync] = useState<"updating" | "checkingDraft" | "failed" | null>(null);
   const [showReadyWarning, setShowReadyWarning] = useState(false);
   const { sort, toggleSort } = useTableSort("created_at", "desc");
-  const [shippingBusy, setShippingBusy] = useState<"label" | "retrieve" | "void" | "pickup" | "record" | "draft" | null>(null);
+  const [shippingBusy, setShippingBusy] = useState<"label" | "retrieve" | "void" | "pickup" | "draft" | null>(null);
   const [pickupNeedsRefresh, setPickupNeedsRefresh] = useState<number | null>(null);
   const [refunding, setRefunding] = useState(false);
   const [bankRefundRequest, setBankRefundRequest] = useState<any>(null);
@@ -158,22 +165,29 @@ export default function AdminOrders() {
     if (!open) setViewingOrder(null);
     try {
       const order = await apiFetch<AdminOrder>(`/admin/orders/${orderId}`);
-      const track = hasTrackableShipment(order);
-      if (open && modalVisit.current === visit) {
+      if (open && modalVisit.current !== visit) return;
+      const draft = order.palletways_draft;
+      const checkDraft = draft && needsDraftCheck(draft);
+      const track = !checkDraft && hasTrackableShipment(order);
+      if (open) {
         setViewingOrder(order);
-        setTrackingSync(track ? "updating" : null);
+        setTrackingSync(checkDraft ? "checkingDraft" : track ? "updating" : null);
       }
       let latest = order;
-      if (track) {
+      if (track || (open && checkDraft)) {
         try {
-          latest = { ...order, ...await refreshCarrierTracking(orderId) };
+          // A draft lookup replaces tracking on open, including for refunded orders.
+          latest = checkDraft
+            ? (await requestDraftAction(orderId, draft, "check")).order
+            : { ...order, ...await refreshCarrierTracking(orderId) };
           if (open && modalVisit.current === visit) {
             setViewingOrder(current => current === order ? latest : current);
             setTrackingSync(null);
           }
         } catch {
           if (modalVisit.current === visit) {
-            if (open) setTrackingSync("failed");
+            if (checkDraft) setTrackingSync(null); // Keep the unresolved badge and blocked actions.
+            else if (open) setTrackingSync("failed");
             else toast.warning("Carrier tracking is unavailable. Showing the last saved status.");
           }
         }
@@ -348,41 +362,19 @@ export default function AdminOrders() {
     const visit = modalVisit.current;
     setShippingBusy("draft");
     try {
-      const result = await apiFetch<{ order: AdminOrder; state: "draft" | "confirmed" | "deleted" | "pending" | "missing" }>(
-        `/admin/orders/${id}/shipping/palletways/draft`,
-        { method: "POST", body: JSON.stringify({
-          action, reference: draft.reference,
-          delete_version: action === "delete" ? draft.delete_version ?? undefined : undefined,
-        }) },
-      );
-      await applyOrderResponse(result.order);
+      let result = await requestDraftAction(id, draft, action);
+      const pending = result.order.palletways_draft;
+      if (result.state === "pending" && pending && pending.reference === draft.reference && needsDraftCheck(pending)) {
+        // A single status lookup can settle an ambiguous response without a second submission.
+        result = await requestDraftAction(id, pending, "check").catch(() => result);
+      }
+      if (modalVisit.current === visit) await applyOrderResponse(result.order);
       if (result.state === "confirmed") toast.success("Palletways has sent this consignment to the depot.");
       else if (result.state === "deleted") toast.success("Palletways draft deleted. Discard any printed labels.");
-      else if (result.state === "draft") toast.info("The draft is still outstanding in Pallet Connect.");
-      else if (result.state === "missing") toast.warning("Palletways could not find this draft. Check with the depot before rebooking.");
-      else toast.warning(deletionNotice(result.order.palletways_draft)?.message
-        ?? "Action awaiting verification. Use Check status before taking further action.");
       await loadOrders();
     } catch (error: any) {
       toast.error(error?.message || "Check the draft in Pallet Connect before taking further action.");
       if (modalVisit.current === visit) await syncOrderModal(id, true);
-    } finally {
-      setShippingBusy(null);
-    }
-  };
-
-  const recordPalletwaysCancellation = async (response: string) => {
-    if (!viewingOrder?.palletways_cancellation?.required || shippingDisabled) return;
-    setShippingBusy("record");
-    try {
-      const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}/shipping/palletways/cancellation`, {
-        method: "POST", body: JSON.stringify({ token: viewingOrder.palletways_cancellation.token, response }),
-      });
-      await applyOrderResponse(updated);
-      await loadOrders();
-      toast.success("Palletways cancellation recorded");
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not save the Palletways cancellation.");
     } finally {
       setShippingBusy(null);
     }
@@ -394,15 +386,14 @@ export default function AdminOrders() {
 
     setRefunding(true);
     try {
-      const res = await apiFetch<{ order: any; message: string }>(`/admin/orders/${viewingOrder.id}/refund`, {
+      const res = await apiFetch<{ order: AdminOrder; message: string }>(`/admin/orders/${viewingOrder.id}/refund`, {
         method: "POST",
         body: amount ? JSON.stringify({ amount }) : undefined,
       });
       await applyOrderResponse(res.order);
       await loadOrders();
-      if (draftHandlesCancellation(res.order)) toast.info("Refund processed. Delete the outstanding Palletways draft under Shipping.");
-      else if (res.order.palletways_cancellation?.required) toast.warning(res.message);
-      else toast.success(res.message || "Refund processed successfully");
+      const message = res.order.palletways_cancellation?.required ? null : res.message;
+      toast.success(message || "Refund processed successfully");
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : "Failed to process refund");
     } finally {
@@ -499,7 +490,8 @@ export default function AdminOrders() {
   const canRetrievePalletwaysLabels = !simulatedShipping && palletwaysRecords.length > 0;
   const replacePalletwaysLabels = canRetrievePalletwaysLabels && palletwaysRecords.every(row => row.label_path);
   const needsShippingLabel = !(draftDeleted && !viewingOrder?.can_book_palletways)
-    && viewingOrder?.palletways_draft?.pending_action !== "delete"
+    && !viewingOrder?.palletways_draft?.pending_action && !viewingOrder?.palletways_draft?.missing
+    && !(palletwaysOnly && viewingOrder?.palletways_cancellation)
     && (labelledParcelCount < expectedParcelCount || Boolean(viewingOrder?.dpd_ready_warning))
     && !(palletwaysOnly && canRetrievePalletwaysLabels);
   const bookingWarning = !hasPalletways || !needsShippingLabel ? null
@@ -510,7 +502,7 @@ export default function AdminOrders() {
     : null;
   const canMarkPickupReady = Boolean(viewingOrder?.can_mark_dpd_ready && !viewingOrder.dpd_ready_warning);
   const showReadyAction = viewingOrder && pickupNeedsRefresh !== viewingOrder.id && (canMarkPickupReady || viewingOrder.dpd_ready_warning);
-  const shippingDisabled = shippingBusy !== null || trackingSync === "updating" || refunding || reviewingRequest;
+  const shippingDisabled = shippingBusy !== null || trackingSync === "updating" || trackingSync === "checkingDraft" || refunding || reviewingRequest;
   const canCancelShipments = shipments.some(shipment => shipment.status !== "voided" && (simulatedShipping || shipment.provider === "fedex"));
 
   const handleDownloadShippingLabel = () => {
@@ -625,11 +617,6 @@ export default function AdminOrders() {
                     </span>
                     {(order.dpd_pickup || order.can_mark_dpd_ready || order.dpd_ready_warning) && (
                       <p className="mt-1 text-xs text-gray-700">DPD pickup · {dpdPickupStatus(order.dpd_pickup, order.dpd_ready_warning)}</p>
-                    )}
-                    {order.palletways_cancellation?.required && (
-                      <p className="mt-1 text-xs font-semibold text-amber-800">
-                        {draftHandlesCancellation(order) ? "Palletways draft outstanding" : "Palletways cancellation required"}
-                      </p>
                     )}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
@@ -964,10 +951,6 @@ export default function AdminOrders() {
                   )}
                   {viewingOrder.palletways_draft && (
                     <PalletwaysDraftPanel draft={viewingOrder.palletways_draft} busy={shippingDisabled} onAction={managePalletwaysDraft} />
-                  )}
-                  {viewingOrder.palletways_cancellation && !draftHandlesCancellation(viewingOrder) && (
-                    <PalletwaysCancellationPanel key={viewingOrder.palletways_cancellation.token}
-                      task={viewingOrder.palletways_cancellation} busy={shippingDisabled} onRecord={recordPalletwaysCancellation} />
                   )}
                   {showReadyWarning && viewingOrder.dpd_ready_warning && (
                     <p id="order-ready-warning" role="alert" className="mx-4 mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 sm:mx-5">

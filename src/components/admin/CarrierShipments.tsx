@@ -66,7 +66,6 @@ export default function CarrierShipments({ orderId, shipments, mode, summary, ca
                 {shipment.tracking_number && shipment.tracking_number !== displayedSummary?.tracking_number && (
                   <p className="break-all text-[#10275c]">Tracking: {shipment.tracking_number}</p>
                 )}
-                {shipment.requires_confirmation && !cancellationHandled && <p className="mt-2 text-sm text-amber-800">Palletways portal draft. Delete it in the portal to discard it. Confirm it there only when ready for dispatch.</p>}
                 {shipment.carrier_status_code && <p className="mt-1 text-xs text-gray-600">Carrier status code: {shipment.carrier_status_code}</p>}
                 {(shipment.tracking_detail || shipment.provider_status) && <p className="mt-1 text-sm text-gray-700">Carrier update: {shipment.tracking_detail || shipment.provider_status}</p>}
                 {shipment.label_review_required && <p className="mt-2 text-sm text-amber-800">Open and check this PDF before printing. Palletways can return an error message inside a PDF.</p>}
