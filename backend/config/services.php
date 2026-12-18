@@ -37,6 +37,13 @@ return [
         ],
     ],
 
+    'bank_transfer' => [
+        'bank_name' => env('BANK_TRANSFER_BANK_NAME'),
+        'account_name' => env('BANK_TRANSFER_ACCOUNT_NAME'),
+        'sort_code' => env('BANK_TRANSFER_SORT_CODE'),
+        'account_number' => env('BANK_TRANSFER_ACCOUNT_NUMBER'),
+    ],
+
     'stripe' => [
         'key' => env('STRIPE_KEY'),
         'secret' => env('STRIPE_SECRET'),

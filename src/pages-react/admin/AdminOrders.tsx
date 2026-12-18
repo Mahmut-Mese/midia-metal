@@ -14,7 +14,9 @@ import type { CarrierShipment, DpdPickup, PalletwaysCancellation } from "@/types
 
 type AdminOrder = Record<string, any> & {
   dpd_pickup?: DpdPickup | null;
+  dpd_pickup_payment_confirmation_required?: boolean;
   can_mark_dpd_ready?: boolean;
+  can_confirm_bank_payment?: boolean;
   dpd_ready_warning?: string | null;
   can_retrieve_dpd_test_labels?: boolean;
   palletways_booking_mode?: "disabled" | "draft" | "confirm" | "mock" | null;
@@ -246,6 +248,8 @@ export default function AdminOrders() {
       const options: RequestInit = { method: "POST" };
       if (action === "cancel") {
         options.body = JSON.stringify({ expected_status: pickup?.status, reference: pickup?.reference ?? null });
+      } else if (pickupPaymentConfirmationRequired) {
+        options.body = JSON.stringify({ payment_received: true });
       }
       const { order } = await apiFetch<{ order: AdminOrder }>(`/admin/orders/${id}/shipping/pickup/${action}`, options);
       await applyOrderResponse(order);
@@ -412,6 +416,29 @@ export default function AdminOrders() {
     }
   };
 
+  const confirmBankPayment = async () => {
+    if (!viewingOrder?.can_confirm_bank_payment || shippingDisabled) return;
+    const visit = modalVisit.current;
+    const total = Number(viewingOrder.total);
+    const prompt = viewingOrder.bank_transfer_details?.test_only
+      ? "This is a test order. Simulate receipt of"
+      : "Check your business bank account first. Have you received";
+    if (!confirm(`${prompt} £${total.toFixed(2)} for ${viewingOrder.order_number}? This will mark the order as paid.`)) return;
+    setRefunding(true);
+    try {
+      const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}/confirm-bank-payment`, {
+        method: "POST", body: JSON.stringify({ payment_received: true, amount_pence: Math.round(total * 100) }),
+      });
+      if (modalVisit.current === visit) await applyOrderResponse(updated);
+      await loadOrders();
+      toast.success("Bank payment recorded");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to record bank payment");
+    } finally {
+      setRefunding(false);
+    }
+  };
+
   const confirmBankRefund = async () => {
     if (!viewingOrder || shippingDisabled) return;
     setRefunding(true);
@@ -519,6 +546,14 @@ export default function AdminOrders() {
   const canMarkPickupReady = !canRetrieveDpdTestLabels && Boolean(viewingOrder?.can_mark_dpd_ready && !viewingOrder.dpd_ready_warning);
   const showReadyAction = viewingOrder && pickupNeedsRefresh !== viewingOrder.id
     && (canMarkPickupReady || (!dpdTestShipment && viewingOrder.dpd_ready_warning));
+  const pickupPaymentConfirmationRequired = showReadyAction && canMarkPickupReady && viewingOrder?.dpd_pickup_payment_confirmation_required === true;
+  const readyWithPendingTransfer = viewingOrder?.dpd_pickup?.status === "ready" && pickupNeedsRefresh !== viewingOrder.id
+    && viewingOrder.payment_status === "pending" && isBankTransferPayment(viewingOrder.payment_method);
+  const readyDescription = [
+    dpdTestShipment && "dpd-test-label-status",
+    pickupPaymentConfirmationRequired && "dpd-pickup-payment",
+    showReadyWarning && viewingOrder?.dpd_ready_warning && "order-ready-warning",
+  ].filter(Boolean).join(" ");
   const shippingDisabled = shippingBusy !== null || trackingSync === "updating" || trackingSync === "checkingDraft" || refunding || reviewingRequest;
   const canCancelShipments = shipments.some(shipment => shipment.status !== "voided" && (simulatedShipping || shipment.provider === "fedex"));
 
@@ -779,6 +814,11 @@ export default function AdminOrders() {
                       </dd>
                     </div>
                   </dl>
+                  {viewingOrder.can_confirm_bank_payment && (
+                    <Button type="button" variant="outline" onClick={confirmBankPayment} disabled={shippingDisabled}>
+                      Confirm bank payment received
+                    </Button>
+                  )}
                   {viewingOrder.payment_status === "manual_refund_pending" && isBankTransferPayment(viewingOrder.payment_method) && !viewingOrder.stripe_payment_intent_id && (
                     <Button type="button" variant="outline" onClick={confirmBankRefund} disabled={shippingDisabled}>Confirm bank refund sent</Button>
                   )}
@@ -811,13 +851,16 @@ export default function AdminOrders() {
 
               {viewingOrder.bank_transfer_details && (
                 <section className="rounded-xl border border-[#fed7aa] bg-[#fff7ed] p-6">
-                  <h3 className="text-lg font-semibold text-[#10275c] mb-3">Selected Bank Account</h3>
+                  <h3 className="text-lg font-semibold text-[#10275c] mb-3">Bank transfer details</h3>
+                  {viewingOrder.bank_transfer_details.test_only && (
+                    <p className="mb-3 text-sm font-medium text-amber-900">Test only. Do not send money to this account.</p>
+                  )}
                   <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                     {viewingOrder.bank_transfer_details.bank_name && <div><dt className="text-gray-500">Bank</dt><dd className="font-medium text-gray-900">{viewingOrder.bank_transfer_details.bank_name}</dd></div>}
-                    {viewingOrder.bank_transfer_details.reference && <div><dt className="text-gray-500">Stripe Payment Reference</dt><dd className="font-medium text-gray-900">{viewingOrder.bank_transfer_details.reference}</dd></div>}
-                    <div><dt className="text-gray-500">Account Name</dt><dd className="font-medium text-gray-900">{viewingOrder.bank_transfer_details.account_name}</dd></div>
-                    <div><dt className="text-gray-500">Sort Code</dt><dd className="font-medium text-gray-900">{viewingOrder.bank_transfer_details.sort_code}</dd></div>
-                    <div><dt className="text-gray-500">Account Number</dt><dd className="font-medium text-gray-900">{viewingOrder.bank_transfer_details.account_number}</dd></div>
+                    {viewingOrder.bank_transfer_details.reference && <div><dt className="text-gray-500">Payment reference</dt><dd className="font-medium text-gray-900">{viewingOrder.bank_transfer_details.reference}</dd></div>}
+                    {viewingOrder.bank_transfer_details.account_name && <div><dt className="text-gray-500">Account Name</dt><dd className="font-medium text-gray-900">{viewingOrder.bank_transfer_details.account_name}</dd></div>}
+                    {viewingOrder.bank_transfer_details.sort_code && <div><dt className="text-gray-500">Sort Code</dt><dd className="font-medium text-gray-900">{viewingOrder.bank_transfer_details.sort_code}</dd></div>}
+                    {viewingOrder.bank_transfer_details.account_number && <div><dt className="text-gray-500">Account Number</dt><dd className="font-medium text-gray-900">{viewingOrder.bank_transfer_details.account_number}</dd></div>}
                     {viewingOrder.bank_transfer_details.iban && <div><dt className="text-gray-500">IBAN</dt><dd className="font-medium text-gray-900">{viewingOrder.bank_transfer_details.iban}</dd></div>}
                     {viewingOrder.bank_transfer_details.bic_swift && <div><dt className="text-gray-500">BIC / SWIFT</dt><dd className="font-medium text-gray-900">{viewingOrder.bank_transfer_details.bic_swift}</dd></div>}
                   </dl>
@@ -950,8 +993,7 @@ export default function AdminOrders() {
                           onClick={() => handlePickup("ready")}
                           variant={canMarkPickupReady ? "default" : "outline"}
                           disabled={shippingBusy !== null || (canMarkPickupReady && trackingSync === "updating")}
-                          aria-describedby={dpdTestShipment ? "dpd-test-label-status"
-                            : showReadyWarning && viewingOrder.dpd_ready_warning ? "order-ready-warning" : undefined}
+                          aria-describedby={readyDescription || undefined}
                           className={canMarkPickupReady ? primaryShippingButton : secondaryShippingButton}
                         >
                           <PackageCheck aria-hidden="true" />
@@ -966,11 +1008,21 @@ export default function AdminOrders() {
                       {canRetrieveDpdTestLabels ? "DPD saved this test shipment. Retrieve its labels without booking another shipment." : (
                         <>
                           One document contains the labels for all DPD parcels. Do not use these labels for dispatch.{" "}
-                          {viewingOrder.payment_status === "pending"
-                            ? "Payment is pending. Only paid orders can be marked ready for a test pickup."
+                          {viewingOrder.payment_status === "pending" && !canMarkPickupReady && !viewingOrder.dpd_pickup
+                            ? "Payment is pending. Pickup is unavailable for this order."
                             : "Marking ready queues a test pickup only."}
                         </>
                       )}
+                    </p>
+                  )}
+                  {pickupPaymentConfirmationRequired && (
+                    <p id="dpd-pickup-payment" role="status" className="mx-4 mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 sm:mx-5">
+                      <strong>Bank transfer pending.</strong> Mark ready only after receiving payment by bank transfer, cash or card. This authorises DPD pickup and leaves the payment status unchanged.
+                    </p>
+                  )}
+                  {readyWithPendingTransfer && (
+                    <p role="status" className="mx-4 mb-3 text-sm text-slate-700 sm:mx-5">
+                      DPD pickup is authorised. Payment status is still pending.
                     </p>
                   )}
                   {bookingWarning && <p role="status" className="mx-4 mb-3 text-sm text-amber-800 sm:mx-5">{bookingWarning}</p>}

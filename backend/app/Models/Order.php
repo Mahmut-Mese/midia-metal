@@ -36,6 +36,8 @@ class Order extends Model
         'total',
         'payment_method',
         'bank_transfer_details',
+        'bank_transfer_attempt_hash',
+        'bank_transfer_request_hash',
         'payment_status',
         'refunded_amount',
         'stripe_payment_intent_id',
@@ -65,7 +67,7 @@ class Order extends Model
         'bank_transfer_details' => 'array',
     ];
 
-    protected $hidden = ['dpdPickupOrder'];
+    protected $hidden = ['dpdPickupOrder', 'bank_transfer_attempt_hash', 'bank_transfer_request_hash'];
 
     public function attributesToArray(): array
     {
@@ -84,10 +86,21 @@ class Order extends Model
         return ($this->shipping_metadata['fulfilment_method'] ?? $this->shipping_metadata['fulfillment_method'] ?? 'delivery') === 'click_collect';
     }
 
+    public function isBankTransfer(): bool
+    {
+        return in_array(strtolower(trim((string) $this->payment_method)), ['bank_transfer', 'direct bank transfer'], true);
+    }
+
     public function isManualBankTransfer(): bool
     {
-        return ! $this->stripe_payment_intent_id
-            && in_array(strtolower(trim((string) $this->payment_method)), ['bank_transfer', 'direct bank transfer'], true);
+        return ! $this->stripe_payment_intent_id && $this->isBankTransfer();
+    }
+
+    public function canConfirmBankPayment(): bool
+    {
+        return $this->isManualBankTransfer() && ($this->bank_transfer_details['provider'] ?? null) === 'manual'
+            && $this->payment_status === 'pending'
+            && in_array($this->status, ['pending', 'processing', 'ready_for_collection', 'shipped', 'delivered', 'collected'], true);
     }
 
     public function dpdPickupOrder(): HasOne

@@ -145,6 +145,7 @@ Route::prefix('admin')->group(function () {
         Route::apiResource('/orders', Admin\OrderController::class)->except(['store', 'update']);
         Route::put('/orders/{order}', [Admin\OrderController::class, 'update']);
         Route::post('/orders/{order}/refund', [Admin\OrderController::class, 'refund']);
+        Route::post('/orders/{order}/confirm-bank-payment', [Admin\OrderController::class, 'confirmBankPayment']);
         Route::post('/orders/{order}/confirm-bank-refund', [Admin\OrderController::class, 'confirmBankRefund']);
         Route::post('/orders/{order}/shipping/label', [Admin\OrderShippingController::class, 'createLabel']);
         Route::post('/orders/{order}/shipping/pickup/ready', [Admin\OrderShippingController::class, 'markDpdReady']);
@@ -180,6 +181,7 @@ Route::prefix('admin')->group(function () {
 
         // Settings
         Route::get('/settings', [Admin\SettingsController::class, 'index']);
+        Route::get('/settings/bank-transfer', [Admin\SettingsController::class, 'bankTransfer']);
         Route::put('/settings', [Admin\SettingsController::class, 'update']);
         Route::get('/hero-slides', [Admin\SettingsController::class, 'heroSlides']);
         Route::post('/hero-slides', [Admin\SettingsController::class, 'storeHeroSlide']);

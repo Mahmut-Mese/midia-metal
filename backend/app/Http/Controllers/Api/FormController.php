@@ -219,7 +219,9 @@ class FormController extends Controller
             'billing_county' => 'nullable|string|max:255',
             'billing_country' => 'nullable|string|max:255',
             'payment_method' => 'required|in:card,bank_transfer',
-            'payment_token' => 'required|string',
+            'payment_token' => 'required_if:payment_method,card|missing_if:payment_method,bank_transfer|string',
+            'payment_attempt_id' => 'required_if:payment_method,bank_transfer|uuid',
+            'expected_total' => 'required_if:payment_method,bank_transfer|numeric|gt:0',
             'fulfilment_method' => 'nullable|in:delivery,click_collect',
             'shipping_option_token' => 'nullable|string',
             'notes' => 'nullable|string',
@@ -228,8 +230,8 @@ class FormController extends Controller
             'items.*.product_id' => 'required|integer',
             'items.*.quantity' => 'required|integer|min:1',
             'items.*.selected_variants' => 'nullable|array',
-            'stripe_payment_intent_id' => 'required|string|starts_with:pi_',
-            'save_card' => 'nullable|boolean',
+            'stripe_payment_intent_id' => 'required_if:payment_method,card|missing_if:payment_method,bank_transfer|string|starts_with:pi_',
+            'save_card' => 'missing_if:payment_method,bank_transfer|nullable|boolean',
         ]);
 
         try {

@@ -94,10 +94,10 @@ class PalletwaysPaymentBoundaryTest extends TestCase
     }
 
     #[DataProvider('invalidDeliveryContacts')]
-    public function test_invalid_delivery_details_stop_payment_before_stripe(string $field, ?string $value, string $method = 'card'): void
+    public function test_invalid_delivery_details_stop_payment_before_stripe(string $field, ?string $value): void
     {
         $payload = array_replace($this->payload, [
-            $field => $value, 'payment_method' => $method, 'payment_attempt_id' => (string) Str::uuid(),
+            $field => $value, 'payment_attempt_id' => (string) Str::uuid(),
         ]);
         // Availability is postcode-based. The payment step must still require
         // the remaining fields even if they match the address on the quote.
@@ -122,8 +122,33 @@ class PalletwaysPaymentBoundaryTest extends TestCase
             'only zeros' => ['customer_phone', '000 000 0000'],
             'too few digits' => ['customer_phone', '(01) 234'],
             'too many digits' => ['customer_phone', '1234567890123456'],
-            'bank transfer' => ['customer_phone', 'not a number', 'bank_transfer'],
         ];
+    }
+
+    public function test_manual_transfer_checks_the_saved_quote_and_pallet_contact_before_ordering(): void
+    {
+        $payload = array_replace($this->payload, [
+            'payment_method' => 'bank_transfer', 'payment_attempt_id' => (string) Str::uuid(), 'expected_total' => 131.22,
+            'shipping_option' => ['rate' => 0], 'carrier_options' => ['dpd' => []],
+        ]);
+        foreach ([
+            'shipping_option_token' => 'unknown-token',
+            'shipping_postcode' => 'L1 1AA',
+            'customer_phone' => 'not a number',
+        ] as $field => $value) {
+            $this->postJson('/api/v1/orders', array_replace($payload, [$field => $value]))
+                ->assertUnprocessable()->assertJsonValidationErrors($field === 'customer_phone' ? $field : 'shipping_option_token');
+        }
+        $this->assertDatabaseEmpty('orders');
+        $this->assertSame(3, $this->product->fresh()->stock_quantity);
+        $this->postJson('/api/v1/orders', $payload)->assertCreated();
+        $order = Order::sole();
+        $this->assertSame('pending', $order->payment_status);
+        $this->assertSame($payload['customer_phone'], $order->customer_phone);
+        $this->assertEquals(81.22, $order->shipping);
+        $this->assertSame(13122, $order->bank_transfer_details['amount_remaining']);
+        $this->assertSame([], $this->gateway->requests);
+        $this->assertSame([], $this->gateway->customers);
     }
 
     public function test_paid_order_keeps_the_contact_validated_before_payment_when_a_retry_omits_it(): void

@@ -386,6 +386,104 @@ describe('admin shipping and DPD pickup', () => {
     shipping_metadata: { mode: 'live', shipments: testParcels },
   };
 
+  const pendingTransfer = {
+    ...pickupOrder(null, true), payment_method: 'bank_transfer', payment_status: 'pending', status: 'processing',
+    dpd_pickup_payment_confirmation_required: true,
+    shipping_metadata: { shipments: [{ provider: 'dpd', shipment_id: 'one', tracking_number: 'DPD-1', status: 'pre_transit',
+      label_path: 'shipping-labels/dpd/1/one.html' }] },
+  };
+  const confirmPayment = ['/admin/orders/1/shipping/pickup/ready', { method: 'POST', body: JSON.stringify({ payment_received: true }) }];
+
+  it('records a direct bank payment only after checking the amount and keeps pickup separate', async () => {
+    const record = {
+      ...pendingTransfer, can_confirm_bank_payment: true, shipping_metadata: labelledTestOrder.shipping_metadata,
+      bank_transfer_details: { provider: 'manual', reference: 'ORDER-1', account_name: 'Test account' },
+    };
+    const paid = { ...record, payment_status: 'paid', can_confirm_bank_payment: false, dpd_pickup_payment_confirmation_required: false };
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await open(record);
+    expect(screen.getByText('Payment reference')).toBeVisible();
+    expect(screen.queryByText(/Stripe/)).toBeNull();
+    const receipt = screen.getByRole('button', { name: 'Confirm bank payment received' });
+    fireEvent.click(receipt);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('£10.00 for ORDER-1'));
+    expect(posts()).toEqual([]);
+    fetchMock.mockResolvedValueOnce(paid).mockResolvedValueOnce(page(paid));
+    fireEvent.click(receipt);
+    expect(await within(screen.getByRole('region', { name: 'Order & payment' })).findByText('Paid')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Confirm bank payment received' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Mark ready for pickup' })).toBeEnabled();
+    expect(posts()).toEqual([['/admin/orders/1/confirm-bank-payment', {
+      method: 'POST', body: JSON.stringify({ payment_received: true, amount_pence: 1000 }),
+    }]]);
+  });
+
+  it.each([false, true])('acknowledges cash or card payment in one click and keeps bank transfer pending (combined label %s)', async combined => {
+    const record = combined ? { ...pendingTransfer, shipping_metadata: labelledTestOrder.shipping_metadata } : pendingTransfer;
+    const queued = {
+      ...record, can_mark_dpd_ready: false, dpd_pickup_payment_confirmation_required: false,
+      dpd_pickup: { status: 'ready' as const, parcel_count: combined ? 2 : 1 },
+    };
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await open(record, ...(combined ? [] : [record]));
+    const shipping = within(screen.getByRole('region', { name: 'Shipping' }));
+    const ready = shipping.getByRole('button', { name: 'Mark ready for pickup' });
+    await waitFor(() => expect(ready).toBeEnabled());
+    expect(ready).toHaveAccessibleDescription(/Bank transfer pending.*only after receiving payment by bank transfer, cash or card.*payment status unchanged/);
+    if (combined) expect(ready).toHaveAccessibleDescription(/queues a test pickup only/);
+    expect(shipping.queryByText(/Pickup is unavailable|Only paid orders/)).toBeNull();
+    expect(shipping.getAllByRole('button', { name: /download/i })).toHaveLength(1);
+    fetchMock.mockResolvedValueOnce({ order: queued }).mockResolvedValueOnce(page(queued))
+      .mockResolvedValueOnce({ order: record }).mockResolvedValueOnce(page(record));
+    fireEvent.click(ready);
+    await screen.findByText('DPD pickup · Ready for booking');
+    expect(confirm).not.toHaveBeenCalled();
+    const pickup = within(shipping.getByRole('region', { name: 'DPD pickup' }));
+    expect(pickup.getByRole('status')).toHaveTextContent('Ready for booking');
+    expect(pickup.getByText(combined ? '2 parcels' : '1 parcel')).toBeVisible();
+    expect(pickup.getByText(/daily at 1:55 pm UK time/)).toBeVisible();
+    expect(shipping.getByText(/DPD pickup is authorised.*still pending/)).toBeVisible();
+    expect(shipping.queryByText(/Pickup is unavailable|only after receiving/)).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'Order & payment' })).getByText('Pending')).toBeVisible();
+    fireEvent.click(pickup.getByRole('button', { name: 'Cancel pickup' }));
+    await screen.findByText('DPD pickup · Awaiting readiness');
+    expect(shipping.getByRole('button', { name: 'Mark ready for pickup' })).toHaveAccessibleDescription(/cash or card/);
+    expect(posts()).toEqual([
+      ...(combined ? [] : [['/admin/orders/1/shipping/track', { method: 'POST' }]]),
+      confirmPayment,
+      ['/admin/orders/1/shipping/pickup/cancel', { method: 'POST', body: JSON.stringify({ expected_status: 'ready', reference: null }) }],
+    ]);
+  });
+
+  it('keeps cash or card acknowledgement available after label creation if tracking fails', async () => {
+    await open(pickupOrder(null));
+    const queued = {
+      ...pendingTransfer, can_mark_dpd_ready: false, dpd_pickup_payment_confirmation_required: false,
+      dpd_pickup: { status: 'ready' as const, parcel_count: 1 },
+    };
+    fetchMock.mockResolvedValueOnce(pendingTransfer).mockRejectedValueOnce(new Error('Tracking unavailable'))
+      .mockResolvedValueOnce(page(pendingTransfer)).mockResolvedValueOnce({ order: queued }).mockResolvedValueOnce(page(queued));
+    fireEvent.click(screen.getByRole('button', { name: 'Create shipping label' }));
+    await screen.findByText(/Carrier tracking is unavailable/);
+    const ready = screen.getByRole('button', { name: 'Mark ready for pickup' });
+    await waitFor(() => expect(ready).toBeEnabled());
+    expect(ready).toHaveAccessibleDescription(/cash or card/);
+    fireEvent.click(ready);
+    await screen.findByText('DPD pickup · Ready for booking');
+    expect(posts()).toEqual([
+      ['/admin/orders/1/shipping/label', { method: 'POST', body: undefined }],
+      ['/admin/orders/1/shipping/track', { method: 'POST' }],
+      confirmPayment,
+    ]);
+  });
+
+  it('does not offer pickup for an unpaid card order with a single DPD label', async () => {
+    const record = { ...pendingTransfer, payment_method: 'card', can_mark_dpd_ready: false, dpd_pickup_payment_confirmation_required: false };
+    await open(record, record);
+    expect(screen.queryByRole('button', { name: /pickup/i })).toBeNull();
+    expect(screen.queryByText(/cash or card/)).toBeNull();
+  });
+
   it('queues both DPD test parcels after creating one document and lets staff remove them before booking', async () => {
     await open(pickupOrder(null));
     const ready = { ...labelledTestOrder, can_mark_dpd_ready: false, dpd_pickup: { status: 'ready' as const, parcel_count: 2, order_count: 1 } };

@@ -15,6 +15,19 @@ class DpdPickupOrders
 
     private const LABEL_REQUIRED = ['summary' => null, 'warning' => 'Create the shipping label for every DPD parcel before marking this order ready for pickup.'];
 
+    public static function requiresPaymentConfirmation(Order $order): bool
+    {
+        return $order->payment_status === 'pending' && $order->isBankTransfer();
+    }
+
+    /** A ready mark by itself is insufficient if the payment changed after the order was packed. */
+    public static function paymentAllowsCollection(DpdPickupOrder $entry): bool
+    {
+        return $entry->order->payment_status === 'paid'
+            || (self::requiresPaymentConfirmation($entry->order)
+                && $entry->payment_confirmed_by && $entry->payment_confirmed_at);
+    }
+
     /** @return array{parcel_count: int, weight_kg: float}|null */
     public static function parcelSummary(Order $order): ?array
     {
@@ -27,7 +40,8 @@ class DpdPickupOrders
         $metadata = $order->shipping_metadata ?? [];
         $option = $metadata['selected_delivery_option'] ?? [];
         $mock = ($metadata['mode'] ?? $option['mode'] ?? '') === 'mock';
-        if ($order->payment_status !== 'paid' || ! in_array($order->status, ['pending', 'processing'], true)
+        if (($order->payment_status !== 'paid' && ! self::requiresPaymentConfirmation($order))
+            || ! in_array($order->status, ['pending', 'processing'], true)
             || ($metadata['fulfilment_method'] ?? $metadata['fulfillment_method'] ?? 'delivery') !== 'delivery'
             || ($mock && (! app()->environment('local', 'testing') || ! config('services.shipping.mock')))) {
             return self::UNAVAILABLE;
@@ -117,9 +131,9 @@ class DpdPickupOrders
         }
     }
 
-    public function markReady(Order $order): void
+    public function markReady(Order $order, ?int $paymentConfirmedBy = null): void
     {
-        DB::transaction(function () use ($order) {
+        DB::transaction(function () use ($order, $paymentConfirmedBy) {
             $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
             $entry = $locked->dpdPickupOrder()->lockForUpdate()->first();
             if ($entry && ! in_array($entry->status, ['ready', 'failed', 'cancelled'], true)) {
@@ -127,13 +141,22 @@ class DpdPickupOrders
             }
             $readiness = self::readiness($locked);
             if ($readiness['summary'] === null) {
-                throw new RuntimeException($readiness['warning'] ?? 'This order needs paid, unshipped DPD parcels with saved labels and confirmed parcel weights.');
+                throw new RuntimeException($readiness['warning'] ?? 'Pickup requires an active delivery order with payment confirmed or a pending bank transfer, saved DPD labels and confirmed parcel weights.');
             }
             if ($entry?->status === 'ready') {
                 return;
             }
+            $pendingTransfer = self::requiresPaymentConfirmation($locked);
+            if ($pendingTransfer && ! $paymentConfirmedBy) {
+                throw new RuntimeException('Confirm you received payment by bank transfer, cash or card before marking this order ready for pickup.');
+            }
             $entry ??= new DpdPickupOrder(['order_id' => $locked->id]);
-            $entry->fill(['status' => 'ready', 'dpd_pickup_id' => null])->save();
+            // This confirmation releases only the current pickup. It never settles the bank transfer.
+            $entry->fill([
+                'status' => 'ready', 'dpd_pickup_id' => null,
+                'payment_confirmed_by' => $pendingTransfer ? $paymentConfirmedBy : null,
+                'payment_confirmed_at' => $pendingTransfer ? now() : null,
+            ])->save();
         }, 3);
     }
 }

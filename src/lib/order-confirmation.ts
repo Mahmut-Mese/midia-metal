@@ -8,20 +8,26 @@ interface Confirmation {
   total: number;
   items: { name: string; quantity: number }[];
   bank_transfer_details?: {
-    account_name: string;
-    sort_code: string;
-    account_number: string;
+    provider?: 'manual' | 'stripe';
+    test_only?: boolean;
+    bank_name?: string | null;
+    account_name?: string | null;
+    sort_code?: string | null;
+    account_number?: string | null;
+    iban?: string | null;
+    bic_swift?: string | null;
     reference: string;
     amount_remaining: number;
-    hosted_instructions_url?: string;
+    hosted_instructions_url?: string | null;
   } | null;
 }
 
-function transferUrl(value: string | undefined) {
+function transferUrl(value?: string | null) {
   if (!value) return null;
   try {
     const url = new URL(value);
-    return url.protocol === 'https:' && (url.hostname === 'stripe.com' || url.hostname.endsWith('.stripe.com'))
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port
+      && (url.hostname === 'stripe.com' || url.hostname.endsWith('.stripe.com'))
       ? url.href : null;
   } catch { return null; }
 }
@@ -73,28 +79,42 @@ export function initialiseOrderConfirmation() {
       if (data.order_number !== credentials.order) throw new Error('Unexpected order number');
       setText('order-number', data.order_number);
       setText('order-date', new Date(data.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }));
-      setText('payment-method', ({ card: 'Credit / Debit Card', bank_transfer: 'Bank Transfer via Stripe' } as Record<string, string>)[data.payment_method] || data.payment_method);
+      const isBankTransfer = ['bank_transfer', 'direct bank transfer'].includes(data.payment_method.trim().toLowerCase());
+      setText('payment-method', isBankTransfer ? 'Bank Transfer' : data.payment_method === 'card' ? 'Credit / Debit Card' : data.payment_method);
       setText('order-total', money(data.total));
       const items = document.getElementById('order-items');
       items?.replaceChildren(...data.items.map(item => { const row = document.createElement('span'); row.textContent = `${item.name} × ${item.quantity}`; return row; }));
       const pending = data.payment_status === 'pending';
       status.textContent = data.payment_status === 'paid' ? 'Payment received' : pending ? 'Awaiting payment' : `Payment status: ${data.payment_status.replaceAll('_', ' ')}`;
       refresh.classList.toggle('hidden', !pending);
-      const bank = pending ? data.bank_transfer_details : null;
-      document.getElementById('stripe-transfer-details')?.classList.toggle('hidden', !bank);
+      const bank = pending && isBankTransfer ? data.bank_transfer_details : null;
+      document.getElementById('bank-transfer-details')?.classList.toggle('hidden', !bank);
       if (bank) {
-        const fields = [
-          ['Account name', bank.account_name], ['Sort code', bank.sort_code],
-          ['Account number', bank.account_number], ['Payment reference', bank.reference],
-          ['Amount remaining', money(bank.amount_remaining / 100)],
-        ];
+        // Some older orders have hosted instructions without a provider field.
+        const url = !bank.test_only && (bank.provider ?? 'stripe') === 'stripe' ? transferUrl(bank.hosted_instructions_url) : null;
+        const hasAccount = bank.account_name?.trim() && bank.sort_code?.trim() && bank.account_number?.trim();
+        let message = 'We will contact you to arrange payment by bank transfer.';
+        if (bank.test_only) message = 'Test only. Do not send money.';
+        else if (hasAccount) {
+          message = 'Use the account details and payment reference below to make your bank transfer.';
+          if (bank.provider === 'manual') message += ' After payment, please email or call us and quote your order number.';
+        } else if (url) message = 'View the transfer instructions below to complete your payment.';
+        setText('transfer-message', message);
+        document.getElementById('transfer-message')?.classList.toggle('font-bold', Boolean(bank.test_only));
+        const fields: [string, string | null | undefined][] = [];
+        if (hasAccount) {
+          fields.push(['Bank', bank.bank_name], ['Account name', bank.account_name], ['Sort code', bank.sort_code],
+            ['Account number', bank.account_number], ['IBAN', bank.iban], ['BIC / SWIFT', bank.bic_swift]);
+        }
+        fields.push(['Payment reference', bank.reference?.trim() || data.order_number],
+          ['Amount remaining', money(bank.amount_remaining / 100)]);
         document.getElementById('transfer-fields')?.replaceChildren(...fields.flatMap(([label, value]) => {
+          if (!value?.trim()) return [];
           const term = document.createElement('dt'); term.textContent = label;
           const detail = document.createElement('dd'); detail.textContent = value; detail.className = 'font-semibold break-words';
           return [term, detail];
         }));
-        const link = document.getElementById('stripe-transfer-link') as HTMLAnchorElement;
-        const url = transferUrl(bank.hosted_instructions_url);
+        const link = document.getElementById('transfer-link') as HTMLAnchorElement;
         link.classList.toggle('hidden', !url);
         if (url) link.href = url;
         else link.removeAttribute('href');
@@ -103,7 +123,7 @@ export function initialiseOrderConfirmation() {
     } catch {
       if (!status.isConnected) return;
       showConfirmation(false);
-      document.getElementById('stripe-transfer-details')?.classList.add('hidden');
+      document.getElementById('bank-transfer-details')?.classList.add('hidden');
       status.textContent = 'We could not load your order details. Please try again or refer to your confirmation email.';
       refresh.classList.remove('hidden');
     } finally { refresh.disabled = false; }

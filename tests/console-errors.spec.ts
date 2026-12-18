@@ -129,6 +129,10 @@ test('all discovered public and admin routes render without runtime errors', asy
         const response = await page.goto(`http://127.0.0.1:4323${target}`, { waitUntil: 'networkidle' });
         await hydrated(page);
         if (route === '/payment') {
+          await Promise.all([
+            page.waitForResponse(result => result.url().endsWith('/api/v1/payment/intent')),
+            page.getByRole('radio', { name: /^Credit/ }).check(),
+          ]);
           expect((await context.cookies()).some(cookie => cookie.name === 'XSRF-TOKEN' && cookie.value), 'CSRF cookie was issued').toBe(true);
         }
         const status = response?.status() || 0;

@@ -145,6 +145,7 @@ for (const width of [1440, 390]) {
     const intent = page.waitForRequest(request => request.url().endsWith('/api/v1/payment/intent') && request.method() === 'POST');
     await proceed.click();
     await expect(page).toHaveURL(/\/payment$/);
+    await page.getByRole('radio', { name: /^Credit/ }).check();
     expect((await intent).postDataJSON()).toMatchObject({
       customer_name: 'Test Buyer', shipping_company_name: 'Smith & Co. Ltd',
       shipping_option_token: `pallet-economy-${palletQuote}`, fulfilment_method: 'delivery',

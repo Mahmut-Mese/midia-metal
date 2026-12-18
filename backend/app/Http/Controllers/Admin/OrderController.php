@@ -82,6 +82,34 @@ class OrderController extends Controller
         return new AdminOrderResource($order->load(['items', 'customerRequests']));
     }
 
+    public function confirmBankPayment(Request $request, Order $order)
+    {
+        $validated = $request->validate([
+            'payment_received' => 'required|accepted',
+            'amount_pence' => 'required|integer|min:1',
+        ]);
+
+        $order = DB::transaction(function () use ($order, $validated) {
+            $order = Order::query()->lockForUpdate()->findOrFail($order->id);
+            if ((int) $validated['amount_pence'] !== (int) round($order->total * 100)) {
+                throw ValidationException::withMessages(['amount_pence' => 'The order total has changed. Check the payment again.']);
+            }
+            $details = $order->bank_transfer_details;
+            if ($order->isManualBankTransfer() && ($details['provider'] ?? null) === 'manual' && $order->payment_status === 'paid') {
+                return $order;
+            }
+            if (! $order->canConfirmBankPayment()) {
+                throw ValidationException::withMessages(['payment_status' => 'This order has no direct bank transfer awaiting confirmation.']);
+            }
+            $details['amount_remaining'] = 0;
+            $order->update(['payment_status' => 'paid', 'bank_transfer_details' => $details]);
+
+            return $order;
+        }, 3);
+
+        return new AdminOrderResource($order->load(['items', 'customerRequests']));
+    }
+
     public function confirmBankRefund(Order $order)
     {
         $order = DB::transaction(function () use ($order) {

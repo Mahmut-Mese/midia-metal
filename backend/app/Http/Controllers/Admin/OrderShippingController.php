@@ -19,10 +19,11 @@ class OrderShippingController extends Controller
 {
     public function __construct(private ShippingManager $shippingManager) {}
 
-    public function markDpdReady(Order $order, DpdPickupOrders $pickupOrders)
+    public function markDpdReady(Request $request, Order $order, DpdPickupOrders $pickupOrders)
     {
+        $request->validate(['payment_received' => 'sometimes|boolean']);
         try {
-            $pickupOrders->markReady($order);
+            $pickupOrders->markReady($order, $request->boolean('payment_received') ? (int) $request->user()->id : null);
         } catch (ConflictHttpException $e) {
             return response()->json(['message' => $e->getMessage()], 409);
         } catch (RuntimeException $e) {

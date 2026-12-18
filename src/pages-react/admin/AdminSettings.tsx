@@ -11,7 +11,7 @@ import { GENERAL_SECTIONS, GENERAL_LABELS, LEGACY_GENERAL_KEYS, changedSettings,
 type SettingRecord = SiteSetting;
 type HeroSlideRecord = HeroSlide;
 
-const GROUP_ORDER = ["general", "shipping-tax", "shipping-freight", "home", "about", "contact", "services", "portfolio", "blog", "legal", "seo", "hero-slides"];
+const GROUP_ORDER = ["general", "bank-transfer", "shipping-tax", "shipping-freight", "home", "about", "contact", "services", "portfolio", "blog", "legal", "seo", "hero-slides"];
 
 const HOME_SECTIONS: SettingsSection[] = [
     {
@@ -239,6 +239,58 @@ const normalizeSettingsForDisplay = (settings: SettingRecord[]) => {
         });
 };
 
+interface BankTransferSummary {
+    configured: boolean;
+    test_only: boolean;
+    account_name?: string;
+    bank_name?: string;
+    account_last_four?: string;
+}
+
+// Keep the private account summary separate from the editable site settings.
+function BankTransferSettings() {
+    const [summary, setSummary] = useState<BankTransferSummary | "loading" | "failed">("loading");
+
+    useEffect(() => {
+        if (summary !== "loading") return undefined;
+        const controller = new AbortController();
+        apiFetch<BankTransferSummary>("/admin/settings/bank-transfer", { cache: "no-store", signal: controller.signal })
+            .then(data => { if (!controller.signal.aborted) setSummary(data); })
+            .catch(() => { if (!controller.signal.aborted) setSummary("failed"); });
+        return () => controller.abort();
+    }, [summary]);
+
+    if (summary === "loading") return <p role="status" className="text-sm text-gray-600">Checking bank transfer settings…</p>;
+    if (summary === "failed") return (
+        <div role="alert" className="rounded-lg bg-white p-6 text-sm text-gray-700 shadow">
+            We could not load the bank transfer settings.
+            <button type="button" onClick={() => setSummary("loading")} className="ml-2 font-semibold text-[#10275c] underline">Try again</button>
+        </div>
+    );
+
+    return (
+        <section aria-labelledby="bank-transfer-title" className="space-y-4 rounded-lg bg-white p-6 shadow sm:p-8">
+            <h2 id="bank-transfer-title" className="text-lg font-semibold text-[#10275c]">Bank Transfer</h2>
+            {summary.test_only ? (
+                <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900">
+                    <strong>Test only. Do not send money.</strong> Orders use placeholder bank details.
+                </p>
+            ) : summary.configured ? (
+                <p className="text-sm text-gray-700">Customers can pay by bank transfer. The account details are managed on the server.</p>
+            ) : (
+                <p className="text-sm text-gray-700">Configure your business bank details in the server environment to accept transfers.</p>
+            )}
+            {(summary.configured || summary.test_only) && (
+                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm text-gray-700">
+                    {summary.bank_name && <><dt>Bank</dt><dd className="break-words font-medium">{summary.bank_name}</dd></>}
+                    {summary.account_name && <><dt>Account name</dt><dd className="break-words font-medium">{summary.account_name}</dd></>}
+                    {/^[0-9]{4}$/.test(summary.account_last_four ?? "") && <><dt>Account ending in</dt><dd className="font-medium">{summary.account_last_four}</dd></>}
+                </dl>
+            )}
+        </section>
+    );
+}
+
 export default function AdminSettings() {
     const [settings, setSettings] = useState<SettingRecord[]>([]);
     const [services, setServices] = useState<ServiceDestination[]>([]);
@@ -276,6 +328,7 @@ export default function AdminSettings() {
     const tabs = useMemo(() => {
         const seen = new Set(displaySettings.map((setting) => setting.group || "general"));
         seen.delete("faq"); // Explicitly remove faq group
+        seen.add("bank-transfer");
         const dynamicGroups = Array.from(seen);
         const ordered = dynamicGroups.sort((a, b) => {
             const indexA = GROUP_ORDER.indexOf(a);
@@ -291,7 +344,7 @@ export default function AdminSettings() {
 
     useEffect(() => {
         if (!loading && !tabs.includes(activeTab)) {
-            setActiveTab(tabs[0] ?? "general");
+            setActiveTab(tabs.find(tab => tab !== "bank-transfer") ?? "general");
         }
     }, [activeTab, tabs, loading]);
 
@@ -500,7 +553,7 @@ export default function AdminSettings() {
                         onClick={() => setActiveTab(tab)}
                         className={`pb-4 px-2 text-sm font-semibold capitalize transition-colors relative whitespace-nowrap ${activeTab === tab ? "text-[#eb5c10]" : "text-gray-500 hover:text-gray-700"}`}
                     >
-                        {tab.replace(/-/g, " ")}
+                        {tab === "bank-transfer" ? "Bank Transfer" : tab.replace(/-/g, " ")}
                         {activeTab === tab && (
                             <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-orange" />
                         )}
@@ -508,7 +561,9 @@ export default function AdminSettings() {
                 ))}
             </div>
 
-            {activeTab === "hero-slides" ? (
+            {activeTab === "bank-transfer" ? (
+                <BankTransferSettings />
+            ) : activeTab === "hero-slides" ? (
                 <div className="space-y-4">
                     {heroSlides.length === 0 ? (
                         <div className="rounded-lg bg-white shadow p-8 text-sm text-gray-500">No hero slides yet.</div>

@@ -40,14 +40,15 @@ class DpdPickupService
             // Re-read the marked orders under lock after the availability lookup. An admin
             // may have removed a ready mark while DPD was answering.
             $pickup = DB::transaction(function () use ($ids, $window, $error) {
-                $marked = DpdPickupOrder::with('order')->whereKey($ids)->where('status', 'ready')
+                $marked = DpdPickupOrder::with(['order' => fn ($query) => $query->lockForUpdate()])
+                    ->whereKey($ids)->where('status', 'ready')
                     ->orderBy('id')->lockForUpdate()->get();
                 $eligibleIds = [];
                 $count = 0;
                 $grams = 0;
                 foreach ($marked as $entry) {
                     $summary = DpdPickupOrders::parcelSummary($entry->order);
-                    if ($summary === null) {
+                    if ($summary === null || ! DpdPickupOrders::paymentAllowsCollection($entry)) {
                         $entry->update(['status' => 'cancelled', 'dpd_pickup_id' => null]);
 
                         continue;
@@ -165,7 +166,8 @@ class DpdPickupService
         DB::transaction(function () use ($order, $pickup) {
             $pickup->update(['status' => 'cancelled', 'error' => null]);
             foreach ($pickup->orders()->with('order')->orderBy('id')->lockForUpdate()->get() as $entry) {
-                $keepReady = $entry->order_id != $order->id && DpdPickupOrders::parcelSummary($entry->order) !== null;
+                $keepReady = $entry->order_id != $order->id && DpdPickupOrders::paymentAllowsCollection($entry)
+                    && DpdPickupOrders::parcelSummary($entry->order) !== null;
                 $entry->update(['dpd_pickup_id' => $keepReady ? null : $pickup->id, 'status' => $keepReady ? 'ready' : 'cancelled']);
             }
         }, 3);

@@ -49,13 +49,14 @@ it('keeps bank transfer available if the card script cannot load', async () => {
     throw new Error(`Unexpected request: ${endpoint}`);
   });
   render(<PaymentIsland />);
+  fireEvent.click(screen.getByRole('radio', { name: /^Credit/ }));
   expect(await screen.findByRole('alert')).toHaveTextContent('The secure card form could not load');
   expect(screen.queryByTestId('stripe-elements')).not.toBeInTheDocument();
   fireEvent.click(screen.getByText('Bank Transfer', { selector: 'p' }));
-  expect(screen.getByRole('button', { name: 'Place Order & Get Transfer Details' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Place order' })).toBeEnabled();
 });
 
-it('waits for the current coupon amount before creating either card or bank payment setup', async () => {
+it('waits for the current coupon amount before enabling bank submission or starting card payment', async () => {
   let resolve!: (value: AppliedCoupon) => void;
   const validation = new Promise<AppliedCoupon>(yes => { resolve = yes; });
   vi.mocked(apiFetch).mockImplementation(async endpoint => {
@@ -69,7 +70,7 @@ it('waits for the current coupon amount before creating either card or bank paym
   expect(screen.queryByText('−£6.25')).not.toBeInTheDocument();
   expect(screen.queryByTestId('stripe-elements')).not.toBeInTheDocument();
   fireEvent.click(screen.getByText('Bank Transfer', { selector: 'p' }));
-  expect(screen.queryByRole('button', { name: 'Place Order & Get Transfer Details' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Place order' })).not.toBeInTheDocument();
   expect(apiFetch).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByText('Credit / Debit Card'));
   await act(async () => { resolve({ ...coupon, discount: 1.25 }); });
@@ -86,6 +87,7 @@ it('does not expose Stripe confirmation when the authoritative payment amount di
     throw new Error(`Unexpected request: ${endpoint}`);
   });
   render(<PaymentIsland />);
+  fireEvent.click(screen.getByRole('radio', { name: /^Credit/ }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Your order total has changed');
   expect(screen.queryByTestId('stripe-elements')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Pay .* Securely/ })).not.toBeInTheDocument();
@@ -102,6 +104,7 @@ it('accepts an old business draft without a company name and excludes retired fi
     throw new Error(`Unexpected request: ${endpoint}`);
   });
   render(<PaymentIsland />);
+  fireEvent.click(screen.getByRole('radio', { name: /^Credit/ }));
   expect(await screen.findByRole('button', { name: 'Pay £19.00 Securely' })).toBeInTheDocument();
   const [, request] = vi.mocked(apiFetch).mock.calls.find(([path]) => path === '/v1/payment/intent')!;
   const payload = JSON.parse(request!.body as string);
@@ -127,6 +130,7 @@ it('sends the same validated pallet contact and address for payment and order co
     throw new Error(`Unexpected request: ${endpoint}`);
   });
   render(<PaymentIsland />);
+  fireEvent.click(screen.getByRole('radio', { name: /^Credit/ }));
   fireEvent.click(await screen.findByRole('button', { name: 'Complete order confirmation' }));
   await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path === '/v1/orders')).toBe(true));
   for (const endpoint of ['/v1/payment/intent', '/v1/payment/status', '/v1/orders']) {
@@ -147,6 +151,7 @@ it.each([false, true])('preserves a confirmed legacy payment only when the remai
     throw new Error(`Unexpected request: ${endpoint}`);
   });
   const firstRender = render(<PaymentIsland />);
+  fireEvent.click(screen.getByRole('radio', { name: /^Credit/ }));
   await screen.findByRole('button', { name: 'Pay £19.00 Securely' });
   firstRender.unmount();
 
@@ -163,8 +168,9 @@ it.each([false, true])('preserves a confirmed legacy payment only when the remai
   render(<PaymentIsland />);
 
   if (changed) {
-    await screen.findByRole('button', { name: 'Pay £19.00 Securely' });
-    expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path === '/v1/payment/intent')).toBe(true);
+    expect(screen.getByRole('radio', { name: /^Credit/ })).not.toBeChecked();
+    expect(apiFetch).not.toHaveBeenCalled();
+    expect(JSON.parse(sessionStorage.getItem('stripeCheckout')!).confirmed).toBe(true);
     expect(screen.queryByRole('button', { name: 'Complete order confirmation' })).not.toBeInTheDocument();
   } else {
     expect(await screen.findByRole('button', { name: 'Complete order confirmation' })).toBeEnabled();
@@ -173,4 +179,84 @@ it.each([false, true])('preserves a confirmed legacy payment only when the remai
     expect(restored).toMatchObject({ attempt: saved.attempt, setup: saved.setup, confirmed: true });
     expect(restored.key).toBe(JSON.stringify([payload, ...context]));
   }
+});
+
+it('submits a signed-in bank order directly, reuses the attempt on reload and rotates it if the basket changes', async () => {
+  vi.stubEnv('PUBLIC_STRIPE_KEY', 'pk_test_local');
+  const randomUUID = vi.fn().mockReturnValueOnce('attempt-one').mockReturnValueOnce('attempt-two');
+  vi.stubGlobal('crypto', { randomUUID });
+  $customer.set({
+    id: 5, name: 'Test Buyer', email: 'test@example.test', phone: null, address: null, city: null, postcode: null, country: 'United Kingdom',
+  });
+  $coupon.set(null);
+  vi.mocked(apiFetch).mockRejectedValue(new Error('Simulated timeout'));
+
+  const first = render(<PaymentIsland />);
+  expect(screen.getByRole('radio', { name: /^Credit/ })).not.toBeChecked();
+  expect(screen.getByRole('radio', { name: /^Bank Transfer/ })).not.toBeChecked();
+  const chooseBank = () => fireEvent.click(screen.getByRole('radio', { name: /^Bank Transfer/ }));
+  const submit = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Place order' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Simulated timeout');
+    expect(screen.queryByRole('button', { name: 'Complete order confirmation' })).not.toBeInTheDocument();
+  };
+  chooseBank();
+  expect(screen.getByText(/We’ll also email them to you/)).toBeVisible();
+  expect(screen.queryByText(/Stripe/i)).not.toBeInTheDocument();
+  expect(apiFetch).not.toHaveBeenCalled();
+  await submit();
+  first.unmount();
+
+  render(<PaymentIsland />);
+  chooseBank();
+  await submit();
+  act(() => $cart.set([{ ...$cart.get()[0], qty: 2 }]));
+  await submit();
+
+  expect(loadStripe).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem('stripeCheckout')).toBeNull();
+  expect(randomUUID).toHaveBeenCalledTimes(2);
+  const calls = vi.mocked(apiFetch).mock.calls;
+  expect(calls.map(([endpoint]) => endpoint)).toEqual(['/v1/orders', '/v1/orders', '/v1/orders']);
+  const [order, retry, changed] = calls.map(([, options]) => JSON.parse(options!.body as string));
+  expect(order).toMatchObject({
+    payment_method: 'bank_transfer', payment_attempt_id: 'attempt-one', expected_total: 19,
+    items: [{ product_id: 1, quantity: 1 }], shipping_option_token: 'test-quote',
+  });
+  for (const key of ['save_card', 'payment_token', 'stripe_payment_intent_id']) expect(order).not.toHaveProperty(key);
+  expect(retry).toEqual(order);
+  expect(changed).toMatchObject({ payment_attempt_id: 'attempt-two', expected_total: 31.5 });
+});
+
+it('waits for a restored coupon and recovers an existing card charge without a new intent', async () => {
+  vi.mocked(apiFetch).mockImplementation(async endpoint => {
+    if (endpoint === '/v1/coupons/apply') return { ...coupon, discount: 1.25 };
+    if (endpoint === '/v1/payment/intent') return setup;
+    if (endpoint === '/v1/payment/status') return { status: 'requires_payment_method' };
+    throw new Error(`Unexpected request: ${endpoint}`);
+  });
+  const first = render(<PaymentIsland />);
+  fireEvent.click(screen.getByRole('radio', { name: /^Credit/ }));
+  await screen.findByRole('button', { name: 'Pay £17.75 Securely' });
+  first.unmount();
+
+  const items = $cart.get();
+  clearCart();
+  $cart.set(items);
+  $coupon.set(coupon);
+  let resolve!: (value: AppliedCoupon) => void;
+  const validation = new Promise<AppliedCoupon>(yes => { resolve = yes; });
+  vi.mocked(apiFetch).mockClear().mockImplementation(async endpoint => {
+    if (endpoint === '/v1/coupons/apply') return validation;
+    if (endpoint === '/v1/payment/status') return { status: 'succeeded' };
+    throw new Error(`Unexpected request: ${endpoint}`);
+  });
+  render(<PaymentIsland />);
+  expect(screen.getByRole('status')).toHaveTextContent('Checking your coupon');
+  expect(screen.getByRole('radio', { name: /^Bank Transfer/ })).toBeDisabled();
+  await act(async () => { resolve({ ...coupon, discount: 1.25 }); });
+  expect(await screen.findByRole('button', { name: 'Complete order confirmation' })).toBeEnabled();
+  expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual(['/v1/coupons/apply', '/v1/payment/status']);
+  expect(screen.getByRole('radio', { name: /^Bank Transfer/ })).toBeDisabled();
+  expect(JSON.parse(sessionStorage.getItem('stripeCheckout')!).confirmed).toBe(true);
 });

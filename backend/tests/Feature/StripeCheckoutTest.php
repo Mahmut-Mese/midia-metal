@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Mail\CustomerOrderConfirmation;
 use App\Models\Customer;
 use App\Models\CustomerPaymentMethod;
 use App\Models\Order;
@@ -33,7 +32,7 @@ class StripeCheckoutTest extends TestCase
         $this->payload = [
             'customer_name' => 'Checkout Test', 'customer_email' => 'checkout@example.com',
             'shipping_address' => 'Collection', 'billing_address' => 'Test address',
-            'payment_method' => 'bank_transfer', 'fulfilment_method' => 'click_collect',
+            'payment_method' => 'card', 'fulfilment_method' => 'click_collect',
             'items' => [['product_id' => $product->id, 'quantity' => 1]],
         ];
     }
@@ -58,36 +57,31 @@ class StripeCheckoutTest extends TestCase
         ], $body);
     }
 
-    public function test_bank_transfer_uses_stripe_details_and_duplicate_order_is_idempotent(): void
+    private function legacyBankOrder(): string
     {
-        $payload = $this->prepare();
-        $request = $this->gateway->requests[0];
-        $this->assertSame(['customer_balance'], $request['payment_method_types']);
-        $this->assertSame('gb_bank_transfer', $request['payment_method_options']['customer_balance']['bank_transfer']['type']);
-        $this->assertTrue($request['confirm']);
-        $this->assertSame('cus_checkout_test', $request['customer']);
-        $first = $this->postJson('/api/v1/orders', $payload)->assertCreated();
-        $this->postJson('/api/v1/orders', $payload)->assertCreated()->assertJsonPath('order_number', $first->json('order_number'));
-        $this->assertDatabaseCount('orders', 1);
-        $this->assertSame(0, Product::first()->stock_quantity);
-        $order = Order::first();
-        $this->assertSame('pending', $order->payment_status);
-        $this->assertSame('STRIPE-TEST-REFERENCE', $order->bank_transfer_details['reference']);
-        Mail::assertSent(CustomerOrderConfirmation::class, 1);
-        $email = (new CustomerOrderConfirmation($order))->render();
-        $this->assertStringContainsString('STRIPE-TEST-REFERENCE', $email);
-        $this->assertStringContainsString('once payment has been received in full', $email);
-        $credentials = $first->json('confirmation');
-        $this->getJson('/api/v1/orders/confirmation?'.http_build_query($credentials))->assertOk()
-            ->assertJsonPath('bank_transfer_details.reference', 'STRIPE-TEST-REFERENCE')
-            ->assertJsonPath('payment_status', 'pending');
+        // Existing Stripe-funded orders still receive webhooks after checkout switches to manual transfers.
+        $intent = $this->gateway->createIntent([
+            'amount' => 10000, 'currency' => 'gbp', 'customer' => 'cus_existing',
+            'payment_method_types' => ['customer_balance'], 'metadata' => ['checkout_source' => 'midia-metal'],
+        ], 'legacy-bank-transfer');
+        $order = Order::factory()->create([
+            'subtotal' => 100.00, 'shipping' => 0, 'total' => 100.00,
+            'payment_method' => 'bank_transfer', 'payment_status' => 'pending',
+            'stripe_payment_intent_id' => $intent->id,
+            'bank_transfer_details' => ['provider' => 'stripe', 'reference' => 'STRIPE-TEST-REFERENCE', 'amount_remaining' => 10000],
+        ]);
+        $product = Product::sole();
+        $order->items()->create([
+            'product_id' => $product->id, 'product_name' => $product->name, 'product_price' => $product->price, 'quantity' => 1,
+        ]);
+        $product->decrement('stock_quantity');
+
+        return $intent->id;
     }
 
     public function test_partial_transfer_remains_pending_then_full_payment_is_reconciled_once(): void
     {
-        $payload = $this->prepare();
-        $this->postJson('/api/v1/orders', $payload)->assertCreated();
-        $id = $payload['stripe_payment_intent_id'];
+        $id = $this->legacyBankOrder();
         $this->gateway->intents[$id]['next_action']['display_bank_transfer_instructions']['amount_remaining'] = 4000;
         $this->webhook($id, 'payment_intent.partially_funded')->assertOk();
         $this->assertSame('pending', Order::first()->payment_status);
@@ -106,7 +100,6 @@ class StripeCheckoutTest extends TestCase
 
     public function test_only_a_successful_card_payment_places_a_paid_order(): void
     {
-        $this->payload['payment_method'] = 'card';
         $payload = $this->prepare();
         $this->assertSame(['card'], $this->gateway->requests[0]['payment_method_types']);
         $this->postJson('/api/v1/payment/status', $payload)->assertOk()->assertJsonPath('status', 'requires_payment_method');
@@ -115,7 +108,10 @@ class StripeCheckoutTest extends TestCase
         $this->gateway->intents[$id]['status'] = 'succeeded';
         $this->gateway->intents[$id]['amount_received'] = 10000;
         $this->postJson('/api/v1/payment/status', $payload)->assertOk()->assertJsonPath('status', 'succeeded');
-        $this->postJson('/api/v1/orders', $payload)->assertCreated();
+        $first = $this->postJson('/api/v1/orders', $payload)->assertCreated();
+        $this->postJson('/api/v1/orders', $payload)->assertCreated()->assertJsonPath('order_number', $first->json('order_number'));
+        $this->assertDatabaseCount('orders', 1);
+        $this->assertSame(0, Product::sole()->stock_quantity);
         $this->assertSame('paid', Order::first()->payment_status);
         $this->assertNull(Order::first()->bank_transfer_details);
     }
@@ -134,8 +130,8 @@ class StripeCheckoutTest extends TestCase
     {
         $payload = $this->prepare();
         $id = $payload['stripe_payment_intent_id'];
-        $original = $this->gateway->intents[$id];
-        foreach ([['currency' => 'eur'], ['amount' => 1], ['payment_method_types' => ['card']], ['metadata' => []]] as $change) {
+        $original = array_replace($this->gateway->intents[$id], ['status' => 'succeeded', 'amount_received' => 10000]);
+        foreach ([['currency' => 'eur'], ['amount' => 1], ['payment_method_types' => ['customer_balance']], ['metadata' => []]] as $change) {
             $this->gateway->intents[$id] = array_replace($original, $change);
             $this->postJson('/api/v1/orders', $payload)->assertStatus(422);
         }
@@ -144,21 +140,22 @@ class StripeCheckoutTest extends TestCase
 
     public function test_invalid_signature_and_unconfigured_webhook_fail_closed(): void
     {
-        $payload = $this->prepare();
-        $this->postJson('/api/v1/orders', $payload)->assertCreated();
-        $id = $payload['stripe_payment_intent_id'];
+        $id = $this->legacyBankOrder();
         $this->webhook($id, 'payment_intent.succeeded', 'wrong_secret')->assertStatus(400);
         config(['services.stripe.webhook_secret' => null]);
         $this->webhook($id)->assertStatus(503);
         $this->assertSame('pending', Order::first()->payment_status);
     }
 
-    public function test_webhook_before_order_requests_retry_and_mismatched_amount_cannot_mark_paid(): void
+    public function test_card_webhook_before_order_requests_retry(): void
     {
         $payload = $this->prepare();
-        $id = $payload['stripe_payment_intent_id'];
-        $this->webhook($id)->assertStatus(503);
-        $this->postJson('/api/v1/orders', $payload)->assertCreated();
+        $this->webhook($payload['stripe_payment_intent_id'])->assertStatus(503);
+    }
+
+    public function test_mismatched_amount_cannot_mark_an_existing_stripe_transfer_paid(): void
+    {
+        $id = $this->legacyBankOrder();
         $this->gateway->intents[$id]['status'] = 'succeeded';
         $this->gateway->intents[$id]['amount_received'] = 50;
         $this->webhook($id)->assertStatus(503);
@@ -177,30 +174,33 @@ class StripeCheckoutTest extends TestCase
         $this->assertCount(1, $this->gateway->intents);
     }
 
-    public function test_unconfigured_bank_transfer_is_unavailable_before_creating_an_intent(): void
+    public function test_bank_checkout_cannot_use_the_stripe_intent_or_status_endpoints(): void
     {
-        config(['services.stripe.webhook_secret' => null]);
-        $this->postJson('/api/v1/payment/intent', $this->payload + ['payment_attempt_id' => (string) Str::uuid()])->assertStatus(503);
+        $this->payload['payment_method'] = 'bank_transfer';
+        $this->postJson('/api/v1/payment/intent', $this->payload + ['payment_attempt_id' => (string) Str::uuid()])
+            ->assertUnprocessable()->assertJsonValidationErrors('payment_method');
+        $this->postJson('/api/v1/payment/status', $this->payload + [
+            'stripe_payment_intent_id' => 'pi_bank', 'payment_token' => 'bank-token',
+        ])->assertUnprocessable()->assertJsonValidationErrors('payment_method');
         $this->assertCount(0, $this->gateway->requests);
+        $this->assertCount(0, $this->gateway->customers);
     }
 
-    public function test_imported_stripe_customer_is_replaced_for_card_and_bank_checkout(): void
+    public function test_imported_stripe_customer_is_replaced_for_card_checkout(): void
     {
         $other = Customer::factory()->create(['stripe_customer_id' => 'cus_other']);
         $this->gateway->missingCustomers = ['cus_previous_account'];
-        foreach (['card', 'bank_transfer'] as $method) {
-            $customer = Customer::factory()->create(['stripe_customer_id' => 'cus_previous_account']);
-            $this->actingAs($customer, 'sanctum');
-            $data = array_replace($this->payload, ['payment_method' => $method, 'payment_attempt_id' => (string) Str::uuid()]);
-            $first = $this->postJson('/api/v1/payment/intent', $data)->assertOk();
-            $this->assertSame('cus_checkout_test', $customer->fresh()->stripe_customer_id);
-            $this->assertSame('cus_checkout_test', $this->gateway->requests[array_key_last($this->gateway->requests)]['customer']);
-            $this->postJson('/api/v1/payment/intent', $data)->assertOk()
-                ->assertJsonPath('payment_intent_id', $first->json('payment_intent_id'));
-            $this->assertSame('customer-'.$customer->id.'-replace-'.hash('sha256', 'cus_previous_account'), $this->gateway->customerKeys[array_key_last($this->gateway->customerKeys)]);
-        }
-        $this->assertCount(2, $this->gateway->customers);
-        $this->assertCount(2, $this->gateway->intents);
+        $customer = Customer::factory()->create(['stripe_customer_id' => 'cus_previous_account']);
+        $this->actingAs($customer, 'sanctum');
+        $data = $this->payload + ['payment_attempt_id' => (string) Str::uuid()];
+        $first = $this->postJson('/api/v1/payment/intent', $data)->assertOk();
+        $this->assertSame('cus_checkout_test', $customer->fresh()->stripe_customer_id);
+        $this->assertSame('cus_checkout_test', $this->gateway->requests[0]['customer']);
+        $this->postJson('/api/v1/payment/intent', $data)->assertOk()
+            ->assertJsonPath('payment_intent_id', $first->json('payment_intent_id'));
+        $this->assertSame('customer-'.$customer->id.'-replace-'.hash('sha256', 'cus_previous_account'), $this->gateway->customerKeys[0]);
+        $this->assertCount(1, $this->gateway->customers);
+        $this->assertCount(1, $this->gateway->intents);
         $this->assertSame('cus_other', $other->fresh()->stripe_customer_id);
     }
 
@@ -233,9 +233,7 @@ class StripeCheckoutTest extends TestCase
 
     public function test_refunds_wait_for_stripe_and_payment_events_do_not_override_them(): void
     {
-        $payload = $this->prepare();
-        $this->postJson('/api/v1/orders', $payload)->assertCreated();
-        $id = $payload['stripe_payment_intent_id'];
+        $id = $this->legacyBankOrder();
         $this->gateway->intents[$id]['status'] = 'succeeded';
         $this->gateway->intents[$id]['amount_received'] = 10000;
         $this->webhook($id)->assertOk();

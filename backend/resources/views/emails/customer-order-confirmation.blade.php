@@ -39,7 +39,7 @@
                                             </tr>
                                             <tr>
                                                 <td style="color:#6f7e9a;font-size:13px;padding:4px 0;">Payment Method:</td>
-                                                <td style="color:#10275c;font-size:13px;text-align:right;padding:4px 0;">{{ ucfirst(str_replace('_', ' ', $order->payment_method ?? 'N/A')) }}</td>
+                                                <td style="color:#10275c;font-size:13px;text-align:right;padding:4px 0;">{{ $order->isBankTransfer() ? 'Bank Transfer' : ucfirst(str_replace('_', ' ', $order->payment_method ?? 'N/A')) }}</td>
                                             </tr>
                                             <tr>
                                                 <td style="color:#6f7e9a;font-size:13px;padding:4px 0;">Payment Status:</td>
@@ -50,30 +50,53 @@
                                 </tr>
                             </table>
 
-                            @if($order->bank_transfer_details && $order->payment_status === 'pending')
+                            @if($order->isBankTransfer() && $order->payment_status === 'pending' && $order->bank_transfer_details)
+                            @php
+                                $bank = $order->bank_transfer_details;
+                                $testOnly = $bank['test_only'] ?? false;
+                                $hasAccount = filled($bank['account_name'] ?? null) && filled($bank['sort_code'] ?? null) && filled($bank['account_number'] ?? null);
+                                $instructions = $bank['hosted_instructions_url'] ?? null;
+                                // Older orders may have hosted instructions but no provider field.
+                                $showInstructions = !$testOnly && ($bank['provider'] ?? 'stripe') === 'stripe'
+                                    && is_string($instructions) && filter_var($instructions, FILTER_VALIDATE_URL)
+                                    && preg_match('~^https://(?:[a-z0-9-]+\.)*stripe\.com(?::443)?(?:[/?#]|$)~i', $instructions);
+                            @endphp
                             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#fff7ed;border:1px solid #fed7aa;border-radius:6px;margin-bottom:30px;">
                                 <tr>
                                     <td style="padding:20px;">
                                         <h2 style="color:#10275c;font-size:16px;margin:0 0 12px;">Bank Transfer Details</h2>
-                                        @if(!empty($order->bank_transfer_details['bank_name']))
-                                        <p style="color:#333333;font-size:14px;margin:5px 0;"><strong>Bank:</strong> {{ $order->bank_transfer_details['bank_name'] }}</p>
+                                        @if($testOnly)
+                                        <p style="color:#9a3412;font-size:15px;margin:0 0 12px;"><strong>Test only. Do not send money.</strong></p>
                                         @endif
-                                        <p style="color:#333333;font-size:14px;margin:5px 0;"><strong>Account Name:</strong> {{ $order->bank_transfer_details['account_name'] }}</p>
-                                        <p style="color:#333333;font-size:14px;margin:5px 0;"><strong>Sort Code:</strong> {{ $order->bank_transfer_details['sort_code'] }}</p>
-                                        <p style="color:#333333;font-size:14px;margin:5px 0;"><strong>Account Number:</strong> {{ $order->bank_transfer_details['account_number'] }}</p>
-                                        @if(isset($order->bank_transfer_details['amount_remaining']))
-                                        <p style="color:#333333;font-size:14px;margin:5px 0;"><strong>Amount to transfer:</strong> £{{ number_format($order->bank_transfer_details['amount_remaining'] / 100, 2) }}</p>
+                                        @if($hasAccount)
+                                            @foreach(['bank_name' => 'Bank', 'account_name' => 'Account Name', 'sort_code' => 'Sort Code', 'account_number' => 'Account Number', 'iban' => 'IBAN', 'bic_swift' => 'BIC / SWIFT'] as $key => $label)
+                                                @if(filled($bank[$key] ?? null))
+                                                <p style="color:#333333;font-size:14px;margin:5px 0;"><strong>{{ $label }}:</strong> {{ $bank[$key] }}</p>
+                                                @endif
+                                            @endforeach
+                                        @elseif(!$testOnly && !$showInstructions)
+                                        <p style="color:#333333;font-size:14px;margin:5px 0;">We will contact you to arrange payment by bank transfer.</p>
                                         @endif
-                                        @if(!empty($order->bank_transfer_details['hosted_instructions_url']))
-                                        <p><a href="{{ $order->bank_transfer_details['hosted_instructions_url'] }}">View transfer instructions on Stripe</a></p>
+                                        @if(isset($bank['amount_remaining']))
+                                        <p style="color:#333333;font-size:14px;margin:5px 0;"><strong>{{ $testOnly ? 'Test amount' : 'Amount to transfer' }}:</strong> £{{ number_format($bank['amount_remaining'] / 100, 2) }}</p>
                                         @endif
-                                        @if(!empty($order->bank_transfer_details['iban']))
-                                        <p style="color:#333333;font-size:14px;margin:5px 0;"><strong>IBAN:</strong> {{ $order->bank_transfer_details['iban'] }}</p>
+                                        <p style="color:#555555;font-size:13px;margin:14px 0 0;"><strong>Payment reference:</strong> {{ trim($bank['reference'] ?? '') ?: $order->order_number }}</p>
+                                        @if($showInstructions)
+                                        <p><a href="{{ $instructions }}">View transfer instructions</a></p>
                                         @endif
-                                        @if(!empty($order->bank_transfer_details['bic_swift']))
-                                        <p style="color:#333333;font-size:14px;margin:5px 0;"><strong>BIC / SWIFT:</strong> {{ $order->bank_transfer_details['bic_swift'] }}</p>
+                                        @isset($bankTransferContact)
+                                        <p style="color:#333333;font-size:14px;line-height:1.6;margin:16px 0 0;">
+                                            @if($testOnly)<strong>For live orders only</strong><br>@endif
+                                            After making your bank transfer, please email or call us and quote order <strong>{{ $order->order_number }}</strong>.
+                                            We will confirm your payment and arrange {{ $order->isClickAndCollect() ? 'collection from our workshop' : 'delivery' }}.
+                                        </p>
+                                        @if($bankTransferContact['email'])
+                                        <p style="font-size:14px;margin:8px 0 0;"><a style="color:#10275c;" href="mailto:{{ $bankTransferContact['email'] }}">{{ $bankTransferContact['email'] }}</a></p>
                                         @endif
-                                        <p style="color:#555555;font-size:13px;margin:14px 0 0;">Please use {{ $order->bank_transfer_details['reference'] ?? $order->order_number }} as your payment reference.</p>
+                                        @if($bankTransferContact['telephone'])
+                                        <p style="font-size:14px;margin:8px 0 0;"><a style="color:#10275c;" href="tel:{{ $bankTransferContact['telephone'] }}">{{ $bankTransferContact['phone'] }}</a></p>
+                                        @endif
+                                        @endisset
                                     </td>
                                 </tr>
                             </table>

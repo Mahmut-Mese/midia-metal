@@ -61,7 +61,20 @@ test('failed confirmation lookup shows recovery and can be retried', async ({ pa
   expect(calls).toBe(2);
 });
 
-test('pending transfer details disappear after payment is received', async ({ page }) => {
+test('a direct transfer without account details shows the next step and the order reference', async ({ page }) => {
+  await page.route('**/api/v1/orders/confirmation?*', route => route.fulfill({ json: {
+    ...confirmation, bank_transfer_details: { provider: 'manual', reference: credentials.order, amount_remaining: 5650, currency: 'gbp' },
+  } }));
+  await page.goto(`/thank-you?${query}`);
+  await expect(page.locator('#order-payment-status')).toHaveText('Awaiting payment');
+  await expect(page.locator('#payment-method')).toHaveText('Bank Transfer');
+  await expect(page.locator('#transfer-message')).toHaveText('We will contact you to arrange payment by bank transfer.');
+  await expect(page.locator('#transfer-fields dd')).toHaveText([credentials.order, '£56.50']);
+  await expect(page.locator('#transfer-link')).toBeHidden();
+  await expect(page.locator('main')).not.toContainText(/stripe|undefined|NaN/i);
+});
+
+test('legacy transfer instructions disappear after payment is received', async ({ page }) => {
   let calls = 0;
   await page.route('**/api/v1/orders/confirmation?*', async route => {
     calls++;
@@ -69,12 +82,12 @@ test('pending transfer details disappear after payment is received', async ({ pa
   });
   await page.goto(`/thank-you?${query}`);
   await expect(page.locator('#order-payment-status')).toHaveText('Awaiting payment');
-  await expect(page.locator('#stripe-transfer-details')).toBeVisible();
+  await expect(page.locator('#bank-transfer-details')).toBeVisible();
   await expect(page.locator('#transfer-fields')).toContainText('£56.50');
-  await expect(page.locator('#stripe-transfer-link')).toHaveAttribute('href', confirmation.bank_transfer_details.hosted_instructions_url);
+  await expect(page.getByRole('link', { name: 'View transfer instructions', exact: true })).toHaveAttribute('href', confirmation.bank_transfer_details.hosted_instructions_url);
   await page.locator('#refresh-payment-status').click();
   await expect(page.locator('#order-payment-status')).toHaveText('Payment received');
-  await expect(page.locator('#stripe-transfer-details')).toBeHidden();
+  await expect(page.locator('#bank-transfer-details')).toBeHidden();
   await expect(page.locator('#refresh-payment-status')).toBeHidden();
 });
 
@@ -120,7 +133,7 @@ test('success and bank details stay hidden during lookup and on a mismatched res
   release();
   await expect(page.locator('#order-payment-status')).toContainText('We could not load');
   await expect(page.locator('[data-confirmed-order]:visible')).toHaveCount(0);
-  await expect(page.locator('#stripe-transfer-details')).toBeHidden();
+  await expect(page.locator('#bank-transfer-details')).toBeHidden();
 });
 
 test('transfer instructions never link to an untrusted lookalike domain', async ({ page }) => {
@@ -129,5 +142,5 @@ test('transfer instructions never link to an untrusted lookalike domain', async 
   } }));
   await page.goto(`/thank-you?${query}`);
   await expect(page.locator('#order-payment-status')).toHaveText('Awaiting payment');
-  await expect(page.locator('#stripe-transfer-link')).toBeHidden();
+  await expect(page.locator('#transfer-link')).toBeHidden();
 });

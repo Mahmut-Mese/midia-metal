@@ -9,14 +9,17 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\SiteSetting;
+use App\Shipping\PalletwaysDeliveryDetails;
 use App\Shipping\ShippingManager;
 use App\Support\CheckoutCalculator;
 use App\Support\ProductVariantResolver;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Orchestrates order placement: calculates totals, creates the order + items
@@ -30,6 +33,7 @@ class OrderService
         private CheckoutCalculator $checkoutCalculator,
         private StripePaymentVerifier $stripeVerifier,
         private StripeCheckoutContext $checkoutContext,
+        private DirectBankTransfer $bankTransfer,
     ) {}
 
     /**
@@ -42,20 +46,28 @@ class OrderService
      */
     public function place(array $validated, ?Customer $authenticatedCustomer = null): Order
     {
-        $context = $this->checkoutContext->validatedContext($validated, $authenticatedCustomer);
-        $fingerprint = $context['fingerprint'];
-        // Keep the delivery contact validated before payment, including on
-        // retries. Older intents and other carriers still use the submitted phone.
-        if (isset($context['delivery_phone'])) {
-            $validated['customer_phone'] = $context['delivery_phone'];
+        $paymentMethod = $validated['payment_method'];
+        $bank = $paymentMethod === 'bank_transfer';
+        $context = [];
+        $attemptHash = $requestHash = null;
+        if ($bank) {
+            $attemptHash = hash('sha256', strtolower($validated['payment_attempt_id']));
+            $requestHash = hash('sha256', json_encode([
+                $authenticatedCustomer?->id, Arr::sortRecursive($validated),
+            ], JSON_THROW_ON_ERROR));
+            $lookup = ['bank_transfer_attempt_hash' => $attemptHash];
+        } else {
+            $context = $this->checkoutContext->validatedContext($validated, $authenticatedCustomer);
+            if (isset($context['delivery_phone'])) {
+                $validated['customer_phone'] = $context['delivery_phone'];
+            }
+            $lookup = ['stripe_payment_intent_id' => $validated['stripe_payment_intent_id']];
         }
-        $intentId = $validated['stripe_payment_intent_id'];
-        if ($existing = Order::where('stripe_payment_intent_id', $intentId)->first()) {
+        if ($existing = $this->previousOrder($lookup, $requestHash)) {
             return $existing;
         }
-        $paymentMethod = $validated['payment_method'];
 
-        // 1. Calculate totals via CheckoutCalculator
+        // Calculate totals via CheckoutCalculator
         $totals = $this->checkoutCalculator->calculate(
             $validated['items'],
             $validated['coupon_code'] ?? null,
@@ -70,19 +82,34 @@ class OrderService
         $discountAmount = $totals['discount_amount'];
         $taxAmount = $totals['tax_amount'];
         $total = $totals['total'];
-        $result = $this->stripeVerifier->verify($intentId, $total, $paymentMethod, $fingerprint);
-        $paymentStatus = $result['status'];
-        $receiptUrl = $result['receipt_url'];
-        $bankTransferDetails = $result['bank_transfer_details'];
-
-        // 3. Generate unique order number
         $orderNumber = $this->generateOrderNumber();
 
-        // 4. Create order + items in a transaction
+        if ($bank) {
+            $pence = (int) round($total * 100);
+            if ($pence <= 0 || $pence !== (int) round($validated['expected_total'] * 100)) {
+                throw ValidationException::withMessages([
+                    'expected_total' => 'The order total has changed. Review your basket and delivery option before placing the order.',
+                ]);
+            }
+            if (isset($totals['shipping_option']['carrier_options']['palletways'])) {
+                validator($validated, PalletwaysDeliveryDetails::checkoutRules())->validate();
+            }
+            $paymentStatus = 'pending';
+            $receiptUrl = null;
+            $bankTransferDetails = $this->bankTransfer->instructions($orderNumber, $pence);
+        } else {
+            $result = $this->stripeVerifier->verify($validated['stripe_payment_intent_id'], $total, 'card', $context['fingerprint']);
+            $paymentStatus = $result['status'];
+            $receiptUrl = $result['receipt_url'];
+            $bankTransferDetails = null;
+        }
+
+        // Create order + items in a transaction
         try {
             $order = DB::transaction(function () use (
                 $validated, $totals, $orderNumber, $subtotal, $shipping,
-                $discountAmount, $taxAmount, $total, $paymentStatus, $authenticatedCustomer, $receiptUrl, $bankTransferDetails
+                $discountAmount, $taxAmount, $total, $paymentStatus, $authenticatedCustomer, $receiptUrl, $bankTransferDetails,
+                $attemptHash, $requestHash
             ) {
                 if ($totals['coupon']) {
                     $totals['coupon']->increment('used_count');
@@ -110,6 +137,8 @@ class OrderService
                     'billing_country' => $validated['billing_country'] ?? null,
                     'payment_method' => $validated['payment_method'],
                     'bank_transfer_details' => $bankTransferDetails,
+                    'bank_transfer_attempt_hash' => $attemptHash,
+                    'bank_transfer_request_hash' => $requestHash,
                     'notes' => $validated['notes'] ?? null,
                     'shipping_metadata' => [
                         'fulfilment_method' => $validated['fulfilment_method'] ?? 'delivery',
@@ -149,14 +178,14 @@ class OrderService
 
         } catch (UniqueConstraintViolationException $e) {
             // A parallel retry may have committed this payment first.
-            $existing = Order::where('stripe_payment_intent_id', $intentId)->first();
+            $existing = $this->previousOrder($lookup, $requestHash);
             if ($existing) {
                 return $existing;
             }
             throw $e;
         }
 
-        // 5. Send notification emails (outside transaction — non-critical)
+        // Send notification emails (outside transaction — non-critical)
         try {
             $this->sendAdminNotification($order);
         } catch (\Exception $e) {
@@ -164,13 +193,25 @@ class OrderService
         }
         $this->sendCustomerConfirmation($order);
 
-        // 6. Handle card save/detach
+        // Handle card save/detach
         if ($authenticatedCustomer && $paymentMethod === 'card') {
             $this->stripeVerifier->handlePostCheckoutCard(
                 $authenticatedCustomer,
                 $validated['stripe_payment_intent_id'],
                 ! empty($validated['save_card'])
             );
+        }
+
+        return $order;
+    }
+
+    private function previousOrder(array $lookup, ?string $requestHash): ?Order
+    {
+        $order = Order::where($lookup)->first();
+        if ($order && $requestHash !== null && ! hash_equals((string) $order->bank_transfer_request_hash, $requestHash)) {
+            throw ValidationException::withMessages([
+                'payment_attempt_id' => 'This checkout attempt has already been used for a different order. Please review your orders.',
+            ]);
         }
 
         return $order;
@@ -203,10 +244,8 @@ class OrderService
 
         $bankDetails = $order->bank_transfer_details;
         $bankSummary = $bankDetails
-            ? "\n\nSelected Bank: {$bankDetails['bank_name']}\nAccount Name: {$bankDetails['account_name']}\nSort Code: {$bankDetails['sort_code']}\nAccount Number: {$bankDetails['account_number']}"
-                .(! empty($bankDetails['reference']) ? "\nStripe Payment Reference: {$bankDetails['reference']}" : '')
-                .(! empty($bankDetails['iban']) ? "\nIBAN: {$bankDetails['iban']}" : '')
-                .(! empty($bankDetails['bic_swift']) ? "\nBIC / SWIFT: {$bankDetails['bic_swift']}" : '')
+            ? "\n\nBank transfer pending. Payment reference: ".$bankDetails['reference']
+                .(! empty($bankDetails['test_only']) ? "\nTest order only. No payment is due." : '')
             : '';
 
         Mail::to($adminEmail)->send(new AdminNotification(

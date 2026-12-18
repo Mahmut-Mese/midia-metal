@@ -105,6 +105,14 @@
     "database/migrations/2026_12_11_010001_add_image_alt_to_blog_posts.php": {
       "sha256": "19fbcd21561ac47b015f7c089f2bb163b01d5a73ec83b7c2c7aba587b7776f35",
       "rationale": "Adds a nullable cover image description to blog posts. Older versions can continue publishing articles with the existing title and image fields."
+    },
+    "database/migrations/2026_12_18_180000_add_payment_confirmation_to_dpd_pickup_orders.php": {
+      "sha256": "e52c6bea830c13f21535af4a50ada331e7580cb0974e54073ea935b8f6ff439f",
+      "rationale": "Adds a nullable admin ID and confirmation time to DPD pickup entries. Existing entries have no confirmation and older versions can read and write the table unchanged. Orders and payment records are untouched."
+    },
+    "database/migrations/2026_12_18_180100_add_bank_transfer_attempt_to_orders.php": {
+      "sha256": "de60aa17762cc30dc46f1e90fdf88570a2e5a27478d4eb40ffeac4cacd3ecec6",
+      "rationale": "Adds two nullable hashes to orders. Only new bank transfer attempts set the unique hash. Existing orders and older writers can leave both columns null."
     }
   }
 }

@@ -40,6 +40,50 @@ beforeEach(() => {
 afterEach(cleanup);
 const open = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
+describe('Bank Transfer settings', () => {
+  const endpoint = '/admin/settings/bank-transfer';
+
+  it('loads the private summary only when opened and keeps it out of the settings form', async () => {
+    render(<AdminSettings />);
+    await screen.findByRole('button', { name: 'Company & contact details' });
+    expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path === endpoint)).toBe(false);
+    vi.mocked(apiFetch).mockResolvedValueOnce({
+      configured: true, test_only: false, bank_name: 'Example Bank', account_name: 'Example Company', account_last_four: '0123',
+    });
+    open('Bank Transfer');
+    expect(await screen.findByText('Example Bank')).toBeVisible();
+    expect(screen.getByText('Example Company')).toBeVisible();
+    expect(screen.getByText('0123')).toBeVisible();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /save/i })).not.toBeInTheDocument();
+    const [path, options] = vi.mocked(apiFetch).mock.calls.at(-1)!;
+    expect(path).toBe(endpoint);
+    expect(options?.method ?? 'GET').toBe('GET');
+    expect(options?.cache).toBe('no-store');
+    open('general');
+    expect(screen.queryByText('Example Bank')).not.toBeInTheDocument();
+  });
+
+  it('identifies test-only accounts even when the account is configured', async () => {
+    render(<AdminSettings />);
+    await screen.findByRole('button', { name: 'Company & contact details' });
+    vi.mocked(apiFetch).mockResolvedValueOnce({ configured: true, test_only: true, account_last_four: '0000' });
+    open('Bank Transfer');
+    expect(await screen.findByText('Test only. Do not send money.')).toBeVisible();
+    expect(screen.queryByText(/Customers can pay/)).not.toBeInTheDocument();
+  });
+
+  it('distinguishes a failed lookup from missing server configuration', async () => {
+    render(<AdminSettings />);
+    await screen.findByRole('button', { name: 'Company & contact details' });
+    vi.mocked(apiFetch).mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({ configured: false, test_only: false });
+    open('Bank Transfer');
+    expect(await screen.findByRole('alert')).toHaveTextContent('We could not load');
+    open('Try again');
+    expect(await screen.findByText('Configure your business bank details in the server environment to accept transfers.')).toBeVisible();
+  });
+});
+
 describe('General settings management', () => {
   it('saves an optional business field independently before it has a database ID', async () => {
     render(<AdminSettings />);

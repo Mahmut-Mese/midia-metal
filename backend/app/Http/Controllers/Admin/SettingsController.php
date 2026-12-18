@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\HeroSlide;
 use App\Models\SiteSetting;
+use App\Services\DirectBankTransfer;
 use App\Services\SharedSiteSettings;
 use App\Support\HtmlSanitizer;
 use Illuminate\Http\Request;
@@ -15,6 +16,11 @@ class SettingsController extends Controller
     public function index()
     {
         return response()->json(SharedSiteSettings::managed()->values());
+    }
+
+    public function bankTransfer(DirectBankTransfer $transfer)
+    {
+        return response()->json($transfer->status())->header('Cache-Control', 'private, no-store');
     }
 
     public function update(Request $request)

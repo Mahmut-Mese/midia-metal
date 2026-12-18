@@ -51,11 +51,11 @@ import BaseLayout from '@/layouts/BaseLayout.astro';
         </div>
       </div>
 
-      <section id="stripe-transfer-details" class="hidden border border-[#cad4e4] bg-white p-6 mb-8" aria-labelledby="transfer-heading">
+      <section id="bank-transfer-details" class="hidden border border-[#cad4e4] bg-white p-6 mb-8" aria-labelledby="transfer-heading">
         <h2 id="transfer-heading" class="text-xl font-semibold text-primary mb-3">Bank Transfer Details</h2>
-        <p class="text-sm text-[#6e7a92] mb-4">Use the account details and reference below to pay through Stripe. Your order will await payment until the full amount is received.</p>
-        <dl id="transfer-fields" class="grid grid-cols-2 gap-3 text-sm text-primary"></dl>
-        <a id="stripe-transfer-link" class="hidden mt-5 inline-block text-orange underline" target="_blank" rel="noopener noreferrer">View transfer instructions on Stripe</a>
+        <p id="transfer-message" class="text-sm text-[#53617a] mb-4"></p>
+        <dl id="transfer-fields" class="grid grid-cols-[auto_minmax(0,1fr)] gap-3 text-sm text-primary [overflow-wrap:anywhere]"></dl>
+        <a id="transfer-link" class="hidden mt-5 inline-block text-orange underline" target="_blank" rel="noopener noreferrer">View transfer instructions</a>
       </section>
       <div class="text-center mb-6">
         <p id="order-payment-status" class="text-primary font-semibold mb-3" aria-live="polite">Checking your order…</p>

@@ -47,7 +47,7 @@ trait Auditable
         }
 
         // Hide sensitive fields from audit
-        $hidden = ['password', 'remember_token'];
+        $hidden = ['password', 'remember_token', 'bank_transfer_details', 'bank_transfer_attempt_hash', 'bank_transfer_request_hash'];
         if (isset($changes['after'])) {
             foreach ($hidden as $field) {
                 unset($changes['before'][$field], $changes['after'][$field]);

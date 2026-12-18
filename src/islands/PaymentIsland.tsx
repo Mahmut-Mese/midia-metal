@@ -7,9 +7,8 @@
  *   - Removed Header, Footer, Seo, FloatingSidebar imports/JSX
  *   - Replaced useLocation().state with sessionStorage('checkoutForm')
  *   - Replaced useNavigate() with sessionStorage('lastOrder') + window.location.href
- *   - Kept Stripe Elements, useCart, useCustomerAuth as-is
  */
-import { useState, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useCallback, useState, useEffect, useMemo, useRef } from "react";
 import { CreditCard, Building2, Lock, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
@@ -27,14 +26,7 @@ import { CheckoutSteps, EmptyCart } from '@/components/CheckoutSteps';
 import { stripVariantLabelPrefix } from '@/lib/variants';
 import withErrorBoundary from "@/lib/withErrorBoundary";
 
-// Stripe
-import { loadStripe } from "@stripe/stripe-js/pure";
-import {
-  Elements,
-  PaymentElement,
-  useStripe,
-  useElements,
-} from "@stripe/react-stripe-js";
+const CardPayment = lazy(() => import("@/components/CardPayment"));
 
 interface PaymentSetup {
   client_secret: string;
@@ -47,103 +39,6 @@ interface CheckoutSession {
   attempt: string;
   setup?: PaymentSetup;
   confirmed?: boolean;
-}
-
-// ─── Inner form (wrapped in <Elements>) ──────────────────────────────────────
-interface StripeFormProps {
-  totalFormatted: string;
-  saveCard: boolean;
-  setSaveCard: (val: boolean) => void;
-  showSaveCheckbox: boolean;
-  onSuccess: (paymentIntentId: string) => Promise<void>;
-  onBusy: (busy: boolean) => void;
-}
-
-function StripeCardForm({ totalFormatted, saveCard, setSaveCard, showSaveCheckbox, onSuccess, onBusy }: StripeFormProps) {
-  const stripe = useStripe();
-  const elements = useElements();
-  const [paying, setPaying] = useState(false);
-  const [elementReady, setElementReady] = useState(false);
-  const [elementError, setElementError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (elementReady) return undefined;
-    const timeout = window.setTimeout(() => setElementError('Unable to load the secure card form. Please refresh the page.'), 25000);
-    return () => window.clearTimeout(timeout);
-  }, [elementReady]);
-
-  const handlePay = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!stripe || !elements || !elementReady) return;
-    setPaying(true);
-    onBusy(true);
-    try {
-      const { error, paymentIntent } = await stripe.confirmPayment({
-        elements,
-        confirmParams: {
-          return_url: window.location.origin + "/payment",
-        },
-        redirect: "if_required",
-      });
-      if (error) {
-        toast.error(error.message || "Payment failed. Please try again.");
-        setPaying(false);
-        return;
-      }
-      if (paymentIntent && paymentIntent.status === "succeeded") {
-        await onSuccess(paymentIntent.id);
-      } else {
-        toast.error("Payment has not completed. Please check your payment details.");
-      }
-    } catch (err: any) {
-      console.error(err);
-      toast.error(err.message || "Unexpected error. Please try again.");
-    } finally {
-      setPaying(false);
-      onBusy(false);
-    }
-  };
-
-  return (
-    <form onSubmit={handlePay} className="space-y-5">
-      <PaymentElement
-        onReady={() => { setElementReady(true); setElementError(null); }}
-        onLoadError={() => setElementError('Unable to load the secure card form. Please refresh the page.')}
-        options={{
-          layout: "tabs",
-          fields: { billingDetails: { email: "auto" } },
-          wallets: { link: "never" },
-        }}
-      />
-      {!elementReady && <p role="status" className="text-sm text-[#6e7a92]">{elementError || 'Loading secure card form…'}</p>}
-      {showSaveCheckbox && (
-        <div className="flex items-center gap-2 mt-2">
-          <input
-            type="checkbox"
-            id="saveCard"
-            disabled={paying}
-            checked={saveCard}
-            onChange={(e) => setSaveCard(e.target.checked)}
-            className="w-4 h-4 accent-orange cursor-pointer"
-          />
-          <label htmlFor="saveCard" className="text-[13px] font-semibold text-primary cursor-pointer">
-            Save this card for future purchases
-          </label>
-        </div>
-      )}
-      <button
-        type="submit"
-        disabled={!stripe || !elementReady || paying}
-        className="w-full h-14 bg-orange text-white font-semibold text-sm flex items-center justify-center gap-2 hover:bg-orange-hover transition-colors disabled:opacity-50"
-      >
-        <Lock className="w-4 h-4" />
-        {paying ? "Processing Payment…" : `Pay ${totalFormatted} Securely`}
-      </button>
-      <p className="text-[11px] text-[#7f8aa2] text-center flex items-center justify-center gap-1">
-        <Lock className="w-3 h-3" /> Secured by Stripe · Your card details are never stored on our servers
-      </p>
-    </form>
-  );
 }
 
 // ─── Main PaymentIsland ─────────────────────────────────────────────────────────
@@ -180,15 +75,18 @@ function PaymentIsland() {
       try {
         const parsed = normalizeCheckoutForm(JSON.parse(stored));
         const previous = readCheckoutSession();
+        const [previousPayload] = previous?.setup ? JSON.parse(previous.key) : [];
+        const hasCardAttempt = previousPayload?.payment_method === "card";
         // A payment already started before the carrier rules changed must
         // remain recoverable. The server checks all new payment attempts.
-        if (Object.keys(getCheckoutErrors(parsed, previous?.setup ? null : parsed.selectedShippingOption)).length) throw new Error('Invalid checkout details');
+        if (Object.keys(getCheckoutErrors(parsed, hasCardAttempt ? null : parsed.selectedShippingOption)).length) throw new Error('Invalid checkout details');
         sessionStorage.setItem("checkoutForm", JSON.stringify(parsed));
         setCheckoutForm(parsed);
-        if (previous) {
-          const [payload] = JSON.parse(previous.key);
-          setMethod(payload.payment_method === "bank_transfer" ? "bank" : "card");
-          setSaveCard(Boolean(payload.save_card));
+        if (hasCardAttempt) {
+          // Wait for the basket and coupon before letting a returning customer
+          // switch away from a card payment that might already have succeeded.
+          setRecoveringCard(true);
+          setSaveCard(Boolean(previousPayload.save_card));
         }
       } catch {
         // Invalid data, redirect back to checkout
@@ -205,10 +103,9 @@ function PaymentIsland() {
   const coupon = useStore($coupon);
   const customer = useStore($customer);
 
-  const [method, setMethod] = useState<"card" | "bank">("card");
+  const [method, setMethod] = useState<"card" | "bank" | null>(null);
+  const [recoveringCard, setRecoveringCard] = useState(false);
   const [clientSecret, setClientSecret] = useState<string | null>(null);
-  const [stripePromise, setStripePromise] = useState<ReturnType<typeof loadStripe> | null>(null);
-  const [stripeUnavailable, setStripeUnavailable] = useState(false);
   const [loadingIntent, setLoadingIntent] = useState(false);
   const [paymentError, setPaymentError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -218,19 +115,6 @@ function PaymentIsland() {
 
   const paymentSession = useRef<CheckoutSession | null>(null);
   const [confirmedPayment, setConfirmedPayment] = useState<string | null>(null);
-
-  // A missing checkout draft or a bank transfer does not need the card script.
-  useEffect(() => {
-    if (!clientSecret || method !== "card" || confirmedPayment || !import.meta.env.PUBLIC_STRIPE_KEY) return undefined;
-    let active = true;
-    setStripeUnavailable(false);
-    const stripe = loadStripe(import.meta.env.PUBLIC_STRIPE_KEY).catch(() => {
-      if (active) setStripeUnavailable(true);
-      return null;
-    });
-    setStripePromise(stripe);
-    return () => { active = false; };
-  }, [clientSecret, method, confirmedPayment]);
 
   const fulfilmentMethod = checkoutForm?.fulfillmentMethod === "click_collect" ? "click_collect" : "delivery";
   const selectedShippingOption = checkoutForm?.selectedShippingOption ?? null;
@@ -248,23 +132,19 @@ function PaymentIsland() {
   };
 
   useEffect(() => {
-    if (customer) {
-      apiFetch("/v1/customer/payment-methods")
-        .then(data => {
-          if (Array.isArray(data)) {
-            setSavedCards(data);
-            if (data.length > 0) {
-              setSelectedCardId(data[0].stripe_payment_method_id);
-            }
-          }
-        })
-        .catch(() => { });
-      return;
-    }
-
     setSavedCards([]);
     setSelectedCardId("new");
-  }, [customer]);
+    if (method !== "card" || !authReady || !customer || confirmedPayment) return;
+    let cancelled = false;
+    apiFetch("/v1/customer/payment-methods")
+      .then(data => {
+        if (cancelled || !Array.isArray(data)) return;
+        setSavedCards(data);
+        if (data.length) setSelectedCardId(data[0].stripe_payment_method_id);
+      })
+      .catch(() => { });
+    return () => { cancelled = true; };
+  }, [method, customer, authReady, confirmedPayment]);
 
   const orderPayload = useMemo(() => {
     if (!checkoutForm) return null;
@@ -293,21 +173,23 @@ function PaymentIsland() {
       coupon_code: coupon?.code ?? null,
       fulfilment_method: fulfilmentMethod,
       shipping_option_token: shippingOptionToken || null,
-      save_card: method === "card" && !!customer && saveCard,
+      // Before selection, build the old card key only to recognise an existing payment.
+      ...(method === "bank" ? {} : { save_card: !!customer && saveCard }),
       items: cart.map(item => ({ product_id: Number(item.product_id), quantity: item.qty, selected_variants: item.selected_variants ?? null })),
-      payment_method: method === "card" ? "card" : "bank_transfer",
+      payment_method: method === "bank" ? "bank_transfer" : "card",
     };
-  }, [checkoutForm, coupon?.code, fulfilmentMethod, shippingOptionToken, cart, method, customer?.id, saveCard]);
+  }, [checkoutForm, coupon?.code, fulfilmentMethod, shippingOptionToken, cart, method, customer, saveCard]);
   const sessionKey = JSON.stringify([orderPayload, customer?.id ?? null, totalForOrder]);
 
-  const getPaymentSetup = async (): Promise<PaymentSetup> => {
+  const assertCurrentTotal = useCallback(() => {
     if (!orderPayload) throw new Error("Missing checkout details.");
-    const assertCurrentTotal = () => {
-      const currentItems = $cart.get().map(item => ({ product_id: Number(item.product_id), quantity: item.qty, selected_variants: item.selected_variants ?? null }));
-      if ($couponState.get().blocked || JSON.stringify(currentItems) !== JSON.stringify(orderPayload.items) || $subtotal.get() !== subtotalRaw || $coupon.get()?.code !== coupon?.code || $couponState.get().discount !== discountAmount) {
-        throw new Error('Your basket or coupon has changed. Please review the updated total before paying.');
-      }
-    };
+    const currentItems = $cart.get().map(item => ({ product_id: Number(item.product_id), quantity: item.qty, selected_variants: item.selected_variants ?? null }));
+    if (!Number.isFinite(totalForOrder) || $couponState.get().blocked || JSON.stringify(currentItems) !== JSON.stringify(orderPayload.items) || $subtotal.get() !== subtotalRaw || $coupon.get()?.code !== coupon?.code || $couponState.get().discount !== discountAmount) {
+      throw new Error('Your basket or coupon has changed. Please review the updated total before paying.');
+    }
+  }, [orderPayload, totalForOrder, subtotalRaw, coupon?.code, discountAmount]);
+
+  const getCardSetup = useCallback(async (): Promise<PaymentSetup> => {
     assertCurrentTotal();
     let session = paymentSession.current;
     if (!session || session.key !== sessionKey) {
@@ -328,34 +210,51 @@ function PaymentIsland() {
       throw new Error('Your order total has changed. Please return to your basket and review it before paying.');
     }
     return session.setup;
-  };
+  }, [assertCurrentTotal, orderPayload, sessionKey, totalForOrder]);
 
   useEffect(() => {
-    if (!authReady || !orderPayload) return undefined;
+    if (!authReady || !orderPayload || method === "bank") return;
     try {
       const saved = readCheckoutSession();
-      if (saved?.key === sessionKey && saved.confirmed && saved.setup) {
+      if (saved?.key === sessionKey && saved.setup && saved.confirmed) {
         paymentSession.current = saved;
+        setMethod("card");
+        setRecoveringCard(false);
         setConfirmedPayment(saved.setup.payment_intent_id);
-        return undefined;
+        return;
+      }
+      if (!method && saved?.key === sessionKey && saved.setup && !availability.blocked && !couponState.blocked) {
+        // Check a matching card attempt first in case a redirect already completed the charge.
+        paymentSession.current = saved;
+        setMethod("card");
+        return;
       }
     } catch { /* An incomplete stored session is replaced on the next attempt. */ }
     if (availability.blocked || couponState.blocked) { setClientSecret(null); return undefined; }
     setConfirmedPayment(null);
     if (method !== "card" || totalForOrder <= 0 || (fulfilmentMethod === "delivery" && !shippingOptionToken)) {
+      setRecoveringCard(false);
       setClientSecret(null); return undefined;
     }
     let cancelled = false;
     setLoadingIntent(true);
     setPaymentError('');
     setClientSecret(null);
-    getPaymentSetup().then(async (setup) => {
+    getCardSetup().then(async (setup) => {
       if (cancelled) return;
       setClientSecret(setup.client_secret);
       const result = await apiFetch<{ status: string }>("/v1/payment/status", {
         method: "POST", body: JSON.stringify({ ...orderPayload, stripe_payment_intent_id: setup.payment_intent_id, payment_token: setup.payment_token }),
       });
-      if (!cancelled && result.status === "succeeded") setConfirmedPayment(setup.payment_intent_id);
+      if (cancelled) return;
+      if (result.status === "succeeded") {
+        const session = paymentSession.current;
+        if (session?.key === sessionKey) {
+          session.confirmed = true;
+          sessionStorage.setItem("stripeCheckout", JSON.stringify(session));
+        }
+        setConfirmedPayment(setup.payment_intent_id);
+      }
       if (new URLSearchParams(window.location.search).has("payment_intent_client_secret")) {
         window.history.replaceState(null, "", window.location.pathname);
       }
@@ -365,11 +264,32 @@ function PaymentIsland() {
         setPaymentError(error instanceof Error ? error.message : 'Unable to initialise payment. Please try again.');
         toast.error(error instanceof Error ? error.message : "Unable to initialise payment.");
       }
-    }).finally(() => { if (!cancelled) setLoadingIntent(false); });
+    }).finally(() => {
+      if (!cancelled) {
+        setLoadingIntent(false);
+        setRecoveringCard(false);
+      }
+    });
     return () => { cancelled = true; };
-  }, [sessionKey, authReady, availability.blocked, couponState.blocked]);
+  }, [method, sessionKey, authReady, availability.blocked, couponState.blocked, orderPayload, totalForOrder, fulfilmentMethod, shippingOptionToken, getCardSetup]);
 
-  const createOrder = async (paymentIntentId: string) => {
+  const submitOrder = async (payload: Record<string, unknown>) => {
+    const order = await apiFetch<{ confirmation: { order: string; token: string } }>("/v1/orders", {
+      method: "POST", body: JSON.stringify(payload),
+    });
+    sessionStorage.setItem("orderConfirmation", JSON.stringify(order.confirmation));
+    if (method === "card") sessionStorage.removeItem("stripeCheckout");
+    sessionStorage.removeItem("bankCheckout");
+    sessionStorage.removeItem("checkoutForm");
+    sessionStorage.removeItem("lastOrder");
+    clearCart();
+    const target = new URL("/thank-you", window.location.origin);
+    target.searchParams.set("order", order.confirmation.order);
+    target.searchParams.set("token", order.confirmation.token);
+    window.location.href = target.toString();
+  };
+
+  const createCardOrder = async (paymentIntentId: string) => {
     const session = paymentSession.current;
     if (!orderPayload || !session?.setup || session.key !== sessionKey || session.setup.payment_intent_id !== paymentIntentId) {
       throw new Error("Your payment session has changed. Please reload this page.");
@@ -379,54 +299,31 @@ function PaymentIsland() {
     setConfirmedPayment(paymentIntentId);
     setIsSubmitting(true);
     try {
-      const order = await apiFetch<{ confirmation: { order: string; token: string } }>("/v1/orders", {
-        method: "POST",
-        body: JSON.stringify({ ...orderPayload, stripe_payment_intent_id: paymentIntentId, payment_token: session.setup.payment_token }),
-      });
-      sessionStorage.setItem("orderConfirmation", JSON.stringify(order.confirmation));
-      sessionStorage.removeItem("stripeCheckout");
-      sessionStorage.removeItem("checkoutForm");
-      sessionStorage.removeItem("lastOrder");
-      clearCart();
-      const target = new URL("/thank-you", window.location.origin);
-      target.searchParams.set("order", order.confirmation.order);
-      target.searchParams.set("token", order.confirmation.token);
-      window.location.href = target.toString();
+      await submitOrder({ ...orderPayload, stripe_payment_intent_id: paymentIntentId, payment_token: session.setup.payment_token });
     } finally { setIsSubmitting(false); }
   };
 
-  const handleNonCardSubmit = async (e: React.FormEvent) => {
+  const handleBankSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (availability.blocked || $couponState.get().blocked) return;
+    if (method !== "bank" || !orderPayload || isSubmitting || !authReady || availability.blocked || $couponState.get().blocked) return;
     setIsSubmitting(true);
+    setPaymentError('');
     try {
-      const setup = await getPaymentSetup();
-      await createOrder(setup.payment_intent_id);
+      if (Object.keys(getCheckoutErrors(checkoutForm)).length || (fulfilmentMethod === "delivery" && !shippingOptionToken)) {
+        throw new Error("Please return to checkout and check your delivery details.");
+      }
+      assertCurrentTotal();
+      // Persist before submitting so a lost response or reload retries the same order.
+      const saved = JSON.parse(sessionStorage.getItem("bankCheckout") || "null");
+      const attempt = saved?.key === sessionKey && saved.attempt ? saved.attempt : crypto.randomUUID();
+      sessionStorage.setItem("bankCheckout", JSON.stringify({ key: sessionKey, attempt }));
+      await submitOrder({ ...orderPayload, payment_attempt_id: attempt, expected_total: Number(totalForOrder.toFixed(2)) });
     } catch (error: unknown) {
-      toast.error(error instanceof Error ? error.message : "Unable to place your order. Please try again.");
+      const message = error instanceof Error ? error.message : "Unable to place your order. Please try again.";
+      setPaymentError(message);
+      toast.error(message);
     } finally { setIsSubmitting(false); }
   };
-
-  const stripeOptions = clientSecret
-    ? {
-      clientSecret,
-      appearance: {
-        theme: "flat" as const,
-        variables: {
-          colorPrimary: "#e85c0d",
-          colorBackground: "#eaf0f3",
-          colorText: "#10275c",
-          borderRadius: "0px",
-          fontFamily: "Inter, sans-serif",
-        },
-        rules: {
-          ".Input": { border: "1px solid #cad4e4", padding: "12px 16px", fontSize: "14px" },
-          ".Input:focus": { borderColor: "#e85c0d", boxShadow: "none" },
-          ".Label": { fontSize: "13px", fontWeight: "600", color: "#10275c" },
-        },
-      },
-    }
-    : undefined;
 
   if (checkoutForm && !cart.length && !confirmedPayment) return <EmptyCart />;
   if (authError) return <section className="container mx-auto px-4 py-20"><CustomerSessionError /></section>;
@@ -455,14 +352,14 @@ function PaymentIsland() {
             {/* Method selector */}
             <div className="space-y-4 mb-8">
               {[
-                { id: "card" as const, icon: CreditCard, label: "Credit / Debit Card", desc: "Pay securely with Stripe — Visa, Mastercard, Amex and more." },
-                { id: "bank" as const, icon: Building2, label: "Bank Transfer", desc: "Pay in GBP using the bank details and payment reference provided by Stripe." },
+                { id: "card" as const, icon: CreditCard, label: "Credit / Debit Card", desc: "Pay securely with Visa, Mastercard, Amex and more." },
+                { id: "bank" as const, icon: Building2, label: "Bank Transfer", desc: "Pay directly into our business account using your order number as the reference." },
               ].map((m) => (
                 <label
                   key={m.id}
                   className={`flex items-start gap-4 p-5 border cursor-pointer transition-colors ${method === m.id ? "border-orange bg-[#fff3e9]" : "border-[#cad4e4] bg-[#f0f3f7] hover:border-orange/60"}`}
                 >
-                  <input type="radio" name="payment" disabled={isSubmitting || !!confirmedPayment} checked={method === m.id} onChange={() => { setPaymentError(''); setMethod(m.id); }} className="accent-orange mt-1" />
+                  <input type="radio" name="payment" disabled={isSubmitting || recoveringCard || !!confirmedPayment} checked={method === m.id} onChange={() => { setPaymentError(''); setClientSecret(null); setMethod(m.id); }} className="accent-orange mt-1" />
                   <m.icon className="w-5 h-5 text-primary mt-0.5 flex-shrink-0" />
                   <div>
                     <p className="text-[16px] font-semibold text-primary leading-none">{m.label}</p>
@@ -475,7 +372,7 @@ function PaymentIsland() {
             {confirmedPayment && (
               <div className="mb-6 border border-[#cad4e4] bg-white p-6" role="status">
                 <p className="text-sm text-primary mb-4">Your payment session is ready. Complete your order confirmation below.</p>
-                <button type="button" disabled={isSubmitting} onClick={() => createOrder(confirmedPayment).catch((error) => toast.error(error.message))} className="bg-orange px-6 py-3 text-white disabled:opacity-50">
+                <button type="button" disabled={isSubmitting} onClick={() => createCardOrder(confirmedPayment).catch((error) => toast.error(error.message))} className="bg-orange px-6 py-3 text-white disabled:opacity-50">
                   {isSubmitting ? "Confirming order…" : "Complete order confirmation"}
                 </button>
               </div>
@@ -514,73 +411,38 @@ function PaymentIsland() {
                   </div>
                 )}
 
-                {stripeUnavailable ? (
-                  <p role="alert" className="text-sm text-red-700">The secure card form could not load. Refresh the page or choose bank transfer.</p>
-                ) : selectedCardId === "new" ? (
-                  loadingIntent ? (
-                    <div className="text-center py-8 text-[#6e7a92]">
-                      <div className="w-6 h-6 border-2 border-orange border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-                      Initialising secure payment…
-                    </div>
-                  ) : clientSecret && stripeOptions ? (
-                    <Elements key={clientSecret} stripe={stripePromise} options={stripeOptions}>
-                      <StripeCardForm
-                        totalFormatted={totalFormatted}
-                        saveCard={saveCard}
-                        setSaveCard={setSaveCard}
-                        showSaveCheckbox={!!customer}
-                        onSuccess={(id) => createOrder(id)}
-                        onBusy={setIsSubmitting}
-                      />
-                    </Elements>
-                  ) : fulfilmentMethod === "delivery" && !shippingOptionToken ? (
-                    <p className="text-[#6e7a92] text-sm">Please return to checkout and select a delivery option.</p>
-                  ) : (
-                    <p className="text-[#6e7a92] text-sm">Unable to load payment form. Please refresh the page.</p>
-                  )
+                {loadingIntent ? (
+                  <p className="text-center py-8 text-[#6e7a92]">Initialising secure payment…</p>
+                ) : clientSecret ? (
+                  <Suspense fallback={<p role="status">Loading secure card form…</p>}>
+                    <CardPayment
+                      clientSecret={clientSecret}
+                      selectedCardId={selectedCardId}
+                      isSubmitting={isSubmitting}
+                      totalFormatted={totalFormatted}
+                      saveCard={saveCard}
+                      setSaveCard={setSaveCard}
+                      showSaveCheckbox={!!customer}
+                      onSuccess={createCardOrder}
+                      onBusy={setIsSubmitting}
+                    />
+                  </Suspense>
+                ) : fulfilmentMethod === "delivery" && !shippingOptionToken ? (
+                  <p className="text-[#6e7a92] text-sm">Please return to checkout and select a delivery option.</p>
                 ) : (
-                  <button
-                    onClick={async () => {
-                      if (!clientSecret) return;
-                      setIsSubmitting(true);
-                      try {
-                        const stripe = await stripePromise;
-                        if (!stripe) throw new Error("Stripe not loaded");
-                        const { error, paymentIntent } = await stripe.confirmCardPayment(clientSecret, {
-                          payment_method: selectedCardId
-                        });
-                        if (error) {
-                          toast.error(error.message || "Payment failed");
-                        } else if (paymentIntent && paymentIntent.status === "succeeded") {
-                          await createOrder(paymentIntent.id);
-                        } else {
-                          toast.error("Payment was not successful. Please try again.");
-                        }
-                      } catch (err: any) {
-                        toast.error(err.message || "An error occurred");
-                      } finally {
-                        setIsSubmitting(false);
-                      }
-                    }}
-                    disabled={isSubmitting || !clientSecret}
-                    className="w-full h-14 bg-orange text-white font-semibold text-sm flex items-center justify-center gap-2 hover:bg-orange-hover transition-colors disabled:opacity-50 mt-4"
-                  >
-                    <Lock className="w-4 h-4" />
-                    {isSubmitting ? "Processing Payment…" : `Pay ${totalFormatted} Securely`}
-                  </button>
+                  <p className="text-[#6e7a92] text-sm">Unable to load payment form. Please refresh the page.</p>
                 )}
               </div>
             )}
 
             {method === "bank" && !confirmedPayment && !availability.blocked && !couponState.blocked && (
-              <form onSubmit={handleNonCardSubmit}>
+              <form onSubmit={handleBankSubmit}>
                 <div className="border border-[#cad4e4] bg-[#f0f3f7] p-6 mb-6">
-                  <h3 className="font-semibold text-primary mb-3">Bank Transfer via Stripe</h3>
-                  <p className="text-sm text-[#6e7a92]">Place your order to receive bank details and a payment reference. Use these details to make the transfer from your bank.</p>
-                  <p className="text-sm text-[#6e7a92] mt-3">Your order will await payment until Stripe confirms receipt of the full amount.</p>
+                  <h3 className="font-semibold text-primary mb-3">How to pay</h3>
+                  <p className="text-sm text-[#6e7a92]">Once you place your order, we’ll show you our bank details and your payment reference. We’ll also email them to you.</p>
                 </div>
                 <button type="submit" disabled={isSubmitting || !authReady || cart.length === 0 || (fulfilmentMethod === "delivery" && !shippingOptionToken)} className="w-full h-14 bg-orange text-white font-semibold text-sm flex items-center justify-center gap-2 hover:bg-orange-hover transition-colors disabled:opacity-50">
-                  {isSubmitting ? "Preparing Transfer Details…" : "Place Order & Get Transfer Details"}
+                  {isSubmitting ? "Placing order…" : "Place order"}
                 </button>
               </form>
             )}

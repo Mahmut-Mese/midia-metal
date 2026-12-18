@@ -34,32 +34,37 @@ beforeEach(() => {
 
 afterEach(() => { cleanup(); clearCart(); sessionStorage.clear(); vi.unstubAllGlobals(); });
 
-it('clears a failed card setup message when switching to bank transfer and preserves bank setup failures', async () => {
+it('clears a failed card setup when switching to bank and displays direct bank order errors', async () => {
   const cardError = 'Card payment is currently unavailable. Please try again later.';
   const bankError = 'Bank transfer is currently unavailable. Please choose card payment.';
   const requestedMethods: string[] = [];
   vi.mocked(apiFetch).mockImplementation(async (endpoint, options) => {
-    if (endpoint === '/v1/payment/intent') {
+    if (endpoint === '/v1/payment/intent' || endpoint === '/v1/orders') {
       const payload = JSON.parse(options!.body as string);
       requestedMethods.push(payload.payment_method);
-      throw new Error(payload.payment_method === 'card' ? cardError : bankError);
+      throw new Error(endpoint === '/v1/payment/intent' ? cardError : bankError);
     }
     throw new Error(`Unexpected request: ${endpoint}`);
   });
   render(<PaymentIsland />);
+  fireEvent.click(screen.getByRole('radio', { name: /^Credit/ }));
   expect(await screen.findByRole('alert')).toHaveTextContent(cardError);
 
   fireEvent.click(screen.getByRole('radio', { name: /^Bank Transfer/ }));
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  const bankButton = screen.getByRole('button', { name: 'Place Order & Get Transfer Details' });
+  const bankButton = screen.getByRole('button', { name: 'Place order' });
   expect(bankButton).toBeEnabled();
   fireEvent.click(bankButton);
 
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith(bankError));
+  expect(screen.getByRole('alert')).toHaveTextContent(bankError);
   expect(requestedMethods).toEqual(['card', 'bank_transfer']);
   expect(screen.queryByText(cardError)).not.toBeInTheDocument();
   expect(bankButton).toBeEnabled();
-  expect(vi.mocked(apiFetch).mock.calls.map(([endpoint]) => endpoint)).not.toContain('/v1/orders');
+  expect(vi.mocked(apiFetch).mock.calls.map(([endpoint]) => endpoint)).toEqual(['/v1/payment/intent', '/v1/orders']);
   expect($cart.get()).toHaveLength(1);
   expect(sessionStorage.getItem('checkoutForm')).not.toBeNull();
+  fireEvent.click(screen.getByRole('radio', { name: /^Credit/ }));
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(cardError));
+  expect(screen.queryByText(bankError)).not.toBeInTheDocument();
 });

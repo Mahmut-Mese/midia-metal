@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Mail\CustomerOrderConfirmation;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\SiteSetting;
@@ -10,7 +11,6 @@ use App\Shipping\ShippingQuoteStore;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
-use Tests\Fakes\StripeGatewayFake;
 use Tests\TestCase;
 
 class OrderPlacementTest extends TestCase
@@ -21,16 +21,13 @@ class OrderPlacementTest extends TestCase
     {
         parent::setUp();
         Mail::fake();
-        config(['services.stripe.webhook_secret' => 'whsec_test_only']);
-        $this->app->instance(StripeGateway::class, new StripeGatewayFake);
+        $this->mock(StripeGateway::class)->shouldNotReceive('createIntent', 'retrieveIntent', 'createCustomer', 'customerExists');
     }
 
-    private function postStripeOrder(array $payload)
+    private function postBankOrder(float $expectedTotal, array $payload)
     {
-        $setup = $this->postJson('/api/v1/payment/intent', $payload + ['payment_attempt_id' => (string) Str::uuid()])->assertOk()->json();
-
         return $this->postJson('/api/v1/orders', $payload + [
-            'stripe_payment_intent_id' => $setup['payment_intent_id'], 'payment_token' => $setup['payment_token'],
+            'payment_attempt_id' => (string) Str::uuid(), 'expected_total' => $expectedTotal,
         ]);
     }
 
@@ -64,7 +61,9 @@ class OrderPlacementTest extends TestCase
         $product = Product::factory()->create(['price' => '£100.00']);
         $token = $this->issueShippingQuote();
 
-        $response = $this->postStripeOrder([
+        SiteSetting::create(['key' => 'contact_phone', 'value' => '020 7946 0123', 'group' => 'contact']);
+
+        $response = $this->postBankOrder(206.50, [
             'customer_name' => 'John Doe',
             'customer_email' => 'john@example.com',
             'customer_phone' => '07700900000',
@@ -93,8 +92,26 @@ class OrderPlacementTest extends TestCase
         $this->assertSame('pending', $order->status);
         $this->assertSame('pending', $order->payment_status);
         $this->assertSame('bank_transfer', $order->payment_method);
+        $this->assertNull($order->stripe_payment_intent_id);
+        $this->assertSame('manual', $order->bank_transfer_details['provider']);
+        $this->assertSame($orderNumber, $order->bank_transfer_details['reference']);
+        $this->assertSame(20650, $order->bank_transfer_details['amount_remaining']);
+        $this->assertSame('gbp', $order->bank_transfer_details['currency']);
         $this->assertEquals(200.00, (float) $order->subtotal);
         $this->assertEquals(6.50, (float) $order->shipping);
+        Mail::assertSent(CustomerOrderConfirmation::class, function ($mail) use ($orderNumber) {
+            $email = $mail->render();
+            $this->assertStringContainsString('Test only. Do not send money.', $email);
+            $this->assertStringContainsString('£206.50', $email);
+            $this->assertStringContainsString('email or call us', $email);
+            $this->assertStringContainsString('mailto:test@example.com', $email);
+            $this->assertStringContainsString('tel:02079460123', $email);
+            $this->assertStringContainsString('arrange delivery', $email);
+            $this->assertStringContainsString($orderNumber, $email);
+            $this->assertStringNotContainsString('arrange collection', $email);
+
+            return $mail->hasTo('john@example.com');
+        });
         $this->assertEquals(206.50, (float) $order->total);
 
         // Verify order items
@@ -104,12 +121,74 @@ class OrderPlacementTest extends TestCase
         $this->assertSame('£100.00', $order->items->first()->product_price);
     }
 
+    public function test_transfer_retries_use_one_order_and_server_supplied_instructions_without_stripe(): void
+    {
+        config(['services.stripe.secret' => null, 'services.stripe.webhook_secret' => null]);
+        $product = Product::factory()->tracked(1)->create(['price' => '£100.00']);
+        $payload = [
+            'customer_name' => 'Checkout Test', 'customer_email' => 'checkout@example.com',
+            'shipping_address' => 'Collection', 'billing_address' => 'Test address',
+            'payment_method' => 'bank_transfer', 'fulfilment_method' => 'click_collect',
+            'payment_attempt_id' => (string) Str::uuid(), 'expected_total' => 100,
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+            'bank_transfer_details' => ['account_number' => '12345678', 'reference' => 'UNTRUSTED'],
+            'payment_status' => 'paid',
+        ];
+        $first = $this->postJson('/api/v1/orders', $payload)->assertCreated();
+        $this->postJson('/api/v1/orders', $payload)->assertCreated()->assertJsonPath('order_number', $first->json('order_number'));
+        $this->postJson('/api/v1/orders', array_replace($payload, ['customer_email' => 'other@example.com']))
+            ->assertUnprocessable()->assertJsonValidationErrors('payment_attempt_id')->assertJsonMissingPath('confirmation');
+        $order = Order::sole();
+        $this->assertSame(0, $product->fresh()->stock_quantity);
+        $this->assertTrue($order->isManualBankTransfer());
+        $this->assertSame('pending', $order->payment_status);
+        $this->assertSame('00000000', $order->bank_transfer_details['account_number']);
+        Mail::assertSent(CustomerOrderConfirmation::class, 1);
+        $email = (new CustomerOrderConfirmation($order))->render();
+        $this->assertStringContainsString($order->order_number, $email);
+        $this->assertStringContainsString('arrange collection from our workshop', $email);
+        $this->assertStringNotContainsString('arrange delivery', $email);
+        $this->assertStringContainsString('00000000', $email);
+        $this->assertStringNotContainsString('payments.stripe.com', $email);
+        $this->getJson('/api/v1/orders/confirmation?'.http_build_query($first->json('confirmation')))
+            ->assertOk()->assertJsonPath('payment_status', 'pending')
+            ->assertJsonPath('bank_transfer_details.provider', 'manual')
+            ->assertJsonPath('bank_transfer_details.test_only', true)
+            ->assertJsonPath('bank_transfer_details.reference', $order->order_number)
+            ->assertJsonPath('bank_transfer_details.amount_remaining', 10000)
+            ->assertJsonPath('bank_transfer_details.account_name', 'Test account')
+            ->assertJsonPath('bank_transfer_details.sort_code', '00-00-00');
+    }
+
+    public function test_bank_checkout_requires_a_valid_attempt_and_current_total_and_rejects_stripe_fields(): void
+    {
+        $product = Product::factory()->tracked(1)->create(['price' => '£75.00']);
+        $payload = [
+            'customer_name' => 'Checkout Test', 'customer_email' => 'checkout@example.com',
+            'shipping_address' => 'Collection', 'billing_address' => 'Test address',
+            'payment_method' => 'bank_transfer', 'fulfilment_method' => 'click_collect',
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+        ];
+        $this->postJson('/api/v1/orders', $payload)->assertUnprocessable()->assertJsonValidationErrors(['payment_attempt_id', 'expected_total']);
+        $this->postJson('/api/v1/orders', $payload + ['payment_attempt_id' => 'bad-id', 'expected_total' => 75])
+            ->assertUnprocessable()->assertJsonValidationErrors('payment_attempt_id');
+        $payload['payment_attempt_id'] = (string) Str::uuid();
+        $this->postJson('/api/v1/orders', $payload + ['expected_total' => 74.99])
+            ->assertUnprocessable()->assertJsonValidationErrors('expected_total');
+        $this->postJson('/api/v1/orders', $payload + [
+            'expected_total' => 75, 'stripe_payment_intent_id' => 'pi_unused', 'payment_token' => 'unused', 'save_card' => true,
+        ])->assertUnprocessable()->assertJsonValidationErrors(['stripe_payment_intent_id', 'payment_token', 'save_card']);
+        $this->assertDatabaseEmpty('orders');
+        $this->assertSame(1, $product->fresh()->stock_quantity);
+        Mail::assertNothingSent();
+    }
+
     public function test_places_click_and_collect_order(): void
     {
         $this->seedNotificationEmail();
         $product = Product::factory()->create(['price' => '£75.00']);
 
-        $response = $this->postStripeOrder([
+        $response = $this->postBankOrder(75.00, [
             'customer_name' => 'Jane Doe',
             'customer_email' => 'jane@example.com',
             'shipping_address' => 'Collection from store',
@@ -137,7 +216,7 @@ class OrderPlacementTest extends TestCase
         $product = Product::factory()->tracked(10)->create(['price' => '£25.00']);
         $token = $this->issueShippingQuote();
 
-        $response = $this->postStripeOrder([
+        $response = $this->postBankOrder(81.50, [
             'customer_name' => 'Stock Buyer',
             'customer_email' => 'stock@example.com',
             'shipping_address' => '789 Elm Lane',
@@ -164,7 +243,7 @@ class OrderPlacementTest extends TestCase
         ]);
         $token = $this->issueShippingQuote();
 
-        $response = $this->postStripeOrder([
+        $response = $this->postBankOrder(131.50, [
             'customer_name' => 'No Track Buyer',
             'customer_email' => 'notrack@example.com',
             'shipping_address' => '101 Pine St',
@@ -258,7 +337,7 @@ class OrderPlacementTest extends TestCase
         $productB = Product::factory()->create(['price' => '£30.00']);
         $token = $this->issueShippingQuote(['rate' => 9.99]);
 
-        $response = $this->postStripeOrder([
+        $response = $this->postBankOrder(199.99, [
             'customer_name' => 'Multi Buyer',
             'customer_email' => 'multi@example.com',
             'shipping_address' => '123 Multi Lane',
@@ -292,7 +371,7 @@ class OrderPlacementTest extends TestCase
         ])->create(['price' => '£50.00']);
         $token = $this->issueShippingQuote();
 
-        $response = $this->postStripeOrder([
+        $response = $this->postBankOrder(81.50, [
             'customer_name' => 'Variant Buyer',
             'customer_email' => 'variant@example.com',
             'shipping_address' => '123 Variant St',

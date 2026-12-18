@@ -14,7 +14,6 @@ use App\Services\StripeGateway;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
-use Tests\Fakes\StripeGatewayFake;
 use Tests\TestCase;
 
 class BusinessNotificationRoutingTest extends TestCase
@@ -60,8 +59,7 @@ class BusinessNotificationRoutingTest extends TestCase
 
     public function test_order_notifies_business_and_customer_separately(): void
     {
-        config(['services.stripe.webhook_secret' => 'whsec_test_only']);
-        $this->app->instance(StripeGateway::class, new StripeGatewayFake);
+        $this->mock(StripeGateway::class);
         $product = Product::factory()->create(['price' => '£75.00']);
         $payload = [
             'customer_name' => 'Test Customer',
@@ -72,12 +70,8 @@ class BusinessNotificationRoutingTest extends TestCase
             'fulfilment_method' => 'click_collect',
             'items' => [['product_id' => $product->id, 'quantity' => 1]],
         ];
-        $setup = $this->postJson('/api/v1/payment/intent', $payload + [
-            'payment_attempt_id' => (string) Str::uuid(),
-        ])->assertOk()->json();
         $this->postJson('/api/v1/orders', $payload + [
-            'stripe_payment_intent_id' => $setup['payment_intent_id'],
-            'payment_token' => $setup['payment_token'],
+            'payment_attempt_id' => (string) Str::uuid(), 'expected_total' => 75.00,
         ])->assertCreated();
 
         $this->assertBusinessNotification();

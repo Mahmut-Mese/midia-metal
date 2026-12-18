@@ -25,7 +25,7 @@ test.describe('Auth hydration', () => {
     await expect(page.locator('#checkout-shipping_postcode')).toHaveValue('M1 1AE');
   });
 
-  test('fresh payment load waits for customer hydration before fetching saved payment methods', async ({ page }) => {
+  test('payment waits for customer hydration and card selection before fetching saved payment methods', async ({ page }) => {
     await mockCheckoutApi(page, true);
     await seedCheckout(page);
     let releaseProfile!: () => void;
@@ -46,8 +46,10 @@ test.describe('Auth hydration', () => {
     expect(paymentMethodsCalls).toBe(0);
     await expect(page.getByText('Loading payment details...')).toBeVisible();
     releaseProfile();
-    await expect.poll(() => paymentMethodsCalls).toBe(1);
     await expect(page.getByRole('heading', { name: 'Payment Method' })).toBeVisible();
+    expect(paymentMethodsCalls).toBe(0);
+    await page.getByRole('radio', { name: /^Credit/ }).check();
+    await expect.poll(() => paymentMethodsCalls).toBe(1);
     await expect(page).toHaveURL(/\/payment$/);
   });
 

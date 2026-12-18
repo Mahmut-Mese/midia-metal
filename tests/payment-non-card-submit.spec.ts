@@ -1,118 +1,115 @@
-import { test, expect, seedCheckout, mockCheckoutApi, paymentSetup, cartItem } from './support/fixtures';
+import { test, expect, seedCheckout, mockCheckoutApi, confirmation, cartItem } from './support/fixtures';
+
+const bankUnavailable = 'Bank transfer is currently unavailable. Please choose card payment.';
+const orderResponse = { confirmation: { order: confirmation.order_number, token: 'confirmation-token-123' } };
 
 for (const authenticated of [false, true]) {
   test.describe(`${authenticated ? 'Customer' : 'Guest'} bank transfer`, () => {
+    let cardRequests: string[];
+
     test.beforeEach(async ({ page }) => {
+      cardRequests = [];
+      page.on('request', request => {
+        const { hostname, pathname } = new URL(request.url());
+        if (/(^|\.)stripe\.(com|network)$/.test(hostname)
+          || /\/api\/v1\/(payment\/(intent|status)|customer\/payment-methods)$/.test(pathname)
+          || /\/CardPayment[.-]/.test(pathname)) cardRequests.push(request.url());
+      });
       await seedCheckout(page);
       await mockCheckoutApi(page, authenticated);
+      await page.route('**/api/v1/orders/confirmation?*', route => route.fulfill({ json: {
+        ...confirmation,
+        bank_transfer_details: {
+          provider: 'manual', account_name: 'Midia Metal Ltd', sort_code: '12-34-56', account_number: '12345678',
+          reference: confirmation.order_number, amount_remaining: 5650,
+        },
+      } }));
     });
 
-    test('creates a Stripe-backed order and shows verified pending transfer details', async ({ page }) => {
-      const setups: Record<string, unknown>[] = [];
+    test.afterEach(() => { expect(cardRequests).toEqual([]); });
+
+    test('submits one direct order without loading card services and shows the order number as the reference', async ({ page }) => {
       const orders: Record<string, unknown>[] = [];
-      await page.route('**/api/v1/payment/intent', async route => {
-        setups.push(route.request().postDataJSON());
-        await route.fulfill({ json: paymentSetup });
-      });
       await page.route('**/api/v1/orders', async route => {
         orders.push(route.request().postDataJSON());
-        await route.fulfill({ status: 201, json: { confirmation: { order: 'ORD-BANK-123', token: 'confirmation-token-123' } } });
+        await route.fulfill({ status: 201, json: orderResponse });
       });
       await page.goto('/payment');
-      await page.getByRole('radio', { name: /^Bank Transfer/ }).check();
-      await page.getByRole('button', { name: 'Place Order & Get Transfer Details' }).click();
+      await expect(page.getByRole('radio', { name: /^Credit/ })).not.toBeChecked();
+      const bank = page.getByRole('radio', { name: /^Bank Transfer/ });
+      await expect(bank).not.toBeChecked();
+      await bank.check();
+      await expect(page.locator('main')).not.toContainText(/stripe/i);
+      await page.getByRole('button', { name: 'Place order' }).click();
       await expect(page.locator('#order-number')).toHaveText('ORD-BANK-123');
       await expect(page).toHaveURL(/\/thank-you$/);
       await expect(page.locator('#order-payment-status')).toHaveText('Awaiting payment');
-      await expect(page.locator('#transfer-fields')).toContainText('E2E-TRANSFER');
+      await expect(page.locator('#transfer-fields')).toContainText(confirmation.order_number);
+      await expect(page.locator('#transfer-link')).toBeHidden();
       expect(orders).toHaveLength(1);
       expect(orders[0]).toMatchObject({
         customer_name: 'Jane Smith', customer_email: 'jane@example.com', customer_phone: '07123456789',
         fulfilment_method: 'delivery', shipping_option_token: 'shiptok_123', payment_method: 'bank_transfer',
-        notes: 'Ring the gate bell',
-        stripe_payment_intent_id: paymentSetup.payment_intent_id, payment_token: paymentSetup.payment_token,
-        save_card: false, items: [{ product_id: 101, quantity: 2, selected_variants: cartItem.selected_variants }],
+        notes: 'Ring the gate bell', expected_total: 56.5,
+        payment_attempt_id: expect.stringMatching(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i),
+        items: [{ product_id: 101, quantity: 2, selected_variants: cartItem.selected_variants }],
       });
-      const bankSetups = setups.filter(setup => setup.payment_method === 'bank_transfer');
-      expect(bankSetups).toHaveLength(1);
-      expect(bankSetups[0].payment_attempt_id).toEqual(expect.any(String));
-      // The seeded draft and customer still contain legacy business data.
-      for (const payload of [...setups, ...orders]) {
-        expect(payload).not.toHaveProperty('is_business');
-        expect(payload).not.toHaveProperty('company_name');
-        expect(payload).not.toHaveProperty('company_vat_number');
+      for (const key of ['stripe_payment_intent_id', 'payment_token', 'save_card', 'is_business', 'company_name', 'company_vat_number']) {
+        expect(orders[0]).not.toHaveProperty(key);
       }
       const state = await page.evaluate(() => ({
         checkout: sessionStorage.getItem('checkoutForm'), stripe: sessionStorage.getItem('stripeCheckout'),
-        cart: localStorage.getItem('midia_cart'), confirmation: JSON.parse(sessionStorage.getItem('orderConfirmation')!),
+        bank: sessionStorage.getItem('bankCheckout'), cart: localStorage.getItem('midia_cart'),
+        confirmation: JSON.parse(sessionStorage.getItem('orderConfirmation')!),
       }));
-      expect(state).toEqual({ checkout: null, stripe: null, cart: '[]', confirmation: { order: 'ORD-BANK-123', token: 'confirmation-token-123' } });
+      expect(state).toEqual({ checkout: null, stripe: null, bank: null, cart: '[]', confirmation: orderResponse.confirmation });
     });
 
     for (const failure of ['422', '500', 'network'] as const) {
-      test(`preserves checkout after ${failure} and retries the same payment session`, async ({ page }) => {
+      test(`preserves checkout after ${failure} and retries the same bank order`, async ({ page }) => {
         const orders: Record<string, unknown>[] = [];
-        let bankSetups = 0;
-        await page.route('**/api/v1/payment/intent', async route => {
-          if (route.request().postDataJSON().payment_method === 'bank_transfer') bankSetups++;
-          await route.fulfill({ json: paymentSetup });
-        });
         await page.route('**/api/v1/orders', async route => {
           orders.push(route.request().postDataJSON());
           if (orders.length > 1) {
-            await route.fulfill({ status: 201, json: { confirmation: { order: 'ORD-BANK-123', token: 'confirmation-token-123' } } });
+            await route.fulfill({ status: 201, json: orderResponse });
           } else if (failure === 'network') {
             await route.abort('failed');
+          } else if (failure === '422') {
+            await route.fulfill({ status: 422, json: { errors: { payment_method: [bankUnavailable] } } });
           } else {
-            await route.fulfill({ status: Number(failure), json: { message: failure === '422' ? 'The customer phone field is required.' : 'Internal server error.' } });
+            await route.fulfill({ status: 500, json: { message: 'Internal server error.' } });
           }
         });
         await page.goto('/payment');
-        await page.getByRole('radio', { name: /^Bank Transfer/ }).check();
-        await page.getByRole('button', { name: 'Place Order & Get Transfer Details' }).click();
+        const bank = page.getByRole('radio', { name: /^Bank Transfer/ });
+        await bank.check();
+        const submit = page.getByRole('button', { name: 'Place order' });
+        await submit.click();
         await expect(page.locator('[data-sonner-toast][data-type="error"]').first()).toBeVisible();
+        if (failure === '422') await expect(page.locator('main [role="alert"]')).toHaveText(bankUnavailable);
         await expect(page).toHaveURL(/\/payment$/);
-        const retry = page.getByRole('button', { name: 'Complete order confirmation' });
-        await expect(retry).toBeEnabled();
+        await expect(submit).toBeEnabled();
+        await expect(page.getByRole('button', { name: 'Complete order confirmation' })).toHaveCount(0);
         expect(orders).toHaveLength(1);
         const state = await page.evaluate(() => ({
           checkout: JSON.parse(sessionStorage.getItem('checkoutForm')!),
           cart: JSON.parse(localStorage.getItem('midia_cart')!),
-          stripe: JSON.parse(sessionStorage.getItem('stripeCheckout')!),
+          stripe: sessionStorage.getItem('stripeCheckout'),
+          bank: JSON.parse(sessionStorage.getItem('bankCheckout')!),
         }));
         expect(state.checkout.email).toBe('jane@example.com');
         expect(state.cart[0]).toMatchObject({ id: 'product-1', qty: 2 });
-        expect(state.stripe.setup).toEqual(paymentSetup);
-        await retry.click();
+        expect(state.stripe).toBeNull();
+        expect(state.bank.attempt).toEqual(orders[0].payment_attempt_id);
+        if (failure === 'network') {
+          await page.reload();
+          await bank.check();
+        }
+        await submit.click();
         await expect(page.locator('#order-number')).toHaveText('ORD-BANK-123');
         expect(orders).toHaveLength(2);
         expect(orders[1]).toEqual(orders[0]);
-        expect(bankSetups).toBe(1);
       });
     }
-
-    test('payment setup failure preserves the attempt ID and never submits an unbacked order', async ({ page }) => {
-      const attempts: string[] = [];
-      let orders = 0;
-      await page.route('**/api/v1/payment/intent', async route => {
-        const payload = route.request().postDataJSON();
-        if (payload.payment_method === 'bank_transfer') {
-          attempts.push(payload.payment_attempt_id);
-          await route.fulfill({ status: 503, json: { message: 'Transfer setup unavailable.' } });
-        } else await route.fulfill({ json: paymentSetup });
-      });
-      await page.route('**/api/v1/orders', async route => { orders++; await route.abort(); });
-      await page.goto('/payment');
-      await page.getByRole('radio', { name: /^Bank Transfer/ }).check();
-      const submit = page.getByRole('button', { name: 'Place Order & Get Transfer Details' });
-      await submit.click();
-      await expect(page.getByText('Transfer setup unavailable.', { exact: true }).first()).toBeVisible();
-      await expect(submit).toBeEnabled();
-      await submit.click();
-      await expect.poll(() => attempts.length).toBe(2);
-      expect(attempts[1]).toBe(attempts[0]);
-      expect(orders).toBe(0);
-      await expect(page).toHaveURL(/\/payment$/);
-    });
   });
 }

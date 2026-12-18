@@ -53,7 +53,10 @@ class AdminOrderResource extends JsonResource
                 default => 'draft',
             } : null,
             'can_book_palletways' => $hasPalletways && PalletwaysGateway::canBook($order),
+            'can_confirm_bank_payment' => $order->canConfirmBankPayment(),
             'can_mark_dpd_ready' => $summary !== null && $canQueue,
+            'dpd_pickup_payment_confirmation_required' => $summary !== null && $canQueue
+                && DpdPickupOrders::requiresPaymentConfirmation($order),
             'can_retrieve_dpd_test_labels' => DpdSandboxLabels::canRetrieve($meta),
             'dpd_ready_warning' => $canQueue || $entry->status === 'ready' ? $readiness['warning'] : null,
             'dpd_pickup' => $entry ? [

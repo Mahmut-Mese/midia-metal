@@ -9,7 +9,6 @@ use App\Services\StripeGateway;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
-use Tests\Fakes\StripeGatewayFake;
 use Tests\TestCase;
 
 class BusinessFieldsRetirementTest extends TestCase
@@ -20,8 +19,7 @@ class BusinessFieldsRetirementTest extends TestCase
     {
         parent::setUp();
         Mail::fake();
-        config(['services.stripe.webhook_secret' => 'whsec_test_only']);
-        $this->app->instance(StripeGateway::class, new StripeGatewayFake);
+        $this->mock(StripeGateway::class);
     }
 
     public function test_profile_updates_ignore_retired_fields_and_preserve_existing_company_data(): void
@@ -61,13 +59,8 @@ class BusinessFieldsRetirementTest extends TestCase
             'company_vat_number' => 'GB987654321',
             'items' => [['product_id' => $product->id, 'quantity' => 1]],
         ];
-        $setup = $this->postJson('/api/v1/payment/intent', $payload + [
-            'payment_attempt_id' => (string) Str::uuid(),
-        ])->assertOk()->json();
-
         $response = $this->postJson('/api/v1/orders', $payload + [
-            'stripe_payment_intent_id' => $setup['payment_intent_id'],
-            'payment_token' => $setup['payment_token'],
+            'payment_attempt_id' => (string) Str::uuid(), 'expected_total' => 120.00,
         ])->assertCreated();
 
         $order = Order::where('order_number', $response->json('order_number'))->firstOrFail();

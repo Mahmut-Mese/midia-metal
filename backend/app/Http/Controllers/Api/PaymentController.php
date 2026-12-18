@@ -36,7 +36,7 @@ class PaymentController extends Controller
             'coupon_code' => 'nullable|string',
             'fulfilment_method' => 'nullable|in:delivery,click_collect',
             'shipping_option_token' => 'nullable|string',
-            'payment_method' => 'required|in:card,bank_transfer',
+            'payment_method' => 'required|in:card',
             'payment_attempt_id' => 'required|uuid',
             'customer_email' => 'required|email|max:255',
             'customer_name' => 'required|string|max:255',
@@ -63,16 +63,7 @@ class PaymentController extends Controller
         // The server-issued quote also identifies Palletways in mixed baskets.
         $deliveryPhone = null;
         if (isset($totals['shipping_option']['carrier_options']['palletways'])) {
-            $delivery = $request->validate([
-                'shipping_address_line1' => 'required|string|max:255',
-                'shipping_city' => 'required|string|max:255',
-                'shipping_county' => 'required|string|max:255',
-                'customer_phone' => ['bail', 'required', 'string', 'max:255', static function ($attribute, $value, $fail) {
-                    if (PalletwaysDeliveryDetails::phoneDigits($value) === '') {
-                        $fail('Enter a valid delivery phone number with 7 to 15 digits.');
-                    }
-                }],
-            ]);
+            $delivery = $request->validate(PalletwaysDeliveryDetails::checkoutRules());
             $deliveryPhone = $delivery['customer_phone'];
         }
 
@@ -84,23 +75,18 @@ class PaymentController extends Controller
         $customer = $customer instanceof Customer ? $customer : null;
         $fingerprint = $this->context->fingerprint($validated, $customer);
         $attemptKey = hash('sha256', $validated['payment_attempt_id'].$fingerprint);
-        $bankTransfer = $validated['payment_method'] === 'bank_transfer';
-
-        if ($bankTransfer && ! config('services.stripe.webhook_secret')) {
-            return response()->json(['message' => 'Bank transfer is currently unavailable. Please choose card payment.'], 503);
-        }
 
         $intentData = [
             'amount' => $amountInPence,
             'currency' => 'gbp',
-            'payment_method_types' => [$bankTransfer ? 'customer_balance' : 'card'],
+            'payment_method_types' => ['card'],
             'metadata' => ['checkout_source' => 'midia-metal', 'checkout_fingerprint' => $fingerprint],
         ];
 
         try {
-            if ($customer || $bankTransfer) {
-                $stripeCustomerId = $customer?->stripe_customer_id;
-                $customerKey = 'customer-'.($customer ? $customer->id : $attemptKey);
+            if ($customer) {
+                $stripeCustomerId = $customer->stripe_customer_id;
+                $customerKey = 'customer-'.$customer->id;
                 if ($stripeCustomerId && ! $this->gateway->customerExists($stripeCustomerId)) {
                     // Imported/deleted Stripe customers must be recreated in the configured account.
                     $customerKey .= '-replace-'.hash('sha256', $stripeCustomerId);
@@ -108,32 +94,21 @@ class PaymentController extends Controller
                 }
                 if (! $stripeCustomerId) {
                     $stripeCustomerId = $this->gateway->createCustomer([
-                        'email' => $customer?->email ?? $validated['customer_email'],
-                        'name' => $customer?->name ?? $validated['customer_name'],
+                        'email' => $customer->email ?? $validated['customer_email'],
+                        'name' => $customer->name ?? $validated['customer_name'],
                     ], $customerKey);
-                    $customer?->update(['stripe_customer_id' => $stripeCustomerId]);
+                    $customer->update(['stripe_customer_id' => $stripeCustomerId]);
                 }
                 $intentData['customer'] = $stripeCustomerId;
             }
-            if ($bankTransfer) {
-                $intentData['payment_method_options'] = [
-                    'customer_balance' => [
-                        'funding_type' => 'bank_transfer',
-                        'bank_transfer' => ['type' => 'gb_bank_transfer'],
-                    ],
-                ];
-                $intentData['payment_method_data'] = ['type' => 'customer_balance'];
-                $intentData['confirm'] = true;
-            } elseif ($customer && ! empty($validated['save_card'])) {
+            if ($customer && ! empty($validated['save_card'])) {
                 $intentData['setup_future_usage'] = 'off_session';
             }
             $intent = $this->gateway->createIntent($intentData, 'payment-'.$attemptKey.'-'.(! empty($validated['save_card']) ? 'save' : 'once'));
         } catch (\Exception $e) {
             report($e);
 
-            return response()->json(['message' => $bankTransfer
-                ? 'Bank transfer is currently unavailable. Please choose card payment or try again later.'
-                : 'Card payment is currently unavailable. Please try again later.'], 503);
+            return response()->json(['message' => 'Card payment is currently unavailable. Please try again later.'], 503);
         }
 
         return response()->json([
@@ -152,7 +127,7 @@ class PaymentController extends Controller
             'customer_email' => 'required|email', 'customer_name' => 'required|string',
             'shipping_company_name' => StripeCheckoutContext::SHIPPING_COMPANY_RULES,
             'shipping_address' => 'required|string', 'billing_address' => 'required|string',
-            'payment_method' => 'required|in:card,bank_transfer',
+            'payment_method' => 'required|in:card',
             'items' => 'required|array|min:1',
             'items.*.product_id' => 'required|integer', 'items.*.quantity' => 'required|integer|min:1',
             'items.*.selected_variants' => 'nullable|array',
