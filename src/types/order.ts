@@ -61,6 +61,8 @@ export interface CarrierShipment {
   label_url?: string;
   label_path?: string;
   label_disk?: string;
+  /** The DPD sandbox returns one test document for the entire shipment. */
+  dpd_test_label?: boolean;
   label_review_required?: boolean;
   requires_confirmation?: boolean;
   consignment_reference?: string;

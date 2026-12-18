@@ -16,6 +16,7 @@ type AdminOrder = Record<string, any> & {
   dpd_pickup?: DpdPickup | null;
   can_mark_dpd_ready?: boolean;
   dpd_ready_warning?: string | null;
+  can_retrieve_dpd_test_labels?: boolean;
   palletways_booking_mode?: "disabled" | "draft" | "confirm" | "mock" | null;
   can_book_palletways?: boolean;
   palletways_cancellation?: PalletwaysCancellation | null;
@@ -72,11 +73,15 @@ const getFulfilmentMethod = (order?: AdminOrder | null): "delivery" | "click_col
     ? "click_collect"
     : "delivery";
 
+const hasDpdTestShipment = (order?: AdminOrder | null) =>
+  order?.can_retrieve_dpd_test_labels === true ||
+  order?.shipping_metadata?.shipments?.some((shipment: CarrierShipment) => shipment.dpd_test_label) === true;
+
 const hasTrackableShipment = (order: AdminOrder) => {
-  if (getFulfilmentMethod(order) !== "delivery" || order.palletways_cancellation) return false;
+  if (getFulfilmentMethod(order) !== "delivery" || order.palletways_cancellation || order.can_retrieve_dpd_test_labels) return false;
   const shipments: CarrierShipment[] = order.shipping_metadata?.shipments ?? [];
   return shipments.length
-    ? shipments.some(shipment => shipment.status !== "voided" && (shipment.tracking_number || shipment.shipment_id))
+    ? shipments.some(shipment => !shipment.dpd_test_label && shipment.status !== "voided" && (shipment.tracking_number || shipment.shipment_id))
     : order.shipping_status !== "voided" && Boolean(order.shipping_shipment_id || order.tracking_number);
 };
 
@@ -289,10 +294,13 @@ export default function AdminOrders() {
     try {
       const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}/shipping/label`, {
         method: "POST",
-        body: draftOnly ? JSON.stringify({ palletways_draft: true }) : undefined,
+        body: canRetrieveDpdTestLabels ? JSON.stringify({ dpd_test_labels_only: true })
+          : draftOnly ? JSON.stringify({ palletways_draft: true }) : undefined,
       });
       await applyOrderResponse(updated);
-      if (updated.dpd_ready_warning) {
+      if (canRetrieveDpdTestLabels) {
+        toast.success("DPD test labels retrieved");
+      } else if (updated.dpd_ready_warning) {
         toast.warning(updated.dpd_ready_warning);
       } else {
         toast.success(updated.shipping_metadata?.palletways_booking?.state === "draft"
@@ -307,9 +315,11 @@ export default function AdminOrders() {
       }
       await loadOrders();
     } catch (error: any) {
-      toast.error(error?.message || "Failed to create shipping label");
-      // A booking ID may have been saved even if the PDF request failed.
-      if (newPalletwaysBooking && modalVisit.current === visit) {
+      toast.error(error?.message || (canRetrieveDpdTestLabels ? "Failed to retrieve DPD test labels" : "Failed to create shipping label"));
+      // The carrier may have saved the shipment before the label request failed.
+      const dpdBooking = canRetrieveDpdTestLabels || deliveryOption?.carrier_options?.dpd || viewingOrder.dpd_ready_warning
+        || viewingOrder.shipping_provider === "dpd" || shippingSummary.carrier === "DPD";
+      if ((newPalletwaysBooking || dpdBooking) && modalVisit.current === visit) {
         await syncOrderModal(viewingOrder.id, true);
       }
     } finally {
@@ -462,6 +472,10 @@ export default function AdminOrders() {
   const shippingMetadata = viewingOrder?.shipping_metadata;
   const shipments: CarrierShipment[] = shippingMetadata?.shipments ?? [];
   const singleShipment = shipments.length === 1 ? shipments[0] : undefined;
+  const canRetrieveDpdTestLabels = viewingOrder?.can_retrieve_dpd_test_labels === true;
+  const dpdTestShipment = hasDpdTestShipment(viewingOrder);
+  const shipmentId = viewingOrder?.shipping_shipment_id || singleShipment?.shipment_id
+    || (dpdTestShipment && shippingMetadata?.dpd_booking?.shipment_id);
   const shippingSummary = {
     carrier: carrierDisplayName(viewingOrder?.shipping_carrier || singleShipment?.carrier || singleShipment?.provider),
     service: viewingOrder?.shipping_service || singleShipment?.service,
@@ -471,7 +485,8 @@ export default function AdminOrders() {
   const trackingDetail = shippingMetadata?.tracking_detail;
   const hasSeparateTracking = shipments.length > 1 || Boolean(singleShipment?.tracking_number && singleShipment.tracking_number !== shippingSummary.tracking_number);
   const labelledShipments = shipments.filter(shipment => shipment.status !== "voided" && (shipment.label_path || shipment.label_url));
-  const primaryLabelShipment = labelledShipments[0];
+  // The shared DPD test document is offered once here. Keep every parcel in the count below.
+  const primaryLabelShipment = labelledShipments.find(shipment => shipment.dpd_test_label) ?? labelledShipments[0];
   const hasLegacyLabel = Boolean(viewingOrder?.shipping_label_url || shippingMetadata?.label_path)
     && viewingOrder?.shipping_status !== "voided" && !shipments.some(shipment => shipment.status === "voided");
   const labelledParcelCount = labelledShipments.length || (hasLegacyLabel ? 1 : 0);
@@ -493,7 +508,7 @@ export default function AdminOrders() {
   const needsShippingLabel = !(draftDeleted && !viewingOrder?.can_book_palletways)
     && !viewingOrder?.palletways_draft?.pending_action && !viewingOrder?.palletways_draft?.missing
     && !(palletwaysOnly && viewingOrder?.palletways_cancellation)
-    && (labelledParcelCount < expectedParcelCount || Boolean(viewingOrder?.dpd_ready_warning))
+    && (canRetrieveDpdTestLabels || labelledParcelCount < expectedParcelCount || (!dpdTestShipment && viewingOrder?.dpd_ready_warning))
     && !(palletwaysOnly && canRetrievePalletwaysLabels);
   const bookingWarning = !hasPalletways || !needsShippingLabel ? null
     : !viewingOrder?.can_book_palletways ? "New Palletways bookings require payment and an active delivery order."
@@ -501,8 +516,8 @@ export default function AdminOrders() {
     : shippingMetadata?.booking_attempts?.palletways === "pending" ? "Check the previous booking with the depot before retrying."
     : !palletwaysMode || palletwaysMode === "disabled" ? "Palletways booking is disabled for this account."
     : null;
-  const canMarkPickupReady = Boolean(viewingOrder?.can_mark_dpd_ready && !viewingOrder.dpd_ready_warning);
-  const showReadyAction = viewingOrder && pickupNeedsRefresh !== viewingOrder.id && (canMarkPickupReady || viewingOrder.dpd_ready_warning);
+  const canMarkPickupReady = !dpdTestShipment && Boolean(viewingOrder?.can_mark_dpd_ready && !viewingOrder.dpd_ready_warning);
+  const showReadyAction = !dpdTestShipment && viewingOrder && pickupNeedsRefresh !== viewingOrder.id && (canMarkPickupReady || viewingOrder.dpd_ready_warning);
   const shippingDisabled = shippingBusy !== null || trackingSync === "updating" || trackingSync === "checkingDraft" || refunding || reviewingRequest;
   const canCancelShipments = shipments.some(shipment => shipment.status !== "voided" && (simulatedShipping || shipment.provider === "fedex"));
 
@@ -616,7 +631,7 @@ export default function AdminOrders() {
                     <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getOrderStatusBadgeClass(order.status)}`}>
                       {getOrderStatusLabel(order.status)}
                     </span>
-                    {(order.dpd_pickup || order.can_mark_dpd_ready || order.dpd_ready_warning) && (
+                    {!hasDpdTestShipment(order) && (order.dpd_pickup || order.can_mark_dpd_ready || order.dpd_ready_warning) && (
                       <p className="mt-1 text-xs text-gray-700">DPD pickup · {dpdPickupStatus(order.dpd_pickup, order.dpd_ready_warning)}</p>
                     )}
                   </td>
@@ -919,11 +934,13 @@ export default function AdminOrders() {
                           type="button"
                           variant={canMarkPickupReady ? "outline" : "default"}
                           onClick={() => handleCreateShippingLabel()}
+                          aria-describedby={canRetrieveDpdTestLabels ? "dpd-test-label-status" : undefined}
                           disabled={shippingDisabled}
                           className={canMarkPickupReady ? secondaryShippingButton : primaryShippingButton}
                         >
                           <Tag aria-hidden="true" />
-                          {newPalletwaysBooking && palletwaysMode === "confirm" ? "Book and send to depot" : "Create shipping label"}
+                          {canRetrieveDpdTestLabels ? "Retrieve DPD test labels"
+                            : newPalletwaysBooking && palletwaysMode === "confirm" ? "Book and send to depot" : "Create shipping label"}
                         </Button>
                       )}
                       {showReadyAction && (
@@ -941,6 +958,14 @@ export default function AdminOrders() {
                       )}
                     </div>
                   </div>
+                  {dpdTestShipment && (
+                    <p id="dpd-test-label-status" role="status" className="mx-4 mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 sm:mx-5">
+                      <strong>Test only.</strong>{" "}
+                      {canRetrieveDpdTestLabels
+                        ? "DPD saved this test shipment. Retrieve its labels without booking another shipment."
+                        : "One document contains the labels for all DPD parcels. Do not use these labels for dispatch."}
+                    </p>
+                  )}
                   {bookingWarning && <p role="status" className="mx-4 mb-3 text-sm text-amber-800 sm:mx-5">{bookingWarning}</p>}
                   {draftDeleted && (
                     <p role="status" className="mx-4 mb-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950 sm:mx-5">
@@ -953,7 +978,7 @@ export default function AdminOrders() {
                   {viewingOrder.palletways_draft && (
                     <PalletwaysDraftPanel draft={viewingOrder.palletways_draft} busy={shippingDisabled} onAction={managePalletwaysDraft} />
                   )}
-                  {showReadyWarning && viewingOrder.dpd_ready_warning && (
+                  {!dpdTestShipment && showReadyWarning && viewingOrder.dpd_ready_warning && (
                     <p id="order-ready-warning" role="alert" className="mx-4 mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 sm:mx-5">
                       {viewingOrder.dpd_ready_warning}
                     </p>
@@ -961,9 +986,10 @@ export default function AdminOrders() {
 
                   <div role="group" aria-label="Shipment tools" className="mx-4 flex flex-wrap items-center gap-2 border-t border-slate-100 py-3 empty:hidden sm:mx-5">
                     {labelledParcelCount > 0 && (
-                      <Button type="button" onClick={handleDownloadShippingLabel} className={`${shippingButton} bg-neutral-700 text-white hover:bg-neutral-800`}>
+                      <Button type="button" onClick={handleDownloadShippingLabel} aria-describedby={primaryLabelShipment?.dpd_test_label ? "dpd-test-label-status" : undefined}
+                        className={`${shippingButton} bg-neutral-700 text-white hover:bg-neutral-800`}>
                         <Download aria-hidden="true" />
-                        Download shipping label
+                        {primaryLabelShipment?.dpd_test_label ? "Download DPD test labels" : "Download shipping label"}
                       </Button>
                     )}
                     {canRetrievePalletwaysLabels && (
@@ -998,7 +1024,7 @@ export default function AdminOrders() {
                     </div>
                     <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-2 sm:block sm:pl-4">
                       <dt>Shipment ID</dt>
-                      <dd className="select-all break-all font-mono text-xs leading-5 text-slate-700 sm:mt-1">{viewingOrder.shipping_shipment_id || singleShipment?.shipment_id || "—"}</dd>
+                      <dd className="select-all break-all font-mono text-xs leading-5 text-slate-700 sm:mt-1">{shipmentId || "—"}</dd>
                     </div>
                   </dl>
 
@@ -1019,8 +1045,10 @@ export default function AdminOrders() {
                         <p className="text-sm text-slate-700">Latest carrier detail: {trackingDetail}</p>
                       )}
                     </div>
-                    <DpdPickupControls pickup={viewingOrder.dpd_pickup} canMarkReady={canMarkPickupReady} labelWarning={viewingOrder.dpd_ready_warning}
-                      busy={shippingDisabled} needsRefresh={pickupNeedsRefresh === viewingOrder.id} onCancel={() => handlePickup("cancel")} />
+                    {!dpdTestShipment && (
+                      <DpdPickupControls pickup={viewingOrder.dpd_pickup} canMarkReady={canMarkPickupReady} labelWarning={viewingOrder.dpd_ready_warning}
+                        busy={shippingDisabled} needsRefresh={pickupNeedsRefresh === viewingOrder.id} onCancel={() => handlePickup("cancel")} />
+                    )}
                   </div>
                 </section>
               )}

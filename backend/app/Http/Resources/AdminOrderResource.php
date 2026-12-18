@@ -4,6 +4,7 @@ namespace App\Http\Resources;
 
 use App\Models\Order;
 use App\Shipping\DpdPickupOrders;
+use App\Shipping\DpdSandboxLabels;
 use App\Shipping\PalletwaysCancellation;
 use App\Shipping\PalletwaysDraft;
 use App\Shipping\PalletwaysGateway;
@@ -53,6 +54,7 @@ class AdminOrderResource extends JsonResource
             } : null,
             'can_book_palletways' => $hasPalletways && PalletwaysGateway::canBook($order),
             'can_mark_dpd_ready' => $summary !== null && $canQueue,
+            'can_retrieve_dpd_test_labels' => DpdSandboxLabels::canRetrieve($meta),
             'dpd_ready_warning' => $canQueue || $entry->status === 'ready' ? $readiness['warning'] : null,
             'dpd_pickup' => $entry ? [
                 'id' => $entry->id,

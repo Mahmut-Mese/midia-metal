@@ -23,12 +23,13 @@ class ShippingManager
         return $this->gateway;
     }
 
-    public function createLabel(Order $order, bool $palletwaysDraft = false): Order
+    public function createLabel(Order $order, bool $palletwaysDraft = false, bool $dpdTestLabelsOnly = false): Order
     {
-        return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order, $palletwaysDraft) {
+        return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order, $palletwaysDraft, $dpdTestLabelsOnly) {
             $order->refresh();
             $parcelPlan = $this->resolveParcelPlanForOrder($order);
             $parcelPlan['palletways_draft'] = $palletwaysDraft;
+            $parcelPlan['dpd_test_labels_only'] = $dpdTestLabelsOnly;
             DpdPickupOrders::removeInvalidReadyMark($order);
 
             return $this->persist($order, $this->gateway()->createLabel($order, $parcelPlan));

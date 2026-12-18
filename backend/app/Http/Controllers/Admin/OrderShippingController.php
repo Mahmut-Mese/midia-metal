@@ -57,9 +57,9 @@ class OrderShippingController extends Controller
             ], 422);
         }
 
-        $request->validate(['palletways_draft' => 'sometimes|boolean']);
+        $request->validate(['palletways_draft' => 'sometimes|boolean', 'dpd_test_labels_only' => 'sometimes|boolean']);
         try {
-            $updatedOrder = $this->shippingManager->createLabel($order, $request->boolean('palletways_draft'));
+            $updatedOrder = $this->shippingManager->createLabel($order, $request->boolean('palletways_draft'), $request->boolean('dpd_test_labels_only'));
         } catch (LockTimeoutException) {
             return response()->json(['message' => 'Another shipping action is in progress. Please try again shortly.'], 409);
         } catch (RuntimeException $exception) {

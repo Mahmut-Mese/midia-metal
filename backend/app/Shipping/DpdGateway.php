@@ -104,7 +104,8 @@ class DpdGateway implements ShippingGateway
         $shipments = $this->shipments($order);
         $booking = data_get($order->shipping_metadata, 'dpd_booking', []);
 
-        if ($shipments === [] && empty($booking['shipment_id'])) {
+        $newBooking = $shipments === [] && empty($booking['shipment_id']);
+        if ($newBooking) {
             if (in_array(data_get($order->shipping_metadata, 'dpd_booking_attempt.status'), ['pending', 'uncertain'], true)) {
                 throw new RuntimeException('The previous DPD booking has an uncertain outcome. Check the DPD account before attempting another booking.');
             }
@@ -165,7 +166,14 @@ class DpdGateway implements ShippingGateway
                 'service' => $service,
             ];
             $this->saveMetadata($order, ['dpd_booking' => $booking, 'dpd_booking_attempt' => ['status' => $shipmentId !== '' ? 'created' : 'uncertain']]);
-            if ($shipmentId === '' || count($trackingNumbers) !== count($parcels) || count(array_unique($trackingNumbers)) !== count($parcels)) {
+        }
+
+        $combinedTestLabel = DpdSandboxLabels::matchesBooking($order->shipping_metadata ?? [], $parcels);
+        if ($shipments === []) {
+            $shipmentId = $booking['shipment_id'] ?? '';
+            $trackingNumbers = $booking['tracking_numbers'] ?? [];
+            if (! $combinedTestLabel && (! $newBooking || $shipmentId === '' || count($trackingNumbers) !== count($parcels)
+                || count(array_unique($trackingNumbers)) !== count($parcels))) {
                 throw new RuntimeException('DPD returned incomplete booking details. Check the DPD account before creating any further shipment.');
             }
             foreach ($parcels as $index => $parcel) {
@@ -175,7 +183,10 @@ class DpdGateway implements ShippingGateway
                     'shipment_id' => $shipmentId, 'status' => 'pre_transit',
                 ];
             }
-            $this->saveShipments($order, $shipments);
+            // Keep the test booking pending until its whole document has been verified.
+            if (! $combinedTestLabel) {
+                $this->saveShipments($order, $shipments);
+            }
         }
 
         if (count($shipments) !== count($parcels)
@@ -183,26 +194,29 @@ class DpdGateway implements ShippingGateway
             throw new RuntimeException('Existing DPD booking details do not match these parcels. Check the DPD account before proceeding.');
         }
 
+        if ($combinedTestLabel) {
+            $number = $booking['tracking_numbers'][0];
+            $html = $this->labelDocument($booking['shipment_id']);
+            if (! DpdSandboxLabels::coversAllParcels($html, mb_substr((string) $order->order_number, 0, 25), $number, count($parcels))) {
+                throw new RuntimeException('DPD’s test document does not match every parcel. The booking is saved. Retrieve the test labels again.');
+            }
+            $path = $this->storeLabel($order, $booking['shipment_id'], 'test-combined', $html);
+            foreach ($shipments as $index => $shipment) {
+                $shipments[$index]['label_path'] = $path;
+                $shipments[$index]['label_disk'] = 'local';
+                $shipments[$index]['dpd_test_label'] = true;
+            }
+            $this->saveShipments($order, $shipments);
+
+            return $this->result($shipments, ['dpd_booking' => $booking]);
+        }
+
         foreach ($shipments as $index => $shipment) {
             if (! empty($shipment['label_path']) && Storage::disk('local')->exists($shipment['label_path'])) {
                 continue;
             }
-            $response = $this->request('get', '/v1/customer/shipping/shipments/'.rawurlencode($shipment['shipment_id']).'/labels', [
-                'printerType' => 0,
-                'parcelNumbers' => $shipment['tracking_number'],
-            ]);
-            $this->assertSuccessful($response, 'retrieve the label');
-            // DPD's examples wrap printString in data, while its schema also permits it at the root.
-            $labels = $response->json('data.printString', $response->json('printString'));
-            if ($response->json('error') || ! is_array($labels) || count($labels) !== 1
-                || ! is_string($labels[0] ?? null) || trim($labels[0]) === '') {
-                throw new RuntimeException('DPD returned no usable label. The shipment is already booked; retry label retrieval to download it.');
-            }
-            $path = 'shipping-labels/dpd/'.$order->id.'/'.hash('sha256', $shipment['shipment_id'].'/'.$shipment['tracking_number']).'.html';
-            if (! Storage::disk('local')->put($path, $labels[0])) {
-                throw new RuntimeException('The DPD label could not be saved. The shipment is already booked; retry label retrieval.');
-            }
-            $shipments[$index]['label_path'] = $path;
+            $html = $this->labelDocument($shipment['shipment_id'], $shipment['tracking_number']);
+            $shipments[$index]['label_path'] = $this->storeLabel($order, $shipment['shipment_id'], $shipment['tracking_number'], $html);
             $shipments[$index]['label_disk'] = 'local';
             $this->saveShipments($order, $shipments);
         }
@@ -210,11 +224,43 @@ class DpdGateway implements ShippingGateway
         return $this->result($shipments, ['dpd_booking' => $booking]);
     }
 
+    private function labelDocument(string $shipmentId, ?string $number = null): string
+    {
+        $query = ['printerType' => 0];
+        if ($number !== null) {
+            $query['parcelNumbers'] = $number;
+        }
+        $response = $this->request('get', '/v1/customer/shipping/shipments/'.rawurlencode($shipmentId).'/labels', $query);
+        $this->assertSuccessful($response, 'retrieve the label');
+        // DPD's examples wrap printString in data, while its schema also permits it at the root.
+        $labels = $response->json('data.printString', $response->json('printString'));
+        if ($response->json('error') || ! is_array($labels) || count($labels) !== 1
+            || ! is_string($labels[0] ?? null) || trim($labels[0]) === '') {
+            throw new RuntimeException('DPD returned no usable label. The shipment is already booked. Retry label retrieval to download it.');
+        }
+
+        return $labels[0];
+    }
+
+    private function storeLabel(Order $order, string $shipmentId, string $key, string $html): string
+    {
+        $path = 'shipping-labels/dpd/'.$order->id.'/'.hash('sha256', $shipmentId.'/'.$key).'.html';
+        if (! Storage::disk('local')->put($path, $html)) {
+            throw new RuntimeException('The DPD label could not be saved. The shipment is already booked. Retry label retrieval.');
+        }
+
+        return $path;
+    }
+
     public function track(Order $order): array
     {
         $shipments = $this->shipments($order);
         if ($shipments === []) {
             throw new RuntimeException('No DPD shipment is available to track.');
+        }
+        if (! empty($shipments[0]['dpd_test_label'])) {
+            // The sandbox's shared number cannot track individual parcels.
+            return $this->result($shipments);
         }
         $details = [];
         foreach (array_chunk(array_column($shipments, 'tracking_number'), 10) as $numbers) {

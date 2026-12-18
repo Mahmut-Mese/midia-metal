@@ -100,6 +100,10 @@ class DirectCarrierGateway implements ShippingGateway
         $selected = $metadata['selected_delivery_option'] ?? [];
         $groups = $this->groups($context['parcels'] ?? []);
         $draft = ($context['palletways_draft'] ?? false) === true;
+        $recoverTestLabels = DpdSandboxLabels::canRetrieve($metadata);
+        if (($context['dpd_test_labels_only'] ?? false) && (! $recoverTestLabels || array_keys($groups) !== ['dpd'])) {
+            throw new RuntimeException('No matching DPD test shipment is awaiting labels. Refresh the order.');
+        }
         if ($draft && (array_keys($groups) !== ['palletways'] || array_keys($selected['carrier_options'] ?? []) !== ['palletways'])) {
             throw new RuntimeException('A portal draft is only available for Palletways-only orders.');
         }
@@ -122,7 +126,7 @@ class DirectCarrierGateway implements ShippingGateway
             $confirmedBooking = $carrier === 'palletways' ? $this->hasSavedPalletwaysBooking($metadata)
                 : $carrier === 'dpd' && ! empty($metadata['dpd_booking']['shipment_id'])
                     && count(array_filter($metadata['shipments'] ?? [], fn ($shipment) => ($shipment['provider'] ?? '') === $carrier && ! empty($shipment['shipment_id']))) === count($parcels);
-            if ($attempt === 'pending' && ! $confirmedBooking) {
+            if ($attempt === 'pending' && ! $confirmedBooking && ! ($carrier === 'dpd' && $recoverTestLabels)) {
                 throw new RuntimeException('A previous '.$carrier.' booking needs reconciliation with the carrier before retrying.');
             }
             if (isset($groups['palletways']) && ! $confirmedBooking) {

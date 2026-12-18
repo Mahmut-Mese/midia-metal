@@ -55,9 +55,9 @@ describe('admin shipping and DPD pickup', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'View order ORDER-1' }));
     await screen.findByRole('heading', { name: 'Order #ORDER-1' });
   };
-  const expectLabelDownload = (url: string) => {
+  const expectLabelDownload = (url: string, name = 'Download shipping label') => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    fireEvent.click(screen.getByRole('button', { name: 'Download shipping label' }));
+    fireEvent.click(screen.getByRole('button', { name }));
     expect(click).toHaveBeenCalledTimes(1);
     expect(click.mock.contexts[0]).toHaveAttribute('href', url);
     expect(click.mock.contexts[0]).toHaveAttribute('download');
@@ -331,6 +331,67 @@ describe('admin shipping and DPD pickup', () => {
     fireEvent.click(shipping.getByRole('button', { name: 'Mark ready for pickup' }));
     await screen.findByText('DPD pickup · Ready for booking');
     expect(fetchMock).toHaveBeenCalledWith('/admin/orders/1/shipping/pickup/ready', { method: 'POST' });
+  });
+
+  const testParcels = ['parcel_1', 'parcel_2'].map(parcel_reference => ({
+    provider: 'dpd', shipment_id: 'qa-booking', parcel_reference, status: 'pre_transit', tracking_number: '15501234567890',
+    dpd_test_label: true, label_path: 'shipping-labels/dpd/1/test.html', label_disk: 'local',
+  }));
+
+  it('reloads a saved DPD test booking after a label error and retrieves one document for both parcels', async () => {
+    const record = {
+      ...pickupOrder(null), dpd_ready_warning: 'Create labels before pickup.',
+      shipping_metadata: {
+        mode: 'live', selected_delivery_option: { carrier_options: { dpd: {} }, parcel_summary: { parcel_count: 2 } },
+      },
+    };
+    const pending = {
+      ...record, can_retrieve_dpd_test_labels: true,
+      shipping_metadata: { ...record.shipping_metadata, dpd_booking: { shipment_id: 'qa-booking' } },
+    };
+    const complete = {
+      ...pending, can_retrieve_dpd_test_labels: false, dpd_ready_warning: null,
+      shipping_metadata: { ...pending.shipping_metadata, shipments: testParcels },
+    };
+    await open(record);
+    const shipping = within(screen.getByRole('region', { name: 'Shipping' }));
+    fetchMock.mockRejectedValueOnce(new Error('No usable label.')).mockResolvedValueOnce(pending);
+    fireEvent.click(shipping.getByRole('button', { name: 'Create shipping label' }));
+    const retrieve = await shipping.findByRole('button', { name: 'Retrieve DPD test labels' });
+    expect(retrieve).toHaveAccessibleDescription(/DPD saved this test shipment/);
+    expect(shipping.getByText('qa-booking')).toBeVisible();
+    expect(shipping.queryByRole('button', { name: /pickup|create shipping label/i })).toBeNull();
+    expect(shipping.queryByRole('region', { name: 'DPD pickup' })).toBeNull();
+    expect(posts()).toHaveLength(1);
+
+    fetchMock.mockResolvedValueOnce(complete).mockResolvedValueOnce(page(complete));
+    fireEvent.click(retrieve);
+    const download = await shipping.findByRole('button', { name: 'Download DPD test labels' });
+    expect(download).toHaveAccessibleDescription(/Test only.*all DPD parcels/);
+    expect(shipping.getByText('Parcels (2)')).toBeVisible();
+    expect(shipping.getAllByText('Tracking: 15501234567890')).toHaveLength(2);
+    expect(shipping.queryByRole('link', { name: /download/i })).toBeNull();
+    expect(shipping.queryByRole('button', { name: /pickup|create shipping label|retrieve/i })).toBeNull();
+    expectLabelDownload('/api/admin/orders/1/shipping/label/download?shipment=0', 'Download DPD test labels');
+    expect(posts()).toEqual([
+      ['/admin/orders/1/shipping/label', { method: 'POST', body: undefined }],
+      ['/admin/orders/1/shipping/label', { method: 'POST', body: JSON.stringify({ dpd_test_labels_only: true }) }],
+    ]);
+  });
+
+  it('keeps the other carrier’s label and tracking available alongside one shared DPD test document', async () => {
+    const record = {
+      ...pickupOrder(null), shipping_metadata: { shipments: [
+        { provider: 'fedex', shipment_id: 'other', label_path: 'shipping-labels/fedex/1.pdf' },
+        ...testParcels,
+      ] },
+    };
+    await open(record, record);
+    const shipping = within(screen.getByRole('region', { name: 'Shipping' }));
+    expect(shipping.getByRole('link', { name: 'Download FedEx label' })).toHaveAttribute('href', '/api/admin/orders/1/shipping/label/download?shipment=0');
+    expect(shipping.queryByRole('link', { name: /Download DPD/ })).toBeNull();
+    expectLabelDownload('/api/admin/orders/1/shipping/label/download?shipment=1', 'Download DPD test labels');
+    expect(posts()).toEqual([['/admin/orders/1/shipping/track', { method: 'POST' }]]);
   });
 
   it.each([false, true])('keeps label creation available until both planned parcels have labels (second shipment recorded: %s)', async (secondRecorded) => {
