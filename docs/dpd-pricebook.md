@@ -25,7 +25,12 @@ Whole-kilogram rounding and fuel on transport only are checkout conventions. Rec
 | Weekday, one parcel up to 20 kg | £6.03 |
 | Weekday, two parcels weighing 20 kg combined | £6.23 |
 | Weekday, one 25 kg parcel | £7.77 |
+| Weekday, four parcels weighing 36.60 kg combined | £12.57 |
 | Saturday, one parcel up to 10 kg | £11.85 |
+
+When packing several items, checkout starts another parcel if adding an item would take the padded box over 230 cm in length plus girth or exceed another DPD limit. Length plus girth is the longest side plus twice the sum of the two shorter sides. A single item that exceeds the girth limit on its own still needs a manual quote.
+
+For example, 24 filters measuring 495 × 495 × 47 mm at 1.5 kg each fit into four parcels of 7, 7, 7 and 3 filters with the default padding. Packaging adds 0.15 kg per box, bringing the total to 36.60 kg. The weekday price includes £5.00 base carriage, £5.10 for 17 extra kilograms, £1.67 fuel and £0.80 for four parcels.
 
 The saved quote includes weight, base charge, excess kilograms, fuel percentage and basis, per-parcel charge, net/VAT amounts, tariff version and pricing fingerprint. A tariff, fuel, enablement or service-selection change invalidates unpaid quotes. Existing account identity checks continue to protect paid orders and bookings without repricing them.
 

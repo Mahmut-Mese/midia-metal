@@ -105,6 +105,64 @@ class DpdCheckoutTest extends TestCase
         Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/shipments/'));
     }
 
+    #[DataProvider('filterOrders')]
+    public function test_filter_parcels_share_one_weekday_consignment_at_checkout_and_payment(
+        int $quantity,
+        array $filtersPerParcel,
+        float $packedWeight,
+        float $rate,
+    ): void {
+        $this->fakeServices();
+        $product = $this->product();
+        $size = 'Size : H 495 x W 495 x D 47mm (20" x 20" x 2")';
+        $product->update(['variant_mode' => 'legacy', 'variants' => [
+            ['option' => 'Size', 'value' => 'H 445 x W 445 x D 47mm', 'price' => '£16.00',
+                'shipping_length_cm' => 44.5, 'shipping_width_cm' => 44.5, 'shipping_height_cm' => 4.7, 'shipping_weight_kg' => 1.4],
+            ['option' => 'Size', 'value' => $size, 'price' => '£17.00',
+                'shipping_length_cm' => 49.5, 'shipping_width_cm' => 49.5, 'shipping_height_cm' => 4.7, 'shipping_weight_kg' => 1.5],
+        ]]);
+        $body = $this->requestBody($product);
+        $body['items'][0]['quantity'] = $quantity;
+        $body['items'][0]['selected_variants'] = ['Size' => ['value' => $size]];
+
+        $options = $this->postJson('/api/v1/shipping/options', $body)->assertOk()->json('options');
+        $quote = collect($options)->firstWhere('carrier_options.dpd.dpd_tariff_service', 'weekday');
+        $this->assertSame($filtersPerParcel, data_get($quote, 'parcels.*.items.0.quantity'));
+        $this->assertEquals($packedWeight, $quote['parcel_summary']['total_weight_kg']);
+        $this->assertEquals($rate, $quote['rate']);
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/outboundservices')
+            && $request['numberOfParcels'] === count($filtersPerParcel) && $request['totalWeight'] === $packedWeight);
+
+        $totals = app(CheckoutCalculator::class)->calculate(
+            $body['items'], null, 'delivery', $quote['quote_token'],
+            ['street1' => '10 High Street', 'city' => 'Ilford', 'postcode' => 'IG6 3UG', 'country' => 'GB'],
+        );
+        $this->assertEquals($rate, $totals['shipping']);
+        $this->assertEquals(17 * $quantity + $rate, $totals['total']);
+    }
+
+    public static function filterOrders(): array
+    {
+        return [
+            'single parcel' => [6, [6], 9.15, 6.03],
+            'first girth split' => [8, [7, 1], 12.30, 6.23],
+            'four parcels' => [24, [7, 7, 7, 3], 36.60, 12.57],
+            'extra weight in fourth parcel' => [25, [7, 7, 7, 4], 38.10, 13.27],
+        ];
+    }
+
+    public function test_a_single_item_over_the_dpd_girth_limit_still_requires_a_manual_quote(): void
+    {
+        $product = $this->product();
+        $product->update(['shipping_length_cm' => 38.01, 'shipping_width_cm' => 48, 'shipping_height_cm' => 48]);
+
+        $this->postJson('/api/v1/shipping/options', $this->requestBody($product))
+            ->assertUnprocessable()
+            ->assertJsonPath('code', 'dpd_special_handling_required')
+            ->assertJsonMissingPath('options.0');
+        Http::assertNothingSent();
+    }
+
     public function test_tuesday_order_after_shop_closing_has_thursday_weekday_and_saturday_delivery(): void
     {
         $this->travelTo(Carbon::parse('2026-12-08 22:55', 'Europe/London'));

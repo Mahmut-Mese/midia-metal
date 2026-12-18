@@ -8,6 +8,8 @@ class CarrierRoutingPolicy
     // The agreed DPD Local tariff applies an oversize surcharge above one metre.
     private const DPD_STANDARD_MAX_LENGTH_CM = 100;
 
+    private const DPD_STANDARD_MAX_LENGTH_PLUS_GIRTH_CM = 230;
+
     public function route(array $parcel, string $shippingClass = 'standard'): string
     {
         if ($shippingClass === 'freight') {
@@ -44,6 +46,22 @@ class CarrierRoutingPolicy
         return $limits;
     }
 
+    // This is a tariff restriction. A single oversized item still needs a manual quote.
+    public function requiresDpdSpecialHandling(array $parcel): bool
+    {
+        $dimensions = [(float) $parcel['length'], (float) $parcel['width'], (float) $parcel['height']];
+
+        return ! empty($parcel['non_compatible'])
+            || $this->lengthPlusGirth($dimensions) > self::DPD_STANDARD_MAX_LENGTH_PLUS_GIRTH_CM;
+    }
+
+    private function lengthPlusGirth(array $dimensions): float
+    {
+        $longest = max($dimensions);
+
+        return round($longest + 2 * (array_sum($dimensions) - $longest), 3);
+    }
+
     public function accepts(string $carrier, array $parcel): bool
     {
         $limits = $this->limits($carrier);
@@ -58,7 +76,6 @@ class CarrierRoutingPolicy
             $dimensions = array_map('ceil', $dimensions);
             $weight = ceil($weight * 1000) / 1000;
         }
-        $longest = max($dimensions);
         if (! empty($limits['max_dimensions_cm'])) {
             $sortedDimensions = $dimensions;
             $maximumDimensions = array_map('floatval', $limits['max_dimensions_cm']);
@@ -72,8 +89,8 @@ class CarrierRoutingPolicy
         }
         $measurements = [
             'max_weight_kg' => $weight,
-            'max_length_cm' => $longest,
-            'max_length_plus_girth_cm' => $longest + 2 * (array_sum($dimensions) - $longest),
+            'max_length_cm' => max($dimensions),
+            'max_length_plus_girth_cm' => $this->lengthPlusGirth($dimensions),
             'max_dimension_sum_cm' => array_sum($dimensions),
         ];
         foreach ($measurements as $key => $value) {

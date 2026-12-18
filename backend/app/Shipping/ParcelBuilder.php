@@ -291,7 +291,8 @@ class ParcelBuilder
         $candidate = $this->appendUnit($parcel, $unit);
         $candidate = $this->applyPackagingAllowance($candidate);
 
-        return $this->routingPolicy->accepts($unit['carrier'], $candidate);
+        return $this->routingPolicy->accepts($unit['carrier'], $candidate)
+            && ($unit['carrier'] !== 'dpd' || ! $this->routingPolicy->requiresDpdSpecialHandling($candidate));
     }
 
     /**

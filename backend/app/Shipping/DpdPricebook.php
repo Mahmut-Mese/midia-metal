@@ -30,19 +30,15 @@ class DpdPricebook
         if ($parcels === [] || count($parcels) > 99) {
             throw new ShippingQuoteException('dpd_parcel_count_invalid', 'DPD requires between 1 and 99 parcels per shipment. Please contact us for a delivery quote.', 'dpd');
         }
+        $routingPolicy = app(CarrierRoutingPolicy::class);
         $weightGrams = 0;
         foreach ($parcels as $parcel) {
             if (($parcel['carrier'] ?? '') !== 'dpd'
                 || ($parcel['distance_unit'] ?? '') !== 'cm' || ($parcel['mass_unit'] ?? '') !== 'kg'
-                || ! app(CarrierRoutingPolicy::class)->accepts('dpd', $parcel)) {
+                || ! $routingPolicy->accepts('dpd', $parcel)) {
                 throw new ShippingQuoteException('dpd_parcel_limits_exceeded', 'A packed parcel exceeds the DPD delivery limits or has incomplete measurements. Please contact us for a delivery quote.', 'dpd');
             }
-            $sides = array_map('floatval', [$parcel['length'], $parcel['width'], $parcel['height']]);
-            rsort($sides);
-            // The proposal adds special-handling charges beyond this envelope.
-            // Do not quote the ordinary boxed-parcel price for such goods.
-            if ($sides[0] + 2 * ($sides[1] + $sides[2]) > 230
-                || ! empty($parcel['non_compatible'])) {
+            if ($routingPolicy->requiresDpdSpecialHandling($parcel)) {
                 throw new ShippingQuoteException('dpd_special_handling_required', 'This parcel needs DPD special handling or an oversize surcharge. Please contact us for a delivery quote.', 'dpd');
             }
             $weightGrams += (int) round((float) $parcel['weight'] * 1000);

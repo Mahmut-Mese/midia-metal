@@ -120,6 +120,18 @@ class CarrierRoutingTest extends TestCase
         $this->assertSame(30.3, $plan['parcel_summary']['total_weight_kg']);
     }
 
+    public function test_shared_dpd_parcels_split_only_above_the_standard_girth_limit(): void
+    {
+        // Two units with padding measure 40 × 50 × 50 cm, exactly 230 cm length plus girth.
+        $product = $this->product(['shipping_length_cm' => 38, 'shipping_width_cm' => 48, 'shipping_height_cm' => 24]);
+        $this->assertCount(1, $this->plan($product, 2)['parcels']);
+
+        $product->update(['shipping_length_cm' => 38.01]);
+        $split = $this->plan($product, 2);
+        $this->assertSame(['dpd', 'dpd'], array_column($split['parcels'], 'carrier'));
+        $this->assertSame(4.3, $split['parcel_summary']['total_weight_kg']);
+    }
+
     public function test_small_items_still_combine_and_ships_separately_is_preserved(): void
     {
         $product = $this->product();
