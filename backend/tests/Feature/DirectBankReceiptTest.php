@@ -89,7 +89,8 @@ class DirectBankReceiptTest extends TestCase
     #[TestWith([['payment_status' => 'refunded']])]
     public function test_other_payment_types_and_ineligible_orders_cannot_be_confirmed(array $attributes): void
     {
-        $order = $this->order($attributes);
+        // Compare persisted values on both sides, since MySQL reorders JSON keys.
+        $order = $this->order($attributes)->refresh();
         $this->actingAs(AdminUser::factory()->create(), 'sanctum')
             ->postJson("/api/admin/orders/{$order->id}/confirm-bank-payment", self::RECEIPT)->assertUnprocessable();
         $this->assertSame($order->payment_status, $order->fresh()->payment_status);

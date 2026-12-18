@@ -134,7 +134,7 @@ function PaymentIsland() {
   useEffect(() => {
     setSavedCards([]);
     setSelectedCardId("new");
-    if (method !== "card" || !authReady || !customer || confirmedPayment) return;
+    if (method !== "card" || !authReady || !customer || confirmedPayment) return undefined;
     let cancelled = false;
     apiFetch("/v1/customer/payment-methods")
       .then(data => {
@@ -213,7 +213,7 @@ function PaymentIsland() {
   }, [assertCurrentTotal, orderPayload, sessionKey, totalForOrder]);
 
   useEffect(() => {
-    if (!authReady || !orderPayload || method === "bank") return;
+    if (!authReady || !orderPayload || method === "bank") return undefined;
     try {
       const saved = readCheckoutSession();
       if (saved?.key === sessionKey && saved.setup && saved.confirmed) {
@@ -221,13 +221,13 @@ function PaymentIsland() {
         setMethod("card");
         setRecoveringCard(false);
         setConfirmedPayment(saved.setup.payment_intent_id);
-        return;
+        return undefined;
       }
       if (!method && saved?.key === sessionKey && saved.setup && !availability.blocked && !couponState.blocked) {
         // Check a matching card attempt first in case a redirect already completed the charge.
         paymentSession.current = saved;
         setMethod("card");
-        return;
+        return undefined;
       }
     } catch { /* An incomplete stored session is replaced on the next attempt. */ }
     if (availability.blocked || couponState.blocked) { setClientSecret(null); return undefined; }
