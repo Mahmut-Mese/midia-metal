@@ -2,6 +2,9 @@
 
 namespace App\Shipping;
 
+use App\Models\Order;
+use Illuminate\Support\Facades\Storage;
+
 /** The DPD sandbox can repeat a test parcel number and return one HTML document for the entire shipment. */
 final class DpdSandboxLabels
 {
@@ -42,6 +45,34 @@ final class DpdSandboxLabels
             // Only the masked sandbox placeholder may repeat. Numeric duplicates remain invalid.
             && is_string($numbers[0] ?? null) && preg_match('/^\d{4}X{10}$/D', $numbers[0])
             && $numbers === array_fill(0, $count, $numbers[0]);
+    }
+
+    /** Recheck the shared test document both when marking ready and when processing the pickup queue. */
+    public static function hasPickupLabels(Order $order, array $parcels, array $shipments): bool
+    {
+        $metadata = $order->shipping_metadata ?? [];
+        if (($metadata['booking_attempts']['dpd'] ?? null) !== 'complete'
+            || count($shipments) !== count($parcels) || ! self::matchesBooking($metadata, $parcels)) {
+            return false;
+        }
+
+        $booking = $metadata['dpd_booking'];
+        $path = $shipments[0]['label_path'] ?? '';
+        foreach ($shipments as $index => $shipment) {
+            if (($shipment['dpd_test_label'] ?? false) !== true
+                || ($shipment['shipment_id'] ?? null) !== $booking['shipment_id']
+                || ($shipment['parcel_reference'] ?? null) !== $booking['parcel_references'][$index]
+                || ($shipment['tracking_number'] ?? null) !== $booking['tracking_numbers'][$index]
+                || ($shipment['service_code'] ?? null) !== $booking['service_code']
+                || ($shipment['label_path'] ?? null) !== $path) {
+                return false;
+            }
+        }
+
+        $html = Storage::disk('local')->get($path);
+
+        return is_string($html) && self::coversAllParcels($html, mb_substr((string) $order->order_number, 0, 25),
+            $booking['tracking_numbers'][0], count($parcels));
     }
 
     public static function coversAllParcels(string $html, string $reference, string $tracking, int $count): bool

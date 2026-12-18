@@ -350,7 +350,7 @@ describe('admin shipping and DPD pickup', () => {
       shipping_metadata: { ...record.shipping_metadata, dpd_booking: { shipment_id: 'qa-booking' } },
     };
     const complete = {
-      ...pending, can_retrieve_dpd_test_labels: false, dpd_ready_warning: null,
+      ...pending, can_retrieve_dpd_test_labels: false, can_mark_dpd_ready: true, dpd_ready_warning: null,
       shipping_metadata: { ...pending.shipping_metadata, shipments: testParcels },
     };
     await open(record);
@@ -371,12 +371,59 @@ describe('admin shipping and DPD pickup', () => {
     expect(shipping.getByText('Parcels (2)')).toBeVisible();
     expect(shipping.getAllByText('Tracking: 15501234567890')).toHaveLength(2);
     expect(shipping.queryByRole('link', { name: /download/i })).toBeNull();
-    expect(shipping.queryByRole('button', { name: /pickup|create shipping label|retrieve/i })).toBeNull();
+    expect(shipping.queryByRole('button', { name: /create shipping label|retrieve/i })).toBeNull();
+    expect(shipping.getByRole('button', { name: 'Mark ready for pickup' })).toHaveAccessibleDescription(/queues a test pickup only/);
+    expect(screen.getByText('DPD pickup · Awaiting readiness')).toBeVisible();
     expectLabelDownload('/api/admin/orders/1/shipping/label/download?shipment=0', 'Download DPD test labels');
     expect(posts()).toEqual([
       ['/admin/orders/1/shipping/label', { method: 'POST', body: undefined }],
       ['/admin/orders/1/shipping/label', { method: 'POST', body: JSON.stringify({ dpd_test_labels_only: true }) }],
     ]);
+  });
+
+  const labelledTestOrder = {
+    ...pickupOrder(null, true), can_retrieve_dpd_test_labels: false, dpd_ready_warning: null,
+    shipping_metadata: { mode: 'live', shipments: testParcels },
+  };
+
+  it('queues both DPD test parcels after creating one document and lets staff remove them before booking', async () => {
+    await open(pickupOrder(null));
+    const ready = { ...labelledTestOrder, can_mark_dpd_ready: false, dpd_pickup: { status: 'ready' as const, parcel_count: 2, order_count: 1 } };
+    fetchMock.mockResolvedValueOnce(labelledTestOrder).mockResolvedValueOnce(page(labelledTestOrder))
+      .mockResolvedValueOnce({ order: ready }).mockResolvedValueOnce(page(ready))
+      .mockResolvedValueOnce({ order: labelledTestOrder }).mockResolvedValueOnce(page(labelledTestOrder));
+
+    const shipping = within(screen.getByRole('region', { name: 'Shipping' }));
+    fireEvent.click(shipping.getByRole('button', { name: 'Create shipping label' }));
+    const mark = await shipping.findByRole('button', { name: 'Mark ready for pickup' });
+    await waitFor(() => expect(mark).toBeEnabled());
+    expect(mark).toHaveAccessibleDescription(/queues a test pickup only/);
+    fireEvent.click(mark);
+    await screen.findByText('DPD pickup · Ready for booking');
+    const pickup = within(shipping.getByRole('region', { name: 'DPD pickup' }));
+    expect(pickup.getByText('2 parcels')).toBeVisible();
+    expect(shipping.queryByRole('button', { name: 'Mark ready for pickup' })).toBeNull();
+    expect(shipping.getAllByRole('button', { name: /download/i })).toHaveLength(1);
+    expect(shipping.queryByRole('link', { name: /download/i })).toBeNull();
+    fireEvent.click(pickup.getByRole('button', { name: 'Cancel pickup' }));
+    await screen.findByText('DPD pickup · Awaiting readiness');
+    expect(shipping.getByRole('button', { name: 'Mark ready for pickup' })).toBeEnabled();
+    expect(posts()).toEqual([
+      ['/admin/orders/1/shipping/label', { method: 'POST', body: undefined }],
+      ['/admin/orders/1/shipping/pickup/ready', { method: 'POST' }],
+      ['/admin/orders/1/shipping/pickup/cancel', { method: 'POST', body: JSON.stringify({ expected_status: 'ready', reference: null }) }],
+    ]);
+  });
+
+  it.each(['pending', 'paid'])('keeps the combined test label available when pickup is disallowed (payment %s)', async payment_status => {
+    await open({ ...labelledTestOrder, payment_status, can_mark_dpd_ready: false });
+    const shipping = within(screen.getByRole('region', { name: 'Shipping' }));
+    expect(shipping.getByRole('button', { name: 'Download DPD test labels' })).toBeVisible();
+    expect(shipping.queryByRole('button', { name: /pickup/i })).toBeNull();
+    expect(shipping.queryByRole('region', { name: 'DPD pickup' })).toBeNull();
+    if (payment_status === 'pending') expect(shipping.getByText(/Payment is pending/)).toBeVisible();
+    else expect(shipping.queryByText(/Payment is pending/)).toBeNull();
+    expect(posts()).toEqual([]);
   });
 
   it('keeps the other carrier’s label and tracking available alongside one shared DPD test document', async () => {

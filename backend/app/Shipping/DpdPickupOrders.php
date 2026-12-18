@@ -75,7 +75,12 @@ class DpdPickupOrders
             }
         }
 
-        if ($shipments->pluck('tracking_number')->duplicates()->isNotEmpty()) {
+        if ($shipments->contains('dpd_test_label', true)) {
+            // Only verified sandbox documents may share one masked number across several parcels.
+            if (! DpdSandboxLabels::hasPickupLabels($order, $parcels->values()->all(), $shipments->all())) {
+                return self::UNAVAILABLE;
+            }
+        } elseif ($shipments->pluck('tracking_number')->duplicates()->isNotEmpty()) {
             return self::UNAVAILABLE;
         }
         if ($parcels->isEmpty() && $allParcels === null) {

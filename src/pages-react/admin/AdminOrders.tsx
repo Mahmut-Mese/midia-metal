@@ -516,8 +516,9 @@ export default function AdminOrders() {
     : shippingMetadata?.booking_attempts?.palletways === "pending" ? "Check the previous booking with the depot before retrying."
     : !palletwaysMode || palletwaysMode === "disabled" ? "Palletways booking is disabled for this account."
     : null;
-  const canMarkPickupReady = !dpdTestShipment && Boolean(viewingOrder?.can_mark_dpd_ready && !viewingOrder.dpd_ready_warning);
-  const showReadyAction = !dpdTestShipment && viewingOrder && pickupNeedsRefresh !== viewingOrder.id && (canMarkPickupReady || viewingOrder.dpd_ready_warning);
+  const canMarkPickupReady = !canRetrieveDpdTestLabels && Boolean(viewingOrder?.can_mark_dpd_ready && !viewingOrder.dpd_ready_warning);
+  const showReadyAction = viewingOrder && pickupNeedsRefresh !== viewingOrder.id
+    && (canMarkPickupReady || (!dpdTestShipment && viewingOrder.dpd_ready_warning));
   const shippingDisabled = shippingBusy !== null || trackingSync === "updating" || trackingSync === "checkingDraft" || refunding || reviewingRequest;
   const canCancelShipments = shipments.some(shipment => shipment.status !== "voided" && (simulatedShipping || shipment.provider === "fedex"));
 
@@ -631,7 +632,7 @@ export default function AdminOrders() {
                     <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getOrderStatusBadgeClass(order.status)}`}>
                       {getOrderStatusLabel(order.status)}
                     </span>
-                    {!hasDpdTestShipment(order) && (order.dpd_pickup || order.can_mark_dpd_ready || order.dpd_ready_warning) && (
+                    {!order.can_retrieve_dpd_test_labels && (order.dpd_pickup || order.can_mark_dpd_ready || order.dpd_ready_warning) && (
                       <p className="mt-1 text-xs text-gray-700">DPD pickup · {dpdPickupStatus(order.dpd_pickup, order.dpd_ready_warning)}</p>
                     )}
                   </td>
@@ -949,7 +950,8 @@ export default function AdminOrders() {
                           onClick={() => handlePickup("ready")}
                           variant={canMarkPickupReady ? "default" : "outline"}
                           disabled={shippingBusy !== null || (canMarkPickupReady && trackingSync === "updating")}
-                          aria-describedby={showReadyWarning && viewingOrder.dpd_ready_warning ? "order-ready-warning" : undefined}
+                          aria-describedby={dpdTestShipment ? "dpd-test-label-status"
+                            : showReadyWarning && viewingOrder.dpd_ready_warning ? "order-ready-warning" : undefined}
                           className={canMarkPickupReady ? primaryShippingButton : secondaryShippingButton}
                         >
                           <PackageCheck aria-hidden="true" />
@@ -961,9 +963,14 @@ export default function AdminOrders() {
                   {dpdTestShipment && (
                     <p id="dpd-test-label-status" role="status" className="mx-4 mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 sm:mx-5">
                       <strong>Test only.</strong>{" "}
-                      {canRetrieveDpdTestLabels
-                        ? "DPD saved this test shipment. Retrieve its labels without booking another shipment."
-                        : "One document contains the labels for all DPD parcels. Do not use these labels for dispatch."}
+                      {canRetrieveDpdTestLabels ? "DPD saved this test shipment. Retrieve its labels without booking another shipment." : (
+                        <>
+                          One document contains the labels for all DPD parcels. Do not use these labels for dispatch.{" "}
+                          {viewingOrder.payment_status === "pending"
+                            ? "Payment is pending. Only paid orders can be marked ready for a test pickup."
+                            : "Marking ready queues a test pickup only."}
+                        </>
+                      )}
                     </p>
                   )}
                   {bookingWarning && <p role="status" className="mx-4 mb-3 text-sm text-amber-800 sm:mx-5">{bookingWarning}</p>}
@@ -1045,7 +1052,7 @@ export default function AdminOrders() {
                         <p className="text-sm text-slate-700">Latest carrier detail: {trackingDetail}</p>
                       )}
                     </div>
-                    {!dpdTestShipment && (
+                    {!canRetrieveDpdTestLabels && (
                       <DpdPickupControls pickup={viewingOrder.dpd_pickup} canMarkReady={canMarkPickupReady} labelWarning={viewingOrder.dpd_ready_warning}
                         busy={shippingDisabled} needsRefresh={pickupNeedsRefresh === viewingOrder.id} onCancel={() => handlePickup("cancel")} />
                     )}

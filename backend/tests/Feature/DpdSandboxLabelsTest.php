@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\AdminUser;
 use App\Models\Order;
 use App\Models\Product;
+use App\Shipping\DpdCollectionClient;
+use App\Shipping\DpdPickupOrders;
 use App\Shipping\ShippingManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -105,7 +107,7 @@ class DpdSandboxLabelsTest extends TestCase
 
         $this->postJson($url.'/shipping/label', ['dpd_test_labels_only' => true])
             ->assertOk()->assertJsonPath('can_retrieve_dpd_test_labels', false)
-            ->assertJsonPath('can_mark_dpd_ready', false);
+            ->assertJsonPath('can_mark_dpd_ready', true);
         $metadata = $order->refresh()->shipping_metadata;
         $this->assertSame('complete', $metadata['booking_attempts']['dpd']);
         $records = $metadata['shipments'];
@@ -145,13 +147,117 @@ class DpdSandboxLabelsTest extends TestCase
         $order = $this->order(booked: false);
         $this->fakeDuplicateBooking(self::SANDBOX, $order);
         $url = '/api/admin/orders/'.$order->id.'/shipping/label';
-        $this->postJson($url)->assertOk()->assertJsonPath('shipping_metadata.booking_attempts.dpd', 'complete');
+        $this->postJson($url)->assertOk()->assertJsonPath('shipping_metadata.booking_attempts.dpd', 'complete')
+            ->assertJsonPath('can_mark_dpd_ready', true);
         $this->postJson($url)->assertOk();
         $this->assertSame([true, true, true], array_column($order->refresh()->shipping_metadata['shipments'], 'dpd_test_label'));
         Http::assertSent(fn (Request $request) => $request->method() === 'POST' && str_ends_with($request->url(), '/shipments/domestic')
             && $request['outboundConsignment']['numberOfParcels'] === 3);
         Http::assertSent(fn (Request $request) => $request->method() === 'GET' && $request->url() === self::LABELS);
         Http::assertSentCount(4); // Authentication, service lookup, one booking and one label.
+    }
+
+    private function labelledOrder(): Order
+    {
+        $order = $this->order();
+        Http::fake([self::LABELS => Http::response(['printString' => [$this->labels($order)]])]);
+        $this->postJson('/api/admin/orders/'.$order->id.'/shipping/label', ['dpd_test_labels_only' => true])->assertOk();
+        Http::fake(); // Record only calls made after the labels have been saved.
+
+        return $order->refresh();
+    }
+
+    public function test_admin_can_mark_and_unmark_all_three_sandbox_parcels_without_another_carrier_call(): void
+    {
+        $order = $this->labelledOrder();
+        $url = '/api/admin/orders/'.$order->id.'/shipping/pickup';
+        $this->assertSame(['parcel_count' => 3, 'weight_kg' => 6.45], DpdPickupOrders::parcelSummary($order));
+        $this->postJson($url.'/ready')->assertOk()
+            ->assertJsonPath('order.dpd_pickup.status', 'ready')
+            ->assertJsonPath('order.dpd_pickup.parcel_count', 3)
+            ->assertJsonPath('order.can_mark_dpd_ready', false);
+        $this->postJson($url.'/cancel', ['expected_status' => 'ready'])->assertOk()
+            ->assertJsonPath('order.dpd_pickup', null)->assertJsonPath('order.can_mark_dpd_ready', true);
+        $this->assertDatabaseEmpty('dpd_pickups');
+        Http::assertNothingSent();
+    }
+
+    public function test_queued_test_labels_cannot_be_submitted_after_switching_to_a_live_account(): void
+    {
+        $order = $this->labelledOrder();
+        app(DpdPickupOrders::class)->markReady($order);
+        config(['services.shipping.carriers.dpd.base_url' => self::LIVE]);
+        $carrier = $this->mock(DpdCollectionClient::class);
+        $carrier->allows('availableDates')->andReturn([]);
+        $carrier->shouldNotReceive('book');
+
+        $this->artisan('shipping:book-dpd-pickups')->assertSuccessful();
+        $this->assertSame('cancelled', $order->dpdPickupOrder()->sole()->status);
+        $this->assertDatabaseEmpty('dpd_pickups');
+        Http::assertNothingSent();
+    }
+
+    private function assertPickupUnavailable(Order $order): void
+    {
+        $url = '/api/admin/orders/'.$order->id;
+        $this->getJson($url)->assertOk()->assertJsonPath('can_mark_dpd_ready', false);
+        $this->postJson($url.'/shipping/pickup/ready')->assertUnprocessable();
+        $this->assertDatabaseEmpty('dpd_pickup_orders');
+        Http::assertNothingSent();
+    }
+
+    public function test_pickup_requires_the_saved_document_to_still_cover_every_parcel_on_this_order(): void
+    {
+        $order = $this->labelledOrder();
+        $path = $order->shipping_metadata['shipments'][0]['label_path'];
+        foreach (['<html>Invalid label</html>', $this->labels($order, [1, 2]), str_replace('ORD-SANDBOX', 'ORD-OTHER', $this->labels($order))] as $html) {
+            Storage::disk('local')->put($path, $html);
+            $this->assertPickupUnavailable($order);
+        }
+        Storage::disk('local')->delete($path);
+        $this->assertPickupUnavailable($order);
+    }
+
+    #[DataProvider('invalidPickupRecords')]
+    public function test_pickup_rejects_records_that_no_longer_match_the_confirmed_booking(string $field, mixed $value): void
+    {
+        $order = $this->labelledOrder();
+        $metadata = $order->shipping_metadata;
+        data_set($metadata, $field, $value);
+        $order->update(['shipping_metadata' => $metadata]);
+        $this->assertPickupUnavailable($order);
+    }
+
+    public static function invalidPickupRecords(): array
+    {
+        return [
+            'incomplete booking' => ['booking_attempts.dpd', 'pending'],
+            'missing test marker' => ['shipments.1.dpd_test_label', false],
+            'different shipment' => ['shipments.1.shipment_id', '987654321'],
+            'different tracking number' => ['shipments.1.tracking_number', '2999XXXXXXXXXX'],
+            'different parcel' => ['shipments.1.parcel_reference', 'parcel_4'],
+            'different network' => ['shipments.1.service_code', '2^71'],
+        ];
+    }
+
+    public function test_pickup_requires_a_paid_order_and_the_original_sandbox_account_and_environment(): void
+    {
+        $order = $this->labelledOrder();
+        $order->update(['payment_status' => 'pending']);
+        $this->assertPickupUnavailable($order);
+        $order->update(['payment_status' => 'paid']);
+        config(['services.shipping.carriers.dpd.key' => 'another-account']);
+        $this->assertPickupUnavailable($order);
+        config(['services.shipping.carriers.dpd.key' => 'test-key', 'services.shipping.carriers.dpd.base_url' => self::LIVE]);
+        $this->assertPickupUnavailable($order);
+        config(['services.shipping.carriers.dpd.base_url' => self::SANDBOX]);
+        $previous = app()->environment();
+        app()->instance('env', 'production');
+        try {
+            $this->assertPickupUnavailable($order);
+        } finally {
+            app()->instance('env', $previous);
+        }
     }
 
     public function test_new_live_booking_with_duplicate_numbers_requires_reconciliation_and_cannot_be_rebooked(): void
