@@ -18,6 +18,13 @@ class RetentionTests(unittest.TestCase):
         fixture = tempfile.TemporaryDirectory()
         self.addCleanup(fixture.cleanup)
         self.root = Path(fixture.name).resolve() / ".midia-qa"
+        # Exercise worker detection against our own processes, independent of the
+        # runner's permissions on unrelated Linux /proc entries.
+        self.proc = self.root.parent / "proc"
+        self.proc.mkdir()
+        paths = patch.object(retention, "Path", lambda path: self.proc if path == "/proc" else Path(path))
+        paths.start()
+        self.addCleanup(paths.stop)
         self.releases = self.root / "releases"
         self.archives = self.root / "release-archives"
         self.shared = self.root / "shared"
@@ -117,9 +124,12 @@ class RetentionTests(unittest.TestCase):
 
     def test_preserves_an_old_release_with_a_running_worker(self):
         old, _, _, active = [self.release(i) for i in range(1, 5)]
-        with patch.object(retention, "_busy", return_value=True) as busy:
-            self.assert_preserved(active, old)
-            busy.assert_called()
+        worker = self.proc / "123"
+        worker.mkdir()
+        (worker / "cwd").symlink_to(self.releases / old / "frontend", target_is_directory=True)
+        (worker / "cmdline").write_bytes(b"node\x00server.mjs")
+        self.assertTrue(retention._busy(self.releases / old))
+        self.assert_preserved(active, old)
 
     def test_preserves_a_still_running_attempt(self):
         pending = self.release(1, "running")
