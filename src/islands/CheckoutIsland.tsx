@@ -216,7 +216,7 @@ function CheckoutIsland() {
     }
 
     let cancelled = false;
-    // A county edit changes the address bound to the quote immediately.
+    // Address edits, including a change between home and business delivery, invalidate the quote.
     setShippingOptionsLoading(true);
     const timeoutId = window.setTimeout(async () => {
       setShippingOptionsError("");
@@ -226,6 +226,7 @@ function CheckoutIsland() {
           method: "POST",
           body: JSON.stringify({
             fulfilment_method: "delivery",
+            shipping_company_name: form.shipping_company_name?.trim() || undefined,
             shipping_address_line1: form.shipping_address,
             shipping_city: form.shipping_city,
             shipping_postcode: form.shipping_postcode,
@@ -268,7 +269,7 @@ function CheckoutIsland() {
       cancelled = true;
       clearTimeout(timeoutId);
     };
-  }, [form.fulfillmentMethod, form.shipping_address, form.shipping_city, form.shipping_postcode, form.shipping_county, form.shipping_country, cart]);
+  }, [form.fulfillmentMethod, form.shipping_company_name, form.shipping_address, form.shipping_city, form.shipping_postcode, form.shipping_county, form.shipping_country, cart]);
 
   const palletDelivery = needsPalletwaysContact(form, selectedShippingOption);
   useEffect(() => {

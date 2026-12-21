@@ -41,7 +41,7 @@ class PalletwaysCancellationTest extends TestCase
     public function test_full_refund_warns_once_per_consignment_and_preserves_other_carriers_until_staff_resolve_it(): void
     {
         $shipments = [
-            ['provider' => 'fedex', 'shipment_id' => '500', 'status' => 'pre_transit'],
+            ['provider' => 'tuffnells', 'shipment_id' => 'TN0481290377', 'status' => 'pre_transit'],
             self::SHIPMENT + ['parcel_reference' => 'pallet_1'],
             self::SHIPMENT + ['parcel_reference' => 'pallet_2'],
         ];

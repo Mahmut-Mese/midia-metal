@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\AdminUser;
 use App\Models\Product;
+use App\Shipping\CarrierRoutingPolicy;
 use App\Shipping\ParcelBuilder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -19,8 +20,8 @@ class CarrierRoutingTest extends TestCase
         config([
             'services.shipping.packaging.padding_cm' => 1,
             'services.shipping.packaging.tare_weight_kg' => 0.15,
-            'services.shipping.carriers.fedex.limits' => [
-                'max_weight_kg' => 68, 'max_length_cm' => 274, 'max_length_plus_girth_cm' => 330,
+            'services.shipping.carriers.tuffnells.limits' => [
+                'max_weight_kg' => 150, 'max_dimensions_cm' => [650, 300, 300],
             ],
         ]);
     }
@@ -43,8 +44,8 @@ class CarrierRoutingTest extends TestCase
         ]);
     }
 
-    #[DataProvider('dpdBoundaries')]
-    public function test_dpd_limits_apply_to_the_final_package(array $profile, string $expectedCarrier): void
+    #[DataProvider('parcelBoundaries')]
+    public function test_carrier_limits_apply_to_the_final_package(array $profile, string $expectedCarrier): void
     {
         $parcel = $this->plan($this->product($profile))['parcels'][0];
 
@@ -53,19 +54,21 @@ class CarrierRoutingTest extends TestCase
         $this->assertSame('cm', $parcel['distance_unit']);
     }
 
-    public static function dpdBoundaries(): array
+    public static function parcelBoundaries(): array
     {
         return [
             'weight inclusive' => [['shipping_weight_kg' => 29.85], 'dpd'],
             'weight exceeded by packaging' => [['shipping_weight_kg' => 29.851], 'palletways'],
             '100 cm packed' => [['shipping_length_cm' => 98], 'dpd'],
-            'padding takes length over 100 cm' => [['shipping_length_cm' => 98.01], 'fedex'],
-            'longest edge is width' => [['shipping_width_cm' => 98.01], 'fedex'],
+            'padding takes length over 100 cm' => [['shipping_length_cm' => 98.01], 'tuffnells'],
+            'longest edge is width' => [['shipping_width_cm' => 98.01], 'tuffnells'],
             'long but explicitly pallet freight' => [['shipping_length_cm' => 110, 'shipping_class' => 'freight'], 'palletways'],
-            'FedEx maximum length and girth inclusive' => [['shipping_length_cm' => 272, 'shipping_width_cm' => 12, 'shipping_height_cm' => 12], 'fedex'],
-            'exceeds FedEx length' => [['shipping_length_cm' => 272.01, 'shipping_width_cm' => 3, 'shipping_height_cm' => 3], 'palletways'],
-            'rounding FedEx dimensions takes girth over limit' => [['shipping_length_cm' => 271.1, 'shipping_width_cm' => 12.1, 'shipping_height_cm' => 11.8], 'palletways'],
-            'long but exceeds FedEx weight after packing' => [['shipping_length_cm' => 110, 'shipping_weight_kg' => 67.851], 'palletways'],
+            'Tuffnells maximum length inclusive' => [['shipping_length_cm' => 648], 'tuffnells'],
+            'exceeds Tuffnells length after padding' => [['shipping_length_cm' => 648.01], 'palletways'],
+            'Tuffnells second side inclusive rotated' => [['shipping_width_cm' => 450, 'shipping_height_cm' => 298], 'tuffnells'],
+            'exceeds Tuffnells second side rotated' => [['shipping_width_cm' => 450, 'shipping_height_cm' => 298.01], 'palletways'],
+            'Tuffnells maximum weight inclusive' => [['shipping_length_cm' => 110, 'shipping_weight_kg' => 149.85], 'tuffnells'],
+            'exceeds Tuffnells weight after packing' => [['shipping_length_cm' => 110, 'shipping_weight_kg' => 149.851], 'palletways'],
         ];
     }
 
@@ -77,11 +80,11 @@ class CarrierRoutingTest extends TestCase
         $product = $this->product(['shipping_length_cm' => 88]);
         $this->assertSame('dpd', $this->plan($product)['parcels'][0]['carrier']);
         $product->update(['shipping_length_cm' => 88.01]);
-        $this->assertSame('fedex', $this->plan($product)['parcels'][0]['carrier']);
+        $this->assertSame('tuffnells', $this->plan($product)['parcels'][0]['carrier']);
 
         config(['services.shipping.carriers.dpd.limits.max_length_cm' => 200]);
         $product->update(['shipping_length_cm' => 99]);
-        $this->assertSame('fedex', $this->plan($product)['parcels'][0]['carrier']);
+        $this->assertSame('tuffnells', $this->plan($product)['parcels'][0]['carrier']);
 
         $product->update(['shipping_length_cm' => 96, 'shipping_width_cm' => 86, 'shipping_height_cm' => 82]);
         $this->assertSame('dpd', $this->plan($product)['parcels'][0]['carrier']);
@@ -95,7 +98,7 @@ class CarrierRoutingTest extends TestCase
         $this->assertSame('palletways', $this->plan($product)['parcels'][0]['carrier']);
     }
 
-    public function test_account_dimensions_accept_rotated_boxes_and_route_oversized_boxes_to_palletways(): void
+    public function test_rotated_boxes_use_tuffnells_only_when_longer_than_the_dpd_length_limit(): void
     {
         config(['services.shipping.carriers.dpd.limits' => [
             'max_weight_kg' => 30, 'max_length_cm' => 100, 'max_dimensions_cm' => [100, 60, 70],
@@ -107,7 +110,7 @@ class CarrierRoutingTest extends TestCase
         $product->update(['shipping_length_cm' => 58, 'shipping_height_cm' => 68.01]);
         $this->assertSame('palletways', $this->plan($product)['parcels'][0]['carrier']);
         $product->update(['shipping_height_cm' => 68, 'shipping_width_cm' => 98.01]);
-        $this->assertSame('palletways', $this->plan($product)['parcels'][0]['carrier']);
+        $this->assertSame('tuffnells', $this->plan($product)['parcels'][0]['carrier']);
     }
 
     public function test_packable_quantity_splits_into_dpd_parcels_instead_of_becoming_pallet_freight(): void
@@ -158,28 +161,59 @@ class CarrierRoutingTest extends TestCase
     {
         return [
             'short bar' => [['shipping_length_cm' => 80], 'dpd'],
-            'catalogue bar' => [['shipping_length_cm' => 250, 'shipping_width_cm' => 3, 'shipping_height_cm' => 0.09, 'shipping_weight_kg' => 1], 'fedex'],
+            'catalogue bar' => [['shipping_length_cm' => 250, 'shipping_width_cm' => 3, 'shipping_height_cm' => 0.09, 'shipping_weight_kg' => 1], 'tuffnells'],
             'explicit pallet delivery' => [['shipping_length_cm' => 110, 'shipping_class' => 'freight'], 'palletways'],
-            'too heavy for FedEx' => [['shipping_length_cm' => 110, 'shipping_weight_kg' => 68], 'palletways'],
+            'too heavy for Tuffnells' => [['shipping_length_cm' => 110, 'shipping_weight_kg' => 150], 'palletways'],
         ];
     }
 
-    public function test_long_items_split_at_fedex_weight_limits(): void
+    public function test_packed_divider_box_uses_tuffnells_and_unknown_carriers_are_rejected(): void
     {
-        $plan = $this->plan($this->product(['shipping_length_cm' => 120, 'shipping_weight_kg' => 35]), 2);
-        $this->assertSame(['fedex', 'fedex'], array_column($plan['parcels'], 'carrier'));
+        $routing = app(CarrierRoutingPolicy::class);
+        $box = ['length' => 250, 'width' => 16, 'height' => 10, 'weight' => 31];
+
+        $this->assertSame('tuffnells', $routing->route($box));
+        $this->assertFalse($routing->accepts('unsupported', $box));
     }
 
-    public function test_dividers_can_share_fedex_parcels_with_other_products_within_the_girth_limit(): void
+    public function test_long_items_split_at_tuffnells_weight_limits(): void
     {
-        $rail = $this->product(['shipping_length_cm' => 240, 'shipping_width_cm' => 20, 'shipping_height_cm' => 11]);
+        $product = $this->product(['shipping_length_cm' => 250, 'shipping_weight_kg' => 75]);
+        $plan = $this->plan($product, 2);
+        $this->assertSame(['tuffnells', 'tuffnells'], array_column($plan['parcels'], 'carrier'));
+        $this->assertSame(150.3, $plan['parcel_summary']['total_weight_kg']);
+
+        $product->update(['shipping_weight_kg' => 74.925]);
+        $combined = $this->plan($product, 2);
+        $this->assertCount(1, $combined['parcels']);
+        $this->assertSame(150.0, $combined['parcels'][0]['weight']);
+    }
+
+    public function test_tuffnells_bundles_split_at_the_second_side_limit_and_respect_separate_packing(): void
+    {
+        $rail = $this->product(['shipping_length_cm' => 400, 'shipping_width_cm' => 4, 'shipping_height_cm' => 149]);
+        $combined = $this->plan($rail, 2);
+        $this->assertCount(1, $combined['parcels']);
+        $this->assertSame(300.0, $combined['parcels'][0]['height']);
+
+        $rail->update(['shipping_height_cm' => 149.01]);
+        $split = $this->plan($rail, 2);
+        $this->assertSame(['tuffnells', 'tuffnells'], array_column($split['parcels'], 'carrier'));
+
+        $rail->update(['shipping_height_cm' => 1, 'ships_separately' => true]);
+        $this->assertCount(2, $this->plan($rail, 2)['parcels']);
+    }
+
+    public function test_dividers_can_share_tuffnells_parcels_with_other_long_items_within_packed_limits(): void
+    {
+        $rail = $this->product(['shipping_length_cm' => 240, 'shipping_width_cm' => 20, 'shipping_height_cm' => 11, 'shipping_weight_kg' => 80]);
         $divider = $this->product(['is_divider_bar' => true, 'shipping_length_cm' => 120, 'shipping_width_cm' => 2, 'shipping_height_cm' => 2]);
         $plan = app(ParcelBuilder::class)->buildForCheckoutItems([
             ['product_id' => $rail->id, 'quantity' => 2],
             ['product_id' => $divider->id, 'quantity' => 1],
         ]);
 
-        $this->assertSame(['fedex', 'fedex'], array_column($plan['parcels'], 'carrier'));
+        $this->assertSame(['tuffnells', 'tuffnells'], array_column($plan['parcels'], 'carrier'));
         $this->assertNull($plan['freight_plan']);
         $this->assertSame([$rail->id, $divider->id], array_column($plan['parcels'][0]['items'], 'product_id'));
         $this->assertSame([$rail->id], array_column($plan['parcels'][1]['items'], 'product_id'));
@@ -192,7 +226,7 @@ class CarrierRoutingTest extends TestCase
             'shipping_postcode' => 'IG6 3UG',
             'items' => [['product_id' => $product->id, 'quantity' => 1]],
         ])->assertUnprocessable()
-            ->assertJsonPath('carrier', 'fedex')
+            ->assertJsonPath('carrier', 'tuffnells')
             ->assertJsonPath('code', 'shipping_measurements_missing')
             ->assertJsonMissingPath('options.0');
     }
@@ -210,7 +244,7 @@ class CarrierRoutingTest extends TestCase
         $parcels = collect($plan['parcels'])->keyBy('carrier');
 
         $this->assertCount(3, $parcels);
-        foreach (['dpd' => $ordinary, 'fedex' => $divider, 'palletways' => $freight] as $carrier => $product) {
+        foreach (['dpd' => $ordinary, 'tuffnells' => $divider, 'palletways' => $freight] as $carrier => $product) {
             $this->assertSame([$product->id], array_column($parcels[$carrier]['items'], 'product_id'));
         }
         $this->assertSame($freight->id, $plan['freight_plan']['items'][0]['product_id']);
@@ -259,7 +293,7 @@ class CarrierRoutingTest extends TestCase
             ],
         ]);
         $plan = $this->plan($product, 1, ['Size' => ['value' => 'Long', 'shipping_length_cm' => 1]]);
-        $this->assertSame('fedex', $plan['parcels'][0]['carrier']);
+        $this->assertSame('tuffnells', $plan['parcels'][0]['carrier']);
         $this->assertSame(212.0, $plan['parcels'][0]['length']);
     }
 

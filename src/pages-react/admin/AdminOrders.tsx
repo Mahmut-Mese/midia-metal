@@ -10,6 +10,7 @@ import CarrierShipments, { carrierDisplayName, shippingStatusLabel } from "@/com
 import DpdPickupControls, { dpdPickupStatus } from "@/components/admin/DpdPickupControls";
 import PalletwaysDraftPanel, { PalletwaysPacking, type DraftAction, type PalletwaysDraft } from "@/components/admin/PalletwaysDraftPanel";
 import PalletwaysFuelReview from "@/components/admin/PalletwaysFuelReview";
+import TuffnellsBookingPanel, { type TuffnellsBooking } from "@/components/admin/TuffnellsBookingPanel";
 import type { CarrierShipment, DpdPickup, PalletwaysCancellation } from "@/types/order";
 
 type AdminOrder = Record<string, any> & {
@@ -24,9 +25,18 @@ type AdminOrder = Record<string, any> & {
   palletways_cancellation?: PalletwaysCancellation | null;
   palletways_draft?: PalletwaysDraft | null;
   palletways_draft_deleted?: boolean;
+  tuffnells_booking?: TuffnellsBooking | null;
+  can_book_tuffnells?: boolean;
 };
 
 type DraftResult = { order: AdminOrder; state: "draft" | "confirmed" | "deleted" | "pending" | "missing" };
+
+function tuffnellsNotice(booking?: TuffnellsBooking | null) {
+  if (booking?.state === "awaiting_payment") return "Carrier payment pending";
+  if (booking?.state === "price_changed") return "Price changed";
+  if (booking?.state === "needs_review") return "Booking needs review";
+  return null;
+}
 
 function requestDraftAction(id: number, draft: PalletwaysDraft, action: DraftAction | "check") {
   return apiFetch<DraftResult>(`/admin/orders/${id}/shipping/palletways/draft`, {
@@ -122,7 +132,7 @@ export default function AdminOrders() {
   const [trackingSync, setTrackingSync] = useState<"updating" | "checkingDraft" | "failed" | null>(null);
   const [showReadyWarning, setShowReadyWarning] = useState(false);
   const { sort, toggleSort } = useTableSort("created_at", "desc");
-  const [shippingBusy, setShippingBusy] = useState<"label" | "retrieve" | "void" | "pickup" | "draft" | null>(null);
+  const [shippingBusy, setShippingBusy] = useState<"label" | "retrieve" | "void" | "pickup" | "draft" | "tuffnells" | null>(null);
   const [pickupNeedsRefresh, setPickupNeedsRefresh] = useState<number | null>(null);
   const [refunding, setRefunding] = useState(false);
   const [bankRefundRequest, setBankRefundRequest] = useState<any>(null);
@@ -282,14 +292,16 @@ export default function AdminOrders() {
   };
 
   const handleCreateShippingLabel = async (draftOnly = false) => {
-    if (!viewingOrder || shippingDisabled || bookingWarning || (draftOnly && !palletwaysOnly)) return;
+    if (!viewingOrder || shippingDisabled || !needsShippingLabel || bookingWarning || (draftOnly && !palletwaysOnly)) return;
     if (newPalletwaysBooking && !simulatedShipping) {
       const message = draftOnly
         ? "Save a Palletways portal draft? It will stay in the portal until you delete or confirm it."
         : palletwaysMode === "confirm"
           ? "Send this consignment to the Palletways depot now? Charges may apply. You must contact the depot to cancel."
           : "Create a Palletways portal draft and book the other carriers? Other carriers may charge for their bookings.";
-      if (!window.confirm(message)) return;
+      if (!window.confirm(message + (newTuffnellsBooking ? " This also requests a Tuffnells collection." : ""))) return;
+    } else if (newTuffnellsBooking && !simulatedShipping && !canRetrieveDpdTestLabels) {
+      if (!window.confirm("Request a Tuffnells booking including collection? On invoice terms, this books collection straight away. Card accounts require a separate payment to Tuffnells.")) return;
     }
 
     const visit = modalVisit.current;
@@ -302,7 +314,13 @@ export default function AdminOrders() {
           : draftOnly ? JSON.stringify({ palletways_draft: true }) : undefined,
       });
       await applyOrderResponse(updated);
-      if (canRetrieveDpdTestLabels) {
+      if (updated.tuffnells_booking?.state === "awaiting_payment") {
+        toast.warning("Pay Tuffnells to confirm collection and release the labels.");
+      } else if (updated.tuffnells_booking?.state === "price_changed") {
+        toast.warning("Review the new Tuffnells price before booking.");
+      } else if (updated.tuffnells_booking?.state === "needs_review") {
+        toast.warning("Check the existing booking with Tuffnells.");
+      } else if (canRetrieveDpdTestLabels) {
         toast.success("DPD test labels retrieved");
       } else if (updated.dpd_ready_warning) {
         toast.warning(updated.dpd_ready_warning);
@@ -323,7 +341,7 @@ export default function AdminOrders() {
       // The carrier may have saved the shipment before the label request failed.
       const dpdBooking = canRetrieveDpdTestLabels || deliveryOption?.carrier_options?.dpd || viewingOrder.dpd_ready_warning
         || viewingOrder.shipping_provider === "dpd" || shippingSummary.carrier === "DPD";
-      if ((newPalletwaysBooking || dpdBooking) && modalVisit.current === visit) {
+      if ((hasTuffnells || newPalletwaysBooking || dpdBooking) && modalVisit.current === visit) {
         await syncOrderModal(viewingOrder.id, true);
       }
     } finally {
@@ -331,20 +349,44 @@ export default function AdminOrders() {
     }
   };
 
+  const handleTuffnellsBooking = async (trackingNumber?: string) => {
+    if (!viewingOrder || !pendingTuffnells || !activePaidOrder || shippingDisabled) return;
+    const { id } = viewingOrder;
+    const visit = modalVisit.current;
+    setShippingBusy("tuffnells");
+    try {
+      const updated = await apiFetch<AdminOrder>(`/admin/orders/${id}/shipping/tuffnells/confirm`, {
+        method: "POST",
+        body: JSON.stringify(trackingNumber ? { tracking_number: trackingNumber } : { find_by_reference: true }),
+      });
+      if (modalVisit.current === visit) {
+        await applyOrderResponse(updated);
+        if (updated.tuffnells_booking?.state === "booked") toast.success("Tuffnells booking confirmed");
+        else toast.info("Tuffnells booking status refreshed");
+      }
+      await loadOrders();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not check the Tuffnells booking.");
+      if (modalVisit.current === visit) await syncOrderModal(id, true);
+    } finally {
+      setShippingBusy(null);
+    }
+  };
+
   const handleVoidShipment = async () => {
-    if (!viewingOrder) return;
-    const simulated = viewingOrder.shipping_metadata?.mode === "mock";
-    if (!window.confirm(simulated ? "Cancel the shipment for this order, including all its parcels?" : "Request cancellation of this order's FedEx shipments? Customer payments are handled separately.")) return;
+    if (!viewingOrder || shippingDisabled || !canCancelShipments) return;
+    if (!window.confirm(simulatedShipping ? "Cancel the shipment for this order, including all its parcels?"
+      : "Cancel the Tuffnells booking and collection for this order? This covers all parcels in the consignment. Other carriers and the customer's payment stay unchanged.")) return;
 
     setShippingBusy("void");
     try {
       const updated = await apiFetch<AdminOrder>(`/admin/orders/${viewingOrder.id}/shipping/void`, {
         method: "POST",
-        body: JSON.stringify(simulated ? {} : { carrier: "fedex" }),
+        body: JSON.stringify(simulatedShipping ? {} : { carrier: "tuffnells" }),
       });
       await applyOrderResponse(updated);
       await loadOrders();
-      toast.success(simulated ? "Shipment cancelled" : "FedEx cancellation confirmed");
+      toast.success(simulatedShipping ? "Shipment cancelled" : "Tuffnells cancellation confirmed");
     } catch (error: any) {
       toast.error(error?.message || "Failed to cancel shipment");
     } finally {
@@ -497,7 +539,11 @@ export default function AdminOrders() {
   const currentFulfilmentMethod = getFulfilmentMethod(viewingOrder);
   const isClickCollectOrder = currentFulfilmentMethod === "click_collect";
   const shippingMetadata = viewingOrder?.shipping_metadata;
-  const shipments: CarrierShipment[] = shippingMetadata?.shipments ?? [];
+  const tuffnells = viewingOrder?.tuffnells_booking;
+  const storedShipments: CarrierShipment[] = shippingMetadata?.shipments ?? [];
+  // A saved path can outlive its PDF. Allow label retrieval instead of a broken download.
+  const shipments = tuffnells?.needs_label ? storedShipments.map(shipment => shipment.provider === "tuffnells"
+    ? { ...shipment, label_path: undefined, label_url: undefined } : shipment) : storedShipments;
   const singleShipment = shipments.length === 1 ? shipments[0] : undefined;
   const canRetrieveDpdTestLabels = viewingOrder?.can_retrieve_dpd_test_labels === true;
   const dpdTestShipment = hasDpdTestShipment(viewingOrder);
@@ -514,7 +560,7 @@ export default function AdminOrders() {
   const labelledShipments = shipments.filter(shipment => shipment.status !== "voided" && (shipment.label_path || shipment.label_url));
   // The shared DPD test document is offered once here. Keep every parcel in the count below.
   const primaryLabelShipment = labelledShipments.find(shipment => shipment.dpd_test_label) ?? labelledShipments[0];
-  const hasLegacyLabel = Boolean(viewingOrder?.shipping_label_url || shippingMetadata?.label_path)
+  const hasLegacyLabel = !tuffnells?.needs_label && Boolean(viewingOrder?.shipping_label_url || shippingMetadata?.label_path)
     && viewingOrder?.shipping_status !== "voided" && !shipments.some(shipment => shipment.status === "voided");
   const labelledParcelCount = labelledShipments.length || (hasLegacyLabel ? 1 : 0);
   const deliveryOption = shippingMetadata?.selected_delivery_option;
@@ -525,6 +571,19 @@ export default function AdminOrders() {
   );
   const palletwaysMode = viewingOrder?.palletways_booking_mode;
   const simulatedShipping = (shippingMetadata?.mode ?? deliveryOption?.mode) === "mock" || palletwaysMode === "mock";
+  const tuffnellsParcels = shipments.filter(shipment => shipment.provider === "tuffnells");
+  const hasTuffnells = Boolean(deliveryOption?.carrier_options?.tuffnells || tuffnells || tuffnellsParcels.length);
+  const activePaidOrder = viewingOrder && ["pending", "processing"].includes(viewingOrder.status) && (
+    viewingOrder.payment_status === "paid" || (viewingOrder.payment_status === "partially_refunded"
+      && Number(viewingOrder.refunded_amount) > 0 && Number(viewingOrder.refunded_amount) < Number(viewingOrder.total))
+  );
+  const pendingTuffnells = !simulatedShipping && Boolean(tuffnellsNotice(tuffnells));
+  const newTuffnellsBooking = hasTuffnells && !tuffnells && !tuffnellsParcels.length;
+  const hasTuffnellsLabels = labelledShipments.some(shipment => shipment.provider === "tuffnells");
+  // One Tuffnells PDF covers the entire consignment, even when only the first parcel stores its path.
+  const coveredTuffnellsParcels = hasTuffnellsLabels || tuffnells?.state === "voided" || (tuffnells?.state === "booked" && tuffnells.needs_label === false)
+    ? tuffnellsParcels.filter(shipment => !labelledShipments.includes(shipment)).length : 0;
+  const recoverTuffnellsLabels = tuffnells?.state === "booked" && (tuffnells.needs_label ?? !hasTuffnellsLabels);
   const palletwaysRecords = shipments.filter(shipment => shipment.provider === "palletways" && shipment.shipment_id && shipment.status !== "voided");
   const hasPalletways = Boolean(deliveryOption?.carrier_options?.palletways || palletwaysMode);
   const palletwaysOnly = hasPalletways && Object.keys(deliveryOption?.carrier_options ?? {}).length === 1;
@@ -532,12 +591,15 @@ export default function AdminOrders() {
   const draftDeleted = viewingOrder?.palletways_draft_deleted && !viewingOrder.palletways_draft && !palletwaysRecords.length;
   const canRetrievePalletwaysLabels = !simulatedShipping && palletwaysRecords.length > 0;
   const replacePalletwaysLabels = canRetrievePalletwaysLabels && palletwaysRecords.every(row => row.label_path);
-  const needsShippingLabel = !(draftDeleted && !viewingOrder?.can_book_palletways)
+  const needsShippingLabel = (!pendingTuffnells || canRetrieveDpdTestLabels) && !(draftDeleted && !viewingOrder?.can_book_palletways)
     && !viewingOrder?.palletways_draft?.pending_action && !viewingOrder?.palletways_draft?.missing
     && !(palletwaysOnly && viewingOrder?.palletways_cancellation)
-    && (canRetrieveDpdTestLabels || labelledParcelCount < expectedParcelCount || (!dpdTestShipment && viewingOrder?.dpd_ready_warning))
+    && (canRetrieveDpdTestLabels || recoverTuffnellsLabels || labelledParcelCount + coveredTuffnellsParcels < expectedParcelCount || (!dpdTestShipment && viewingOrder?.dpd_ready_warning))
     && !(palletwaysOnly && canRetrievePalletwaysLabels);
-  const bookingWarning = !hasPalletways || !needsShippingLabel ? null
+  const bookingWarning = !needsShippingLabel || canRetrieveDpdTestLabels ? null
+    : newTuffnellsBooking && !simulatedShipping && !viewingOrder?.can_book_tuffnells
+      ? activePaidOrder ? "Tuffnells booking is disabled for this account." : "Tuffnells bookings require a paid, active delivery order."
+    : !hasPalletways ? null
     : !viewingOrder?.can_book_palletways ? "New Palletways bookings require payment and an active delivery order."
     : !newPalletwaysBooking ? null
     : shippingMetadata?.booking_attempts?.palletways === "pending" ? "Check the previous booking with the depot before retrying."
@@ -555,7 +617,10 @@ export default function AdminOrders() {
     showReadyWarning && viewingOrder?.dpd_ready_warning && "order-ready-warning",
   ].filter(Boolean).join(" ");
   const shippingDisabled = shippingBusy !== null || trackingSync === "updating" || trackingSync === "checkingDraft" || refunding || reviewingRequest;
-  const canCancelShipments = shipments.some(shipment => shipment.status !== "voided" && (simulatedShipping || shipment.provider === "fedex"));
+  const canCancelShipments = simulatedShipping
+    ? shipments.some(shipment => shipment.status !== "voided")
+    : !pendingTuffnells && tuffnells?.state !== "voided" && tuffnellsParcels.some(shipment =>
+      (shipment.shipment_id || shipment.tracking_number) && ["pre_transit", "booked"].includes(shipment.status ?? ""));
 
   const handleDownloadShippingLabel = () => {
     if (!viewingOrder) return;
@@ -669,6 +734,11 @@ export default function AdminOrders() {
                     </span>
                     {!order.can_retrieve_dpd_test_labels && (order.dpd_pickup || order.can_mark_dpd_ready || order.dpd_ready_warning) && (
                       <p className="mt-1 text-xs text-gray-700">DPD pickup · {dpdPickupStatus(order.dpd_pickup, order.dpd_ready_warning)}</p>
+                    )}
+                    {tuffnellsNotice(order.tuffnells_booking) && (
+                      <p className="mt-1 text-xs font-medium text-amber-800">
+                        Tuffnells · {tuffnellsNotice(order.tuffnells_booking)}
+                      </p>
                     )}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
@@ -984,7 +1054,9 @@ export default function AdminOrders() {
                         >
                           <Tag aria-hidden="true" />
                           {canRetrieveDpdTestLabels ? "Retrieve DPD test labels"
-                            : newPalletwaysBooking && palletwaysMode === "confirm" ? "Book and send to depot" : "Create shipping label"}
+                            : newPalletwaysBooking && palletwaysMode === "confirm" ? "Book and send to depot"
+                            : newTuffnellsBooking && !simulatedShipping ? "Book delivery"
+                            : recoverTuffnellsLabels ? "Retrieve Tuffnells labels" : "Create shipping label"}
                         </Button>
                       )}
                       {showReadyAction && (
@@ -1026,6 +1098,15 @@ export default function AdminOrders() {
                     </p>
                   )}
                   {bookingWarning && <p role="status" className="mx-4 mb-3 text-sm text-amber-800 sm:mx-5">{bookingWarning}</p>}
+                  {pendingTuffnells && tuffnells && (
+                    <TuffnellsBookingPanel key={`tuffnells-${viewingOrder.id}`} booking={tuffnells} active={activePaidOrder} busy={shippingDisabled}
+                      onFind={() => handleTuffnellsBooking()} onConfirm={handleTuffnellsBooking} />
+                  )}
+                  {hasTuffnellsLabels && (
+                    <p className="mx-4 mb-3 text-sm text-slate-700 sm:mx-5">
+                      <strong>Tuffnells labels.</strong> Print each long parcel’s label twice and attach one copy at each end.
+                    </p>
+                  )}
                   {draftDeleted && (
                     <p role="status" className="mx-4 mb-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950 sm:mx-5">
                       <strong>Draft deleted</strong> · Palletways confirmed deletion. Discard any printed labels.
@@ -1061,7 +1142,7 @@ export default function AdminOrders() {
                       <Button type="button" variant="destructive-outline" onClick={handleVoidShipment} disabled={shippingDisabled}
                         className="h-auto min-h-10 max-w-full whitespace-normal rounded-lg font-semibold md:ml-auto">
                         <XCircle className={shippingBusy === "void" ? "animate-spin" : undefined} aria-hidden="true" />
-                        {simulatedShipping ? "Cancel shipment" : "Cancel FedEx shipments"}
+                        {simulatedShipping ? "Cancel shipment" : "Cancel Tuffnells booking"}
                       </Button>
                     )}
                   </div>

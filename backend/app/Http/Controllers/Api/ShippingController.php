@@ -21,6 +21,9 @@ class ShippingController extends Controller
     {
         $validated = $request->validate([
             'fulfilment_method' => 'nullable|in:delivery,click_collect',
+            // Pricing only needs to know whether a delivery company was entered.
+            // Payment and order creation validate the actual name.
+            'shipping_company_name' => 'nullable|string',
             'shipping_address_line1' => 'nullable|string|max:255',
             'shipping_address_line2' => 'nullable|string|max:255',
             'shipping_city' => 'nullable|string|max:255',
@@ -50,14 +53,10 @@ class ShippingController extends Controller
         }
 
         try {
-            $options = $this->shippingManager->quoteOptions([
-                'street1' => $validated['shipping_address_line1'] ?? '',
-                'street2' => $validated['shipping_address_line2'] ?? '',
-                'city' => $validated['shipping_city'] ?? '',
-                'postcode' => $validated['shipping_postcode'] ?? '',
-                'county' => $validated['shipping_county'] ?? '',
-                'country' => 'GB',
-            ], $validated['items']);
+            $options = $this->shippingManager->quoteOptions(
+                ShippingManager::checkoutAddress(['shipping_country' => 'GB'] + $validated),
+                $validated['items']
+            );
 
             $issued = collect($options)
                 ->map(fn (array $option) => $this->shippingQuoteStore->issue($option))

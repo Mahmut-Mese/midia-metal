@@ -254,7 +254,7 @@ class DpdGatewayTest extends TestCase
         ]);
         $order = $this->order(['shipping_metadata' => [
             'selected_delivery_option' => ['service_code' => 'old-service'],
-            'shipments' => [['provider' => 'fedex', 'shipment_id' => 'fedex-existing']],
+            'shipments' => [['provider' => 'tuffnells', 'shipment_id' => 'TN0481290377']],
         ]]);
         $gateway = app(DpdGateway::class);
         $result = $gateway->createLabel($order, $this->context(2));
@@ -276,7 +276,7 @@ class DpdGatewayTest extends TestCase
             $this->assertSame('<html>DPD label</html>', Storage::disk('local')->get($shipment['label_path']));
         }
         $this->assertCount(3, $order->refresh()->shipping_metadata['shipments']);
-        $this->assertSame('fedex-existing', $order->shipping_metadata['shipments'][0]['shipment_id']);
+        $this->assertSame('TN0481290377', $order->shipping_metadata['shipments'][0]['shipment_id']);
         $gateway->createLabel($order, $this->context(2));
         Http::assertSentCount(5);
         Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/reference/outboundservices')
@@ -474,10 +474,10 @@ class DpdGatewayTest extends TestCase
             $this->assertStringContainsString('account is not configured', $exception->getMessage());
         }
         $context = $this->context();
-        $context['parcels'][0]['carrier'] = 'fedex';
+        $context['parcels'][0]['carrier'] = 'tuffnells';
         try {
             app(DpdGateway::class)->createLabel($order, $context);
-            $this->fail('FedEx parcels must not be sent to DPD.');
+            $this->fail('Tuffnells parcels must not be sent to DPD.');
         } catch (RuntimeException $exception) {
             $this->assertStringContainsString('not eligible', $exception->getMessage());
         }

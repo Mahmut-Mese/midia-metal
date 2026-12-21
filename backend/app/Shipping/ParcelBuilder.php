@@ -9,6 +9,13 @@ use RuntimeException;
 
 class ParcelBuilder
 {
+    // External dimensions already include guards and padding. The carton has its own tare.
+    private const DIVIDER_CARTON = ['length' => 260.0, 'width' => 15.0, 'height' => 10.0];
+
+    private const DIVIDER_TARE_KG = 2.0;
+
+    private const DIVIDER_CAPACITY = 20;
+
     public function __construct(private CarrierRoutingPolicy $routingPolicy) {}
 
     /**
@@ -83,6 +90,7 @@ class ParcelBuilder
     {
         $units = [];
         $freightItems = [];
+        $dividerGroups = [];
 
         foreach ($lines as $line) {
             $product = $line['product'];
@@ -92,13 +100,22 @@ class ParcelBuilder
                 $this->applyPackagingAllowance($this->createDraftParcel($profile)),
                 $profile['shipping_class'],
             );
-            if ($profile['carrier'] === 'palletways' && ! $profile['complete_measurements']) {
-                throw new ShippingQuoteException('shipping_measurements_missing', 'The weight and dimensions for "'.$product->name.'" need to be confirmed before pallet delivery can be priced. Please contact us for a delivery quote.', 'palletways');
-            }
-            if ($profile['carrier'] === 'fedex' && ! $profile['complete_measurements']) {
-                throw new ShippingQuoteException('shipping_measurements_missing', 'The weight and dimensions for "'.$product->name.'" need to be confirmed before FedEx delivery can be priced. Please contact us for a delivery quote.', 'fedex');
+            if (! $profile['complete_measurements'] && in_array($profile['carrier'], ['tuffnells', 'palletways'], true)) {
+                $delivery = $profile['carrier'] === 'tuffnells' ? 'Tuffnells' : 'pallet';
+                throw new ShippingQuoteException('shipping_measurements_missing', 'The weight and dimensions for "'.$product->name.'" need to be confirmed before '.$delivery.' delivery can be priced. Please contact us for a delivery quote.', $profile['carrier']);
             }
             $profile['shipping_class'] = $profile['carrier'] === 'palletways' ? 'freight' : 'standard';
+
+            // A catalogue import can postdate the migration that marked existing divider bars.
+            if (($product->is_divider_bar || $product->slug === 'divide-bar-srBX')
+                && $profile['carrier'] === 'tuffnells' && $profile['length_cm'] === 250.0
+                && $profile['width_cm'] <= 3.5 && $profile['height_cm'] <= 1.0) {
+                $key = implode(':', [$product->id, $profile['weight_kg'], (int) $profile['ships_separately']]);
+                $dividerGroups[$key] ??= ['profile' => $profile, 'quantity' => 0];
+                $dividerGroups[$key]['quantity'] += $line['quantity'];
+
+                continue;
+            }
 
             for ($i = 0; $i < $line['quantity']; $i++) {
                 $units[] = $profile;
@@ -112,7 +129,7 @@ class ParcelBuilder
             }
         }
 
-        if (count($units) === 0 && count($freightItems) === 0) {
+        if ($units === [] && $dividerGroups === []) {
             throw new ShippingQuoteException('shipping_basket_empty', 'Your basket has no items available for delivery. Please review your basket.');
         }
 
@@ -167,7 +184,15 @@ class ParcelBuilder
             }
         }
 
-        $parcels = collect($draftParcels)
+        // Dedicated cartons already include packaging and cannot share space with other goods.
+        $packed = array_map($this->applyPackagingAllowance(...), $draftParcels);
+        foreach ($dividerGroups as $group) {
+            foreach ($this->dividerCartons($group['profile'], $group['quantity']) as $carton) {
+                $packed[] = $carton;
+            }
+        }
+
+        $parcels = collect($packed)
             ->values()
             ->map(fn (array $parcel, int $index) => $this->finalizeParcel($parcel, $index + 1))
             ->all();
@@ -188,6 +213,33 @@ class ParcelBuilder
             'parcel_summary' => $summary,
             'freight_plan' => $freightPlan,
         ];
+    }
+
+    /** Balance the smallest possible number of cartons, e.g. 50 bars become 17, 17, 16. */
+    private function dividerCartons(array $profile, int $quantity): iterable
+    {
+        $capacity = $profile['ships_separately'] ? 1 : self::DIVIDER_CAPACITY;
+        $count = (int) ceil($quantity / $capacity);
+        if ($count > TuffnellsGateway::MAX_PARCELS
+            || $quantity * $profile['weight_kg'] + $count * self::DIVIDER_TARE_KG > TuffnellsGateway::MAX_WEIGHT_KG) {
+            throw new ShippingQuoteException('tuffnells_consignment_limit', 'This quantity needs a separate delivery quote. Please contact us.', 'tuffnells');
+        }
+
+        for ($i = 0; $i < $count; $i++) {
+            $load = intdiv($quantity, $count) + (int) ($i < $quantity % $count);
+            $carton = self::DIVIDER_CARTON + [
+                'weight' => round($profile['weight_kg'] * $load + self::DIVIDER_TARE_KG, 3),
+                'units' => array_fill(0, $load, $profile),
+                'carrier' => $profile['carrier'],
+                'shipping_class' => $profile['shipping_class'],
+                'ships_separately' => $profile['ships_separately'],
+            ];
+            if (! $this->routingPolicy->accepts('tuffnells', $carton)) {
+                throw new ShippingQuoteException('tuffnells_measurements_invalid', 'This packed divider bar order needs a separate delivery quote. Please contact us.', 'tuffnells');
+            }
+
+            yield $carton;
+        }
     }
 
     /**
@@ -325,8 +377,6 @@ class ParcelBuilder
      */
     private function finalizeParcel(array $parcel, int $index): array
     {
-        $parcel = $this->applyPackagingAllowance($parcel);
-
         $itemBreakdown = collect($parcel['units'])
             ->groupBy('product_id')
             ->map(function ($units) {

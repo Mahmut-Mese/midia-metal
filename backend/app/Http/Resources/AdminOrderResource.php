@@ -8,6 +8,8 @@ use App\Shipping\DpdSandboxLabels;
 use App\Shipping\PalletwaysCancellation;
 use App\Shipping\PalletwaysDraft;
 use App\Shipping\PalletwaysGateway;
+use App\Shipping\TuffnellsBooking;
+use App\Shipping\TuffnellsGateway;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -41,6 +43,10 @@ class AdminOrderResource extends JsonResource
         $cancellation = PalletwaysCancellation::forOrder($order);
 
         return array_merge($order->toArray(), [
+            'tuffnells_booking' => TuffnellsBooking::adminDetails($order),
+            'can_book_tuffnells' => isset($meta['selected_delivery_option']['carrier_options']['tuffnells'])
+                && (TuffnellsBooking::enabled() || (config('services.shipping.mock') && app()->environment('local', 'testing')))
+                && TuffnellsGateway::canBook($order),
             'palletways_cancellation' => $cancellation,
             'palletways_draft_deleted' => ! $cancellation && empty($meta['palletways_booking'])
                 && empty($meta['booking_attempts']['palletways'])

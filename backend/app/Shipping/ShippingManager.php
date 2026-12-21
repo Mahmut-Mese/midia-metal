@@ -82,6 +82,19 @@ class ShippingManager
         });
     }
 
+    /** Attach a carrier-paid consignment without issuing a fresh booking for any order line. */
+    public function confirmTuffnells(Order $order, ?string $trackingNumber): Order
+    {
+        return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order, $trackingNumber) {
+            $gateway = $this->gateway();
+            if (! $gateway instanceof DirectCarrierGateway || $order->refresh()->isClickAndCollect()) {
+                throw new \RuntimeException('This order cannot be linked to a Tuffnells consignment.');
+            }
+
+            return $this->persist($order, $gateway->confirmTuffnells($order, $trackingNumber));
+        });
+    }
+
     /**
      * Request carrier cancellation. This does not refund the customer's payment.
      */
@@ -137,6 +150,7 @@ class ShippingManager
     public static function checkoutAddress(array $data): array
     {
         return [
+            'residential' => blank($data['shipping_company_name'] ?? null),
             'street1' => $data['shipping_address_line1'] ?? '',
             'street2' => $data['shipping_address_line2'] ?? '',
             'city' => $data['shipping_city'] ?? '',

@@ -78,6 +78,6 @@ class MockCarrierGateway implements ShippingGateway
 
     private function name(): string
     {
-        return ['dpd' => 'DPD', 'palletways' => 'Palletways', 'fedex' => 'FedEx'][$this->carrier];
+        return ['dpd' => 'DPD', 'palletways' => 'Palletways', 'tuffnells' => 'Tuffnells'][$this->carrier];
     }
 }

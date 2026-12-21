@@ -2,7 +2,7 @@ import { Download, ExternalLink } from "lucide-react";
 import type { CarrierShipment } from "@/types/order";
 import { getResolvedApiUrl } from "@/lib/api";
 
-const carrierNames: Record<string, string> = { dpd: "DPD", palletways: "Palletways", fedex: "FedEx" };
+const carrierNames: Record<string, string> = { dpd: "DPD", palletways: "Palletways", tuffnells: "Tuffnells" };
 
 export function carrierDisplayName(carrier?: string) {
   return carrier && (carrierNames[carrier.toLowerCase()] || carrier);

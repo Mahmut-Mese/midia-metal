@@ -24,7 +24,7 @@ test('admin edits variant measurements without a product shipping panel and a mi
   const divider = await createProduct('Carrier regression divider bar', { shipping_length_cm: 80 });
   const standard = await createProduct('Carrier regression small item', {});
   const oversized = await createProduct('Carrier regression large item', {
-    shipping_weight_kg: 50, shipping_length_cm: 130, shipping_width_cm: 80, shipping_height_cm: 80,
+    shipping_class: 'freight', shipping_weight_kg: 50, shipping_length_cm: 130, shipping_width_cm: 80, shipping_height_cm: 80,
   });
 
   await page.goto('/admin/products');
@@ -88,9 +88,9 @@ test('admin edits variant measurements without a product shipping panel and a mi
   const { options } = await optionsResponse.json();
   expect(options).toHaveLength(1);
   expect(options[0].mode).toBe('mock');
-  expect(Object.keys(options[0].carrier_options).sort()).toEqual(['dpd', 'fedex', 'palletways']);
-  expect(options[0].carrier_options.fedex.parcels[0].ships_separately).toBe(true);
-  for (const [carrier, product] of [['fedex', divider], ['dpd', standard], ['palletways', oversized]] as const) {
+  expect(Object.keys(options[0].carrier_options).sort()).toEqual(['dpd', 'palletways', 'tuffnells']);
+  expect(options[0].carrier_options.tuffnells.parcels[0].ships_separately).toBe(true);
+  for (const [carrier, product] of [['tuffnells', divider], ['dpd', standard], ['palletways', oversized]] as const) {
     const carrierParcels = options[0].carrier_options[carrier].parcels;
     expect(carrierParcels).toHaveLength(1);
     expect(carrierParcels[0].carrier).toBe(carrier);

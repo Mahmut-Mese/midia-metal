@@ -124,7 +124,9 @@ class CheckoutCalculator
                         'shipping_option_token' => ['Your basket or shipping details have changed. Please request a new delivery quote.'],
                     ]);
                 }
-                if (! hash_equals($selectedShippingOption['address_signature'] ?? '', ShippingManager::addressSignature($shippingAddress))) {
+                $residential = $selectedShippingOption['carrier_options']['tuffnells']['residential'] ?? null;
+                if (($residential !== null && $residential !== ($shippingAddress['residential'] ?? true))
+                    || ! hash_equals($selectedShippingOption['address_signature'] ?? '', ShippingManager::addressSignature($shippingAddress))) {
                     throw ValidationException::withMessages([
                         'shipping_option_token' => ['Your delivery address has changed. Please request a new delivery quote.'],
                     ]);

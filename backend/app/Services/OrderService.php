@@ -11,6 +11,7 @@ use App\Models\Product;
 use App\Models\SiteSetting;
 use App\Shipping\PalletwaysDeliveryDetails;
 use App\Shipping\ShippingManager;
+use App\Shipping\TuffnellsGateway;
 use App\Support\CheckoutCalculator;
 use App\Support\ProductVariantResolver;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -93,6 +94,8 @@ class OrderService
             }
             if (isset($totals['shipping_option']['carrier_options']['palletways'])) {
                 validator($validated, PalletwaysDeliveryDetails::checkoutRules())->validate();
+            } elseif (isset($totals['shipping_option']['carrier_options']['tuffnells'])) {
+                validator($validated, TuffnellsGateway::checkoutRules())->validate();
             }
             $paymentStatus = 'pending';
             $receiptUrl = null;

@@ -18,7 +18,7 @@ class CarrierRoutingPolicy
 
         $longest = max($parcel['length'] ?? 0, $parcel['width'] ?? 0, $parcel['height'] ?? 0);
         if ($longest > $this->limits('dpd')['max_length_cm']) {
-            return $this->accepts('fedex', $parcel) ? 'fedex' : 'palletways';
+            return $this->accepts('tuffnells', $parcel) ? 'tuffnells' : 'palletways';
         }
 
         return $this->accepts('dpd', $parcel) ? 'dpd' : 'palletways';
@@ -28,7 +28,7 @@ class CarrierRoutingPolicy
     {
         $defaults = match ($carrier) {
             'dpd' => ['max_weight_kg' => 30, 'max_dimensions_cm' => [100, 70, 60]],
-            'fedex' => ['max_weight_kg' => 68, 'max_length_cm' => 274, 'max_length_plus_girth_cm' => 330],
+            'tuffnells' => ['max_weight_kg' => 150, 'max_dimensions_cm' => [650, 300, 300]],
             default => [],
         };
         $limits = array_replace($defaults, (array) config('services.shipping.carriers.'.$carrier.'.limits', []));
@@ -64,6 +64,9 @@ class CarrierRoutingPolicy
 
     public function accepts(string $carrier, array $parcel): bool
     {
+        if (! in_array($carrier, ['dpd', 'tuffnells', 'palletways'], true)) {
+            return false;
+        }
         $limits = $this->limits($carrier);
         $dimensions = [(float) ($parcel['length'] ?? 0), (float) ($parcel['width'] ?? 0), (float) ($parcel['height'] ?? 0)];
         $weight = (float) ($parcel['weight'] ?? 0);
@@ -71,8 +74,8 @@ class CarrierRoutingPolicy
             return false;
         }
 
-        if ($carrier === 'fedex') {
-            // Both FedEx rates and labels use whole centimetres and weights up to three decimals.
+        if ($carrier === 'tuffnells') {
+            // Use the same precision as the quote and consignment requests.
             $dimensions = array_map('ceil', $dimensions);
             $weight = ceil($weight * 1000) / 1000;
         }

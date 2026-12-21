@@ -1,6 +1,6 @@
 import { test, expect, API_BASE, seededAdmin } from './support/fixtures';
 
-test('admin separates FedEx cancellation from manual carriers and retrieves Palletways labels', async ({ page }) => {
+test('admin separates Tuffnells cancellation from manual carriers and retrieves Palletways labels', async ({ page }) => {
   // UI contract test: order and carrier responses are fixtures. No real shipment
   // or cancellation is created; HTTP integration is covered by backend tests.
   const adminApi = API_BASE.replace(/\/v1$/, '/admin');
@@ -10,11 +10,11 @@ test('admin separates FedEx cancellation from manual carriers and retrieves Pall
     id: 987654, order_number: 'CARRIER-UI-TEST', customer_name: 'Carrier UI Test', customer_email: 'qa@example.com',
     created_at: '2026-12-04T10:00:00Z', status: 'processing', payment_status: 'paid',
     total: 130, subtotal: 10, shipping_cost: 120, discount_amount: 0, tax_amount: 0, items: [],
-    shipping_provider: 'direct_carriers', shipping_carrier: 'DPD + Palletways + FedEx', shipping_status: 'pre_transit',
+    shipping_provider: 'direct_carriers', shipping_carrier: 'DPD + Palletways + Tuffnells', shipping_status: 'pre_transit',
     shipping_metadata: { mode: 'live', shipments: [
       { provider: 'dpd', carrier: 'DPD', shipment_id: 'dpd-1', tracking_number: 'DPD-TEST', status: 'pre_transit' },
       { provider: 'palletways', carrier: 'Palletways', shipment_id: '123456789', tracking_number: '3000000001', status: 'in_transit', tracking_detail: 'Arrived at depot' },
-      { provider: 'fedex', carrier: 'FedEx', shipment_id: 'fedex-1', tracking_number: 'FEDEX-TEST', status: 'pre_transit' },
+      { provider: 'tuffnells', carrier: 'Tuffnells', shipment_id: 'tuffnells-1', tracking_number: 'TN0481290377', status: 'pre_transit' },
     ] as Record<string, unknown>[] },
   };
   let cancellations = 0;
@@ -26,7 +26,7 @@ test('admin separates FedEx cancellation from manual carriers and retrieves Pall
       await route.fulfill({ json: order });
     } else if (url.pathname.endsWith('/shipping/void')) {
       expect(route.request().method()).toBe('POST');
-      expect(route.request().postDataJSON()).toEqual({ carrier: 'fedex' });
+      expect(route.request().postDataJSON()).toEqual({ carrier: 'tuffnells' });
       cancellations++;
       order.shipping_metadata.shipments[2].status = 'voided';
       await route.fulfill({ json: order });
@@ -55,12 +55,12 @@ test('admin separates FedEx cancellation from manual carriers and retrieves Pall
   await expect(page.getByText('To cancel, contact your Palletways depot with this consignment number.')).toBeVisible();
   await expect(page.getByText('Carrier update: Arrived at depot')).toBeVisible();
   page.once('dialog', async dialog => {
-    expect(dialog.message()).toContain('FedEx shipments');
+    expect(dialog.message()).toContain('Tuffnells booking');
     expect(dialog.message()).not.toContain('request a refund');
     await dialog.accept();
   });
-  await page.getByRole('button', { name: 'Cancel FedEx shipments', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Cancel FedEx shipments', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Cancel Tuffnells booking', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Cancel Tuffnells booking', exact: true })).toHaveCount(0);
   await expect(page.getByRole('article', { name: 'Parcel 3', exact: true }).getByText('Status: Cancelled', { exact: true })).toBeVisible();
   expect(cancellations).toBe(1);
   expect(order.shipping_metadata.shipments[0].status).toBe('pre_transit');

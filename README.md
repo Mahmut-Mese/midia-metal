@@ -14,7 +14,7 @@ Commercial kitchen equipment, ventilation systems, and stainless steel products 
 | Payments | Stripe (Elements + PaymentIntents) |
 | Admin | React SPA (React Router) mounted via Astro catch-all route |
 
-Shipping uses DPD, Palletways and FedEx routing. See [carrier API configuration and current activation requirements](docs/carrier-api-integration.md) before enabling live delivery.
+Shipping routes standard parcels to DPD, eligible long parcels such as divider bars to [Tuffnells](docs/tuffnells.md), and pallets to Palletways. Review [carrier configuration and activation](docs/carrier-api-integration.md) before enabling live delivery. Tuffnells pricing and booking are off by default.
 
 ## Prerequisites
 

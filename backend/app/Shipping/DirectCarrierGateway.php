@@ -9,6 +9,8 @@ use RuntimeException;
 /** Combines prices and fulfilment without sending one carrier another's goods. */
 class DirectCarrierGateway implements ShippingGateway
 {
+    private const CARRIERS = ['dpd' => 'DPD', 'tuffnells' => 'Tuffnells', 'palletways' => 'Palletways'];
+
     public function provider(): string
     {
         return 'direct_carriers';
@@ -22,8 +24,10 @@ class DirectCarrierGateway implements ShippingGateway
         if ($this->isMock()) {
             return true;
         }
-        $fedex = $option['carrier_options']['fedex'] ?? null;
-        if ($fedex !== null && ($fedex['tax_basis'] ?? null) !== FedExGateway::TAX_BASIS) {
+        $tuffnells = $option['carrier_options']['tuffnells'] ?? null;
+        if ($tuffnells !== null && (! config('services.shipping.carriers.tuffnells.enabled')
+            || ($tuffnells['tax_basis'] ?? null) !== TuffnellsGateway::TAX_BASIS
+            || ($tuffnells['collection_option'] ?? null) !== config('services.shipping.carriers.tuffnells.collection_option'))) {
             return false;
         }
         try {
@@ -43,7 +47,10 @@ class DirectCarrierGateway implements ShippingGateway
 
     public function matchesAccountEnvironment(array $option): bool
     {
-        return hash_equals($this->environment(array_keys($option['carrier_options'] ?? [])), $option['environment'] ?? '');
+        $carriers = array_keys($option['carrier_options'] ?? []);
+
+        return $carriers !== [] && ! array_diff($carriers, array_keys(self::CARRIERS))
+            && hash_equals($this->environment($carriers), $option['environment'] ?? '');
     }
 
     public function quote(array $toAddress, array $items = [], array $context = []): array
@@ -59,7 +66,7 @@ class DirectCarrierGateway implements ShippingGateway
                 && is_numeric($option['rate']) && is_finite((float) $option['rate'])
                 && (float) $option['rate'] >= 0 && ($option['currency'] ?? '') === 'GBP'));
             if ($options === []) {
-                $name = ['dpd' => 'DPD', 'fedex' => 'FedEx', 'palletways' => 'Palletways'][$carrier];
+                $name = self::CARRIERS[$carrier];
                 throw new ShippingQuoteException($carrier.'_rates_unavailable', 'No delivery price is available from '.$name.' for this basket and address. Please contact us for a delivery quote.', $carrier);
             }
             usort($options, static fn ($a, $b) => $a['rate'] <=> $b['rate']);
@@ -120,12 +127,26 @@ class DirectCarrierGateway implements ShippingGateway
                 throw new RuntimeException('The selected delivery option is missing a required carrier quote.');
             }
             $attempt = $metadata['booking_attempts'][$carrier] ?? '';
-            if ($attempt === 'complete') {
+            if ($carrier === 'tuffnells' && $attempt === 'price_changed') {
+                throw new TuffnellsPriceChanged($metadata['tuffnells_booking']['new_total_pence'] ?? null);
+            }
+            if ($attempt === 'complete' || ($carrier === 'tuffnells' && $attempt === 'awaiting_payment')) {
                 continue;
             }
             $confirmedBooking = $carrier === 'palletways' ? $this->hasSavedPalletwaysBooking($metadata)
                 : $carrier === 'dpd' && ! empty($metadata['dpd_booking']['shipment_id'])
                     && count(array_filter($metadata['shipments'] ?? [], fn ($shipment) => ($shipment['provider'] ?? '') === $carrier && ! empty($shipment['shipment_id']))) === count($parcels);
+            if ($carrier === 'tuffnells') {
+                $confirmedBooking = TuffnellsBooking::hasTrackingNumber($metadata);
+                if (! $confirmedBooking && ! $this->isMock() && $attempt !== 'pending') {
+                    if (! TuffnellsBooking::enabled()) {
+                        throw new BookingNotCreated('Tuffnells booking is not enabled for this account.');
+                    }
+                    if (! TuffnellsGateway::canBook($order)) {
+                        throw new BookingNotCreated('Tuffnells booking requires a paid, active delivery order.');
+                    }
+                }
+            }
             if ($attempt === 'pending' && ! $confirmedBooking && ! ($carrier === 'dpd' && $recoverTestLabels)) {
                 throw new RuntimeException('A previous '.$carrier.' booking needs reconciliation with the carrier before retrying.');
             }
@@ -143,8 +164,16 @@ class DirectCarrierGateway implements ShippingGateway
         $metadata['mode'] = $this->isMock() ? 'mock' : 'live';
         $metadata['environment'] = $selected['environment'];
         foreach ($groups as $carrier => $parcels) {
-            if (($metadata['booking_attempts'][$carrier] ?? '') === 'complete'
-                && ($carrier !== 'dpd' || ! $this->needsDpdLabel($metadata))) {
+            $attempt = $metadata['booking_attempts'][$carrier] ?? '';
+            if ($carrier === 'tuffnells' && $attempt === 'awaiting_payment') {
+                // A card payment is outstanding. Never create a second payment link.
+                continue;
+            }
+            if ($attempt === 'complete' && ! match ($carrier) {
+                'dpd' => $this->needsDpdLabel($metadata),
+                'tuffnells' => ! $this->isMock() && TuffnellsBooking::needsLabel($metadata),
+                default => false,
+            }) {
                 continue;
             }
             // A refund can arrive during an earlier carrier's request. Check
@@ -165,10 +194,26 @@ class DirectCarrierGateway implements ShippingGateway
             } catch (BookingNotCreated $exception) {
                 $metadata = $order->fresh()->shipping_metadata ?? $metadata;
                 $metadata['booking_attempts'][$carrier] = 'rejected';
+                if ($exception instanceof TuffnellsPriceChanged) {
+                    $metadata['booking_attempts']['tuffnells'] = 'price_changed';
+                    $metadata['tuffnells_booking'] = [
+                        'reference' => $order->order_number, 'state' => 'price_changed',
+                        'new_total_pence' => $exception->newTotalPence,
+                    ];
+                }
                 $order->update(['shipping_metadata' => $metadata]);
                 throw $exception;
             }
             $records = data_get($payload, 'shipping_metadata.shipments', []);
+            if ($carrier === 'tuffnells' && ! $records) {
+                $metadata = $order->refresh()->shipping_metadata;
+                if (($metadata['tuffnells_booking']['state'] ?? null) === 'awaiting_payment') {
+                    $metadata['booking_attempts'][$carrier] = 'awaiting_payment';
+                    $order->update(['shipping_metadata' => $metadata]);
+
+                    continue;
+                }
+            }
             if ($records === []) {
                 throw new RuntimeException('Carrier booking returned no shipment records. Reconcile the booking before retrying.');
             }
@@ -191,6 +236,21 @@ class DirectCarrierGateway implements ShippingGateway
         }
 
         return $this->payload($shipments, $metadata);
+    }
+
+    /** Reconcile an existing carrier booking only. No new consignment, even in a mixed order. */
+    public function confirmTuffnells(Order $order, ?string $trackingNumber): array
+    {
+        $metadata = $order->shipping_metadata ?? [];
+        $selected = $metadata['selected_delivery_option'] ?? [];
+        if ($this->isMock() || ! $this->matchesAccountEnvironment($selected)
+            || ! isset($selected['carrier_options']['tuffnells'])
+            || ($metadata['environment'] ?? null) !== $selected['environment']) {
+            throw new RuntimeException('This order has no matching live Tuffnells quote.');
+        }
+        $updated = app(TuffnellsBooking::class)->reconcile($order, $trackingNumber);
+
+        return $this->payload($updated['shipments'], $updated);
     }
 
     /** A pending POST is recoverable only if the whole consignment was acknowledged. */
@@ -267,7 +327,7 @@ class DirectCarrierGateway implements ShippingGateway
         return match ($carrier) {
             'dpd' => app(DpdGateway::class),
             'palletways' => app(PalletwaysGateway::class),
-            'fedex' => app(FedExGateway::class),
+            'tuffnells' => app(TuffnellsGateway::class),
             default => throw new RuntimeException('Unsupported carrier.'),
         };
     }
@@ -295,7 +355,7 @@ class DirectCarrierGateway implements ShippingGateway
         $groups = [];
         foreach ($parcels as $parcel) {
             $carrier = $parcel['carrier'] ?? '';
-            if (! in_array($carrier, ['dpd', 'palletways', 'fedex'], true)) {
+            if (! isset(self::CARRIERS[$carrier])) {
                 throw new RuntimeException('A parcel has no valid carrier assignment. Obtain a new quote.');
             }
             $groups[$carrier][] = $parcel;
@@ -332,7 +392,7 @@ class DirectCarrierGateway implements ShippingGateway
             throw new RuntimeException('No carrier shipments are available.');
         }
         foreach ($shipments as $shipment) {
-            if (! in_array($shipment['provider'] ?? '', ['dpd', 'fedex', 'palletways'], true)) {
+            if (! isset(self::CARRIERS[$shipment['provider'] ?? ''])) {
                 throw new RuntimeException('This shipment belongs to a retired or unsupported integration.');
             }
         }
@@ -343,7 +403,7 @@ class DirectCarrierGateway implements ShippingGateway
             }
             $carriers = [$onlyCarrier];
         }
-        // Preflight every group before a mixed cancellation can affect FedEx.
+        // Preflight every group before a mixed cancellation can affect Tuffnells.
         if ($action === 'voidShipment' && ! $this->isMock()) {
             foreach ($carriers as $carrier) {
                 $active = array_filter($shipments, fn ($record) => $record['provider'] === $carrier && ($record['status'] ?? '') !== 'voided');
@@ -376,6 +436,11 @@ class DirectCarrierGateway implements ShippingGateway
                 $shipments = array_merge(array_values(array_filter($shipments, fn ($record) => ($record['provider'] ?? '') !== $carrier)), $records);
             }
             $metadata['shipments'] = $shipments;
+            if ($carrier === 'tuffnells' && isset($metadata['tuffnells_booking'])
+                && collect($records)->every(fn ($record) => ($record['status'] ?? '') === 'voided')) {
+                $metadata['tuffnells_booking']['state'] = 'voided';
+                unset($metadata['tuffnells_booking']['checkout_url']);
+            }
             if ($action === 'retrieveLabels' && $pendingPalletways) {
                 $metadata['booking_attempts']['palletways'] = 'complete';
             }
@@ -397,11 +462,12 @@ class DirectCarrierGateway implements ShippingGateway
 
     private function payload(array $shipments, array $metadata): array
     {
-        $primary = $shipments[0];
+        $primary = $shipments[0] ?? [];
         $statuses = array_column($shipments, 'status');
         // Delivery is complete only when every carrier has delivered its packages.
-        $status = count(array_unique($statuses)) === 1 ? $statuses[0] : 'in_transit';
-        if (array_intersect($statuses, ['failure', 'unknown', 'return_to_sender'])) {
+        $status = $statuses === [] ? 'pre_transit' : (count(array_unique($statuses)) === 1 ? $statuses[0] : 'in_transit');
+        if (array_intersect($statuses, ['failure', 'unknown', 'return_to_sender'])
+            || (in_array('voided', $statuses, true) && $status !== 'voided')) {
             $status = 'failure';
         } elseif (in_array('pre_transit', $statuses, true)) {
             $status = 'pre_transit';
@@ -410,14 +476,14 @@ class DirectCarrierGateway implements ShippingGateway
         if (array_diff(array_keys($metadata['selected_delivery_option']['carrier_options'] ?? []), array_unique(array_column($shipments, 'provider')))) {
             $status = 'pre_transit';
         }
-        if (in_array('pending', $metadata['booking_attempts'] ?? [], true)) {
+        if (array_intersect(['pending', 'awaiting_payment', 'price_changed'], $metadata['booking_attempts'] ?? [])) {
             $status = 'pre_transit';
         }
 
         return [
             'shipping_provider' => $this->provider(),
-            'shipping_carrier' => implode(' + ', array_unique(array_column($shipments, 'carrier'))),
-            'shipping_service' => implode(' + ', array_unique(array_column($shipments, 'service'))),
+            'shipping_carrier' => implode(' + ', array_unique(array_column($shipments, 'carrier'))) ?: $metadata['selected_delivery_option']['carrier'],
+            'shipping_service' => implode(' + ', array_unique(array_column($shipments, 'service'))) ?: $metadata['selected_delivery_option']['service'],
             'shipping_status' => $status,
             'shipping_shipment_id' => $primary['shipment_id'] ?? null,
             'tracking_number' => $primary['tracking_number'] ?? null,

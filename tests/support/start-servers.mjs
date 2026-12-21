@@ -32,7 +32,8 @@ const env = {
   SANCTUM_STATEFUL_DOMAINS: '127.0.0.1:4323,127.0.0.1:8013',
   SHIPPING_MOCK: 'true', FRONTEND_DEPLOY_TRIGGER_ENABLED: 'false',
   STRIPE_KEY: '', STRIPE_SECRET: '', STRIPE_WEBHOOK_SECRET: '',
-  GITHUB_ACTIONS_TRIGGER_TOKEN: '', DPD_API_KEY: '', PALLETWAYS_API_KEY: '', FEDEX_CLIENT_ID: '',
+  GITHUB_ACTIONS_TRIGGER_TOKEN: '', DPD_API_KEY: '', PALLETWAYS_API_KEY: '',
+  TUFFNELLS_API_KEY: '', TUFFNELLS_WEBHOOK_SECRET: '', TUFFNELLS_ENABLED: 'false', TUFFNELLS_BOOKING_ENABLED: 'false',
 };
 const php = process.env.PHP_BINARY || 'php';
 const phpPath = execFileSync(php, ['-r', 'echo PHP_BINARY;'], { encoding: 'utf8', windowsHide: true }).trim();

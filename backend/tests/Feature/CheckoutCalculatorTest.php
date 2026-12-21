@@ -318,7 +318,7 @@ class CheckoutCalculatorTest extends TestCase
             'rate' => 130.85,
             'delivery_vat_rate' => 0,
             'carrier_options' => [
-                'fedex' => ['rate' => 124.82, 'vat_rate' => 0],
+                'tuffnells' => ['rate' => 124.82, 'vat_rate' => 0],
                 'dpd' => ['rate' => 6.03, 'vat_rate' => 0],
             ],
         ]);

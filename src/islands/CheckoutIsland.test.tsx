@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import CheckoutIsland from './CheckoutIsland';
+import { apiFetch } from '@/lib/api';
 import { $cart } from '@/stores/cart';
 import { $customer, type Customer } from '@/stores/auth';
 
@@ -50,6 +51,30 @@ it('prefills contact details without reviving business fields from an existing c
   expect(screen.queryByLabelText(/business|VAT/i)).not.toBeInTheDocument();
   expect(screen.getByLabelText('Company name (optional)')).toHaveValue('');
   expect(screen.queryByDisplayValue('Existing Ltd')).not.toBeInTheDocument();
+});
+
+it('refreshes the delivery quote when a business name is added or removed', async () => {
+  sessionStorage.setItem('checkoutForm', JSON.stringify({
+    fulfillmentMethod: 'delivery', shipping_address: '12 Draft Street', shipping_city: 'London', shipping_postcode: 'SW1A 1AA',
+  }));
+  vi.useFakeTimers();
+  try {
+    vi.mocked(apiFetch).mockClear();
+    render(<CheckoutIsland />);
+    const company = screen.getByLabelText('Company name (optional)');
+    const quotes = () => vi.mocked(apiFetch).mock.calls.filter(([url]) => url === '/v1/shipping/options')
+      .map(([, request]) => JSON.parse(String(request?.body)).shipping_company_name);
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(quotes()).toEqual([undefined]);
+    fireEvent.change(company, { target: { value: ' Smith & Co. ' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(quotes()).toEqual([undefined, 'Smith & Co.']);
+    fireEvent.change(company, { target: { value: '' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(quotes()).toEqual([undefined, 'Smith & Co.', undefined]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('restores the delivery company only in the shipping address', async () => {

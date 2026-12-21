@@ -89,9 +89,27 @@ class OrderShippingController extends Controller
         return new AdminOrderResource($updatedOrder);
     }
 
+    public function confirmTuffnells(Request $request, Order $order)
+    {
+        $input = $request->validate([
+            'tracking_number' => ['required_without:find_by_reference', 'string', 'max:50', 'regex:/^TN[A-Z0-9]+$/iD'],
+            'find_by_reference' => ['sometimes', 'accepted', 'prohibits:tracking_number'],
+        ]);
+        try {
+            $number = isset($input['tracking_number']) ? strtoupper($input['tracking_number']) : null;
+            $updated = $this->shippingManager->confirmTuffnells($order, $number);
+        } catch (LockTimeoutException) {
+            return response()->json(['message' => 'Another shipping action is in progress. Please try again shortly.'], 409);
+        } catch (RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+
+        return new AdminOrderResource($updated);
+    }
+
     public function voidShipment(Request $request, Order $order)
     {
-        $validated = $request->validate(['carrier' => 'nullable|string|in:dpd,palletways,fedex']);
+        $validated = $request->validate(['carrier' => 'nullable|string|in:dpd,palletways,tuffnells']);
         if ($order->isClickAndCollect()) {
             return response()->json([
                 'message' => 'Void is not available for click & collect orders.',
@@ -168,7 +186,11 @@ class OrderShippingController extends Controller
                 return response()->json(['message' => 'Shipping label not found'], 404);
             }
         } elseif ($records) {
-            $shipment = collect($records)->first(fn ($record) => ! empty($record['label_path']) || ! empty($record['label_url']));
+            $shipment = collect($records)->first(fn ($record) => ($record['status'] ?? '') !== 'voided'
+                && (! empty($record['label_path']) || ! empty($record['label_url'])));
+        }
+        if (($shipment['status'] ?? '') === 'voided') {
+            return response()->json(['message' => 'Shipping label cancelled'], 404);
         }
         if ($shipment) {
             $path = $shipment['label_path'] ?? '';

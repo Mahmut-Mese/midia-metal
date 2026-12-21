@@ -71,6 +71,7 @@ Route::prefix('v1')->group(function () {
     Route::post('/payment/status', [Api\PaymentController::class, 'status'])->middleware(['customer.cookie', 'throttle:20,1']);
     Route::post('/shipping/options', [Api\ShippingController::class, 'options'])->middleware('throttle:20,1');
     Route::post('/webhooks/stripe', [Api\StripeWebhookController::class, 'handle']);
+    Route::post('/webhooks/tuffnells', Api\TuffnellsWebhookController::class);
     // Testimonials
     Route::get('/testimonials', [Api\TestimonialController::class, 'index']);
     // FAQs
@@ -151,6 +152,7 @@ Route::prefix('admin')->group(function () {
         Route::post('/orders/{order}/shipping/pickup/ready', [Admin\OrderShippingController::class, 'markDpdReady']);
         Route::post('/orders/{order}/shipping/pickup/cancel', [Admin\OrderShippingController::class, 'cancelDpdPickup']);
         Route::post('/orders/{order}/shipping/track', [Admin\OrderShippingController::class, 'refreshTracking']);
+        Route::post('/orders/{order}/shipping/tuffnells/confirm', [Admin\OrderShippingController::class, 'confirmTuffnells']);
         Route::post('/orders/{order}/shipping/void', [Admin\OrderShippingController::class, 'voidShipment']);
         Route::post('/orders/{order}/shipping/palletways/labels', [Admin\OrderShippingController::class, 'retrievePalletwaysLabels']);
         Route::post('/orders/{order}/shipping/palletways/draft', [Admin\OrderShippingController::class, 'managePalletwaysDraft']);

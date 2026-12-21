@@ -13,6 +13,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -23,7 +24,12 @@ class CarrierOperationsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['services.shipping.carriers.palletways.booking_enabled' => true]);
+        config([
+            'services.shipping.carriers.palletways.booking_enabled' => true,
+            'services.shipping.carriers.tuffnells.enabled' => true,
+            'services.shipping.carriers.tuffnells.booking_enabled' => true,
+            'services.shipping.carriers.tuffnells.api_key' => 'fake-account',
+        ]);
         Http::preventStrayRequests();
         Storage::fake('local');
         Storage::fake('public');
@@ -42,7 +48,7 @@ class CarrierOperationsTest extends TestCase
         };
     }
 
-    private function order(array $carriers = ['fedex', 'dpd', 'palletways'], bool $mock = false): Order
+    private function order(array $carriers = ['tuffnells', 'dpd', 'palletways'], bool $mock = false): Order
     {
         config(['services.shipping.mock' => $mock]);
         $parcels = array_map(fn ($carrier, $index) => [
@@ -56,7 +62,7 @@ class CarrierOperationsTest extends TestCase
         return $order->fresh();
     }
 
-    public function test_mixed_cancellation_rejects_manual_carriers_before_any_fedex_cancellation(): void
+    public function test_mixed_cancellation_rejects_manual_carriers_before_any_tuffnells_cancellation(): void
     {
         $order = $this->order();
         $before = $order->shipping_metadata;
@@ -70,19 +76,28 @@ class CarrierOperationsTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_disabled_palletways_blocks_the_first_mixed_booking_before_charging_another_carrier(): void
+    public static function disabledBookingPairs(): array
     {
-        config(['services.shipping.mock' => false, 'services.shipping.carriers.palletways.booking_enabled' => false]);
+        return [
+            'pallet disabled' => ['tuffnells', 'palletways'],
+            'long parcel disabled' => ['dpd', 'tuffnells'],
+        ];
+    }
+
+    #[DataProvider('disabledBookingPairs')]
+    public function test_disabled_carrier_blocks_the_first_mixed_booking_before_charging_another_carrier(string $first, string $disabled): void
+    {
+        config(['services.shipping.mock' => false, "services.shipping.carriers.$disabled.booking_enabled" => false]);
         $router = $this->router();
         $context = ['parcels' => [
-            ['carrier' => 'fedex', 'reference' => 'first', 'weight' => 4],
-            ['carrier' => 'palletways', 'reference' => 'second', 'weight' => 120],
+            ['carrier' => $first, 'reference' => 'first', 'weight' => 4],
+            ['carrier' => $disabled, 'reference' => 'second', 'weight' => 120],
         ]];
         $quote = $router->quote([], [], $context)[0];
         $order = Order::factory()->paid()->create(['shipping_metadata' => ['selected_delivery_option' => $quote]]);
         try {
             $router->createLabel($order, $context);
-            $this->fail('A disabled Palletways account must block the mixed booking.');
+            $this->fail("The disabled $disabled account must block the mixed booking.");
         } catch (BookingNotCreated $exception) {
             $this->assertStringContainsString('not enabled', $exception->getMessage());
         }
@@ -91,17 +106,32 @@ class CarrierOperationsTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_admin_can_cancel_fedex_only_without_changing_dpd_or_palletways(): void
+    public function test_admin_can_cancel_tuffnells_only_without_changing_dpd_or_palletways(): void
     {
         $order = $this->order();
         app()->instance(ShippingGateway::class, $this->router());
         $this->actingAs(AdminUser::factory()->create(), 'sanctum');
-        $response = $this->postJson('/api/admin/orders/'.$order->id.'/shipping/void', ['carrier' => 'fedex'])->assertOk();
+        $response = $this->postJson('/api/admin/orders/'.$order->id.'/shipping/void', ['carrier' => 'tuffnells'])->assertOk();
         $records = collect($response->json('shipping_metadata.shipments'))->keyBy('provider');
-        $this->assertSame('voided', $records['fedex']['status']);
+        $this->assertSame('voided', $records['tuffnells']['status']);
         $this->assertSame('pre_transit', $records['dpd']['status']);
         $this->assertSame('pre_transit', $records['palletways']['status']);
         $this->postJson('/api/admin/orders/'.$order->id.'/shipping/void', ['carrier' => 'unknown'])->assertUnprocessable();
+        Http::assertNothingSent();
+    }
+
+    public function test_a_delivered_parcel_does_not_mark_a_partially_cancelled_order_as_shipped(): void
+    {
+        Mail::fake();
+        $order = $this->order(['dpd', 'tuffnells']);
+        $meta = $order->shipping_metadata;
+        $meta['shipments'][0]['status'] = 'delivered';
+        $order->update(['shipping_metadata' => $meta]);
+        app()->instance(ShippingGateway::class, $this->router());
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $this->postJson('/api/admin/orders/'.$order->id.'/shipping/void', ['carrier' => 'tuffnells'])
+            ->assertOk()->assertJsonPath('shipping_status', 'failure')->assertJsonPath('status', 'processing');
+        Mail::assertNothingOutgoing();
         Http::assertNothingSent();
     }
 
@@ -218,7 +248,7 @@ class CarrierOperationsTest extends TestCase
     {
         $first = $this->order(['dpd'], true);
         $second = $this->order(['palletways'], true);
-        $completed = $this->order(['fedex'], true);
+        $completed = $this->order(['tuffnells'], true);
         $completed->update(['shipping_status' => 'delivered', 'status' => 'delivered']);
         $unbooked = Order::factory()->create(['shipping_provider' => 'direct_carriers', 'shipping_metadata' => []]);
         $this->artisan('shipping:refresh-tracking --limit=1')->expectsOutput('1 refreshed; 0 failed. No bookings created.')->assertExitCode(0);
@@ -321,7 +351,7 @@ class CarrierOperationsTest extends TestCase
     public function test_failed_tracking_does_not_starve_the_next_order(): void
     {
         $failed = $this->order(['dpd'], true);
-        $healthy = $this->order(['fedex'], true);
+        $healthy = $this->order(['tuffnells'], true);
         $metadata = $failed->shipping_metadata;
         $metadata['environment'] = 'old-account';
         $failed->update(['shipping_metadata' => $metadata]);

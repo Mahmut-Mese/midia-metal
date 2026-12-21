@@ -86,6 +86,172 @@ describe('admin shipping and DPD pickup', () => {
   const draftEndpoint = '/admin/orders/1/shipping/palletways/draft';
   const draftCheck = [draftEndpoint, { method: 'POST', body: JSON.stringify({ action: 'check', reference: draft.reference }) }];
   const posts = () => fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST');
+  const pendingTuffnells = {
+    ...pickupOrder(null), status: 'processing', can_book_tuffnells: false,
+    tuffnells_booking: { state: 'awaiting_payment', reference: 'ORDER-1', total_pence: 1284, checkout_url: 'https://checkout.stripe.com/c/pay/cs_test_booking' },
+    shipping_metadata: { mode: 'live', selected_delivery_option: { carrier_options: { tuffnells: {} }, parcel_summary: { parcel_count: 2 } } },
+  };
+  const bookedTuffnells = {
+    ...pendingTuffnells,
+    tuffnells_booking: { state: 'booked', reference: 'ORDER-1', tracking_number: 'TN0481290377' },
+    shipping_metadata: {
+      ...pendingTuffnells.shipping_metadata,
+      shipments: [1, 2].map(n => ({
+        provider: 'tuffnells', status: 'pre_transit', parcel_reference: `parcel-${n}`, shipment_id: 'TN0481290377',
+        tracking_number: 'TN0481290377', label_path: n === 1 ? 'shipping-labels/tuffnells/1.pdf' : null,
+      })),
+    },
+  };
+
+  it('confirms a live collection, then offers payment and links the existing booking without retrying', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const unbooked = { ...pendingTuffnells, can_book_tuffnells: true, tuffnells_booking: null };
+    await open(unbooked);
+    const book = screen.getByRole('button', { name: 'Book delivery' });
+    fireEvent.click(book);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Tuffnells booking including collection'));
+    expect(posts()).toEqual([]);
+    fetchMock.mockResolvedValueOnce(pendingTuffnells).mockResolvedValueOnce(page(pendingTuffnells));
+    fireEvent.click(book);
+    const link = await screen.findByRole('link', { name: 'Pay Tuffnells £12.84' });
+    expect(link).toHaveAttribute('href', pendingTuffnells.tuffnells_booking.checkout_url);
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.queryByRole('button', { name: /Create shipping label|Book delivery|Cancel Tuffnells/ })).toBeNull();
+    const input = screen.getByRole('textbox', { name: /Tuffnells tracking number/ });
+    const attach = screen.getByRole('button', { name: 'Link booking' });
+    fireEvent.change(input, { target: { value: 'wrong' } });
+    expect(attach).toBeDisabled();
+    fireEvent.change(input, { target: { value: ' tn0481290377 ' } });
+    fetchMock.mockResolvedValueOnce(bookedTuffnells).mockResolvedValueOnce(page(bookedTuffnells));
+    fireEvent.click(attach);
+    expect(await screen.findByText(/attach one copy at each end/)).toBeVisible();
+    expect(screen.queryByRole('link', { name: /Pay Tuffnells/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Create shipping label|Book delivery/ })).toBeNull();
+    expect(screen.getAllByRole('link', { name: 'Download Tuffnells label' })).toHaveLength(1);
+    expect(posts()).toEqual([
+      ['/admin/orders/1/shipping/label', { method: 'POST', body: undefined }],
+      ['/admin/orders/1/shipping/tuffnells/confirm', { method: 'POST', body: '{"tracking_number":"TN0481290377"}' }],
+    ]);
+  });
+
+  it('searches for an uncertain booking without resubmitting it or requesting a payment', async () => {
+    const needsReview = { ...pendingTuffnells, tuffnells_booking: { ...pendingTuffnells.tuffnells_booking, state: 'needs_review' } };
+    await open(needsReview);
+    expect(screen.queryByRole('button', { name: /Create shipping label|Book delivery/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Pay Tuffnells/ })).toBeNull();
+    fetchMock.mockResolvedValueOnce(bookedTuffnells).mockResolvedValueOnce(page(bookedTuffnells));
+    fireEvent.click(screen.getByRole('button', { name: 'Find and link booking' }));
+    expect(await screen.findByRole('button', { name: 'Download shipping label' })).toBeVisible();
+    expect(posts()).toEqual([
+      ['/admin/orders/1/shipping/tuffnells/confirm', { method: 'POST', body: '{"find_by_reference":true}' }],
+    ]);
+  });
+
+  it('keeps an unmatched payment pending and never creates a second booking', async () => {
+    const failure = vi.spyOn(toast, 'error').mockReturnValue(1);
+    await open(pendingTuffnells);
+    fetchMock.mockRejectedValueOnce(new Error('No matching Tuffnells consignment found yet.')).mockResolvedValueOnce(pendingTuffnells);
+    fireEvent.click(screen.getByRole('button', { name: 'Find and link booking' }));
+    await waitFor(() => expect(failure).toHaveBeenCalledWith('No matching Tuffnells consignment found yet.'));
+    expect(await screen.findByRole('link', { name: /Pay Tuffnells/ })).toHaveAttribute('href', pendingTuffnells.tuffnells_booking.checkout_url);
+    expect(screen.queryByRole('button', { name: /Book delivery|Create shipping label/ })).toBeNull();
+    expect(posts()).toEqual([
+      ['/admin/orders/1/shipping/tuffnells/confirm', { method: 'POST', body: '{"find_by_reference":true}' }],
+    ]);
+  });
+
+  it.each([1582, undefined])('requires manual acceptance of a new price (%s) before linking, with no retry or old payment link', async new_total_pence => {
+    const changed = { ...pendingTuffnells, tuffnells_booking: { ...pendingTuffnells.tuffnells_booking, state: 'price_changed', new_total_pence } };
+    await open(changed);
+    expect(screen.getByRole('heading', { name: 'Tuffnells price changed' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Find and link booking' })).toBeNull();
+    const notice = screen.getByText(/book manually in your Tuffnells account with the same order reference/);
+    expect(notice).toHaveTextContent(new_total_pence ? 'Review the new price of £15.82 (originally £12.84)' : 'Review the new price (originally £12.84)');
+    expect(screen.queryByRole('button', { name: /Create shipping label|Book delivery/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Pay Tuffnells/ })).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: /Tuffnells tracking number/ }), { target: { value: 'TN0481290377' } });
+    fetchMock.mockResolvedValueOnce(bookedTuffnells).mockResolvedValueOnce(page(bookedTuffnells));
+    fireEvent.click(screen.getByRole('button', { name: 'Link booking' }));
+    expect(await screen.findByRole('link', { name: 'Download Tuffnells label' })).toBeVisible();
+    expect(posts()).toEqual([
+      ['/admin/orders/1/shipping/tuffnells/confirm', { method: 'POST', body: '{"tracking_number":"TN0481290377"}' }],
+    ]);
+  });
+
+  it('prevents payment and dispatch for a refunded order', async () => {
+    await open({ ...pendingTuffnells, payment_status: 'refunded', status: 'cancelled' });
+    expect(screen.queryByRole('link', { name: /Pay Tuffnells/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Link booking|Create shipping label|Book delivery/ })).toBeNull();
+    expect(posts()).toEqual([]);
+  });
+
+  it.each(['http://checkout.stripe.com/c/pay/123', 'https://checkout.stripe.com.attacker.invalid/c/pay/123', 'https://other@checkout.stripe.com/c/pay/123', 'javascript:alert(1)'])(
+    'rejects an invalid carrier payment link %s and offers manual reconciliation', async checkout_url => {
+      const invalid = { ...pendingTuffnells, tuffnells_booking: { ...pendingTuffnells.tuffnells_booking, checkout_url } };
+      await open(invalid);
+      expect(screen.queryByRole('link', { name: /Pay Tuffnells/ })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Link booking' })).toBeVisible();
+      expect(screen.queryByRole('button', { name: /Create shipping label|Book delivery/ })).toBeNull();
+      expect(posts()).toEqual([]);
+    },
+  );
+
+  it.each([false, true])('recovers missing labels without repeating the booking (stale path: %s)', async stalePath => {
+    const missing = {
+      ...bookedTuffnells,
+      tuffnells_booking: { ...bookedTuffnells.tuffnells_booking, needs_label: true },
+      shipping_metadata: stalePath ? bookedTuffnells.shipping_metadata
+        : { ...bookedTuffnells.shipping_metadata, shipments: bookedTuffnells.shipping_metadata.shipments.map(s => ({ ...s, label_path: null })) },
+    };
+    await open(missing, missing);
+    const retrieve = screen.getByRole('button', { name: 'Retrieve Tuffnells labels' });
+    expect(screen.queryByRole('button', { name: 'Download shipping label' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Download Tuffnells label' })).toBeNull();
+    await waitFor(() => expect(retrieve).toBeEnabled());
+    const confirm = vi.spyOn(window, 'confirm');
+    fetchMock.mockResolvedValueOnce(bookedTuffnells).mockResolvedValueOnce(bookedTuffnells).mockResolvedValueOnce(page(bookedTuffnells));
+    fireEvent.click(retrieve);
+    expect(await screen.findByRole('button', { name: 'Download shipping label' })).toBeVisible();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(posts().filter(([url]) => url.endsWith('/shipping/label'))).toHaveLength(1);
+  });
+
+  it('does not offer to book or print labels after Tuffnells has collected the parcels', async () => {
+    const collected = {
+      ...bookedTuffnells, tuffnells_booking: { ...bookedTuffnells.tuffnells_booking, needs_label: false },
+      shipping_metadata: { ...bookedTuffnells.shipping_metadata, shipments: bookedTuffnells.shipping_metadata.shipments.map(s => ({ ...s, status: 'in_transit', label_path: null })) },
+    };
+    await open(collected, collected);
+    expect(screen.queryByRole('button', { name: /Create shipping label|Book delivery|Retrieve Tuffnells labels|Cancel Tuffnells booking/ })).toBeNull();
+    expect(posts()).toEqual([['/admin/orders/1/shipping/track', { method: 'POST' }]]);
+  });
+
+  it('blocks a new booking when Tuffnells has not been enabled', async () => {
+    const unbooked = { ...pendingTuffnells, tuffnells_booking: null };
+    await open(unbooked);
+    expect(screen.getByText('Tuffnells booking is disabled for this account.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Create shipping label|Book delivery/ })).toBeNull();
+    expect(posts()).toEqual([]);
+  });
+
+  it('only cancels Tuffnells after confirmation and does not rebook voided parcels', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await open(bookedTuffnells, bookedTuffnells);
+    const cancel = screen.getByRole('button', { name: 'Cancel Tuffnells booking' });
+    await waitFor(() => expect(cancel).toBeEnabled());
+    fireEvent.click(cancel);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("customer's payment stay unchanged"));
+    expect(posts()).toHaveLength(1); // Initial tracking only.
+    const cancelled = {
+      ...bookedTuffnells, tuffnells_booking: { ...bookedTuffnells.tuffnells_booking, state: 'voided' },
+      shipping_metadata: { ...bookedTuffnells.shipping_metadata, shipments: bookedTuffnells.shipping_metadata.shipments.map(s => ({ ...s, status: 'voided' })) },
+    };
+    fetchMock.mockResolvedValueOnce(cancelled).mockResolvedValueOnce(page(cancelled));
+    fireEvent.click(cancel);
+    await waitFor(() => expect(cancel).not.toBeInTheDocument());
+    expect(posts()[1]).toEqual(['/admin/orders/1/shipping/void', { method: 'POST', body: '{"carrier":"tuffnells"}' }]);
+    expect(screen.queryByRole('button', { name: /Download shipping label|Create shipping label|Book delivery/ })).toBeNull();
+  });
   const outstanding = {
     ...cancelledOrder, palletways_draft: { ...draft, delete_verification: 'outstanding', can_delete: true, delete_version: 1 },
   };
@@ -245,7 +411,7 @@ describe('admin shipping and DPD pickup', () => {
     expect(shipping.getByText('DPD123')).toBeVisible();
     expect(shipping.queryByRole('textbox')).toBeNull();
     expect(shipping.queryByRole('button', { name: /refresh/i })).toBeNull();
-    expect(shipping.queryByText(/FedEx/)).toBeNull();
+    expect(shipping.queryByText(/Tuffnells/)).toBeNull();
     expect(shipping.getByText('Pickup reference: COLL-1')).toBeVisible();
     const cancelled = { ...tracked, dpd_pickup: { status: 'cancelled' as const, reference: 'COLL-1' } };
     fetchMock.mockResolvedValueOnce(tracked).mockResolvedValueOnce(cancelled).mockResolvedValueOnce(page(cancelled));
@@ -527,13 +693,13 @@ describe('admin shipping and DPD pickup', () => {
   it('keeps the other carrier’s label and tracking available alongside one shared DPD test document', async () => {
     const record = {
       ...pickupOrder(null), shipping_metadata: { shipments: [
-        { provider: 'fedex', shipment_id: 'other', label_path: 'shipping-labels/fedex/1.pdf' },
+        { provider: 'tuffnells', shipment_id: 'other', label_path: 'shipping-labels/tuffnells/1.pdf' },
         ...testParcels,
       ] },
     };
     await open(record, record);
     const shipping = within(screen.getByRole('region', { name: 'Shipping' }));
-    expect(shipping.getByRole('link', { name: 'Download FedEx label' })).toHaveAttribute('href', '/api/admin/orders/1/shipping/label/download?shipment=0');
+    expect(shipping.getByRole('link', { name: 'Download Tuffnells label' })).toHaveAttribute('href', '/api/admin/orders/1/shipping/label/download?shipment=0');
     expect(shipping.queryByRole('link', { name: /Download DPD/ })).toBeNull();
     expectLabelDownload('/api/admin/orders/1/shipping/label/download?shipment=1', 'Download DPD test labels');
     expect(posts()).toEqual([['/admin/orders/1/shipping/track', { method: 'POST' }]]);

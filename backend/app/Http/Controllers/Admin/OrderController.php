@@ -138,6 +138,11 @@ class OrderController extends Controller
             if (PalletwaysCancellation::forOrder($order)['required'] ?? false) {
                 return response()->json(['message' => 'Resolve the Palletways cancellation before deleting this order.'], 409);
             }
+            if (data_get($order->shipping_metadata, 'tuffnells_booking.state') === 'booked'
+                && collect($order->shipping_metadata['shipments'] ?? [])->where('provider', 'tuffnells')
+                    ->contains(fn ($parcel) => in_array($parcel['status'] ?? '', ['pre_transit', 'in_transit', 'out_for_delivery', 'on_hold'], true))) {
+                return response()->json(['message' => 'Resolve the active Tuffnells consignment before deleting this order.'], 409);
+            }
             $entry = $order->dpdPickupOrder()->lockForUpdate()->first();
             $pastDelivery = $entry?->status === 'booked' && $order->status === 'delivered'
                 && $entry->pickup?->collection_date !== null

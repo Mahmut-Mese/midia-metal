@@ -100,7 +100,7 @@ class DirectCarrierShippingTest extends TestCase
         $this->assertSame('direct_carriers', $quote['provider']);
         $this->assertSame('mock', $quote['mode']);
         $this->assertSame(120, $quote['rate']);
-        $this->assertEqualsCanonicalizing(['dpd', 'fedex', 'palletways'], array_keys($quote['carrier_options']));
+        $this->assertEqualsCanonicalizing(['dpd', 'tuffnells', 'palletways'], array_keys($quote['carrier_options']));
         $this->assertCount(3, $quote['parcels']);
         foreach ($quote['carrier_options'] as $carrier => $option) {
             $this->assertSame('mock', $option['mode']);
@@ -112,7 +112,7 @@ class DirectCarrierShippingTest extends TestCase
 
     public function test_mixed_order_checks_payment_before_booking_even_if_another_carrier_comes_first(): void
     {
-        $context = $this->context(['fedex', 'palletways']);
+        $context = $this->context(['tuffnells', 'palletways']);
         $order = $this->order(app(DirectCarrierGateway::class)->quote([], [], $context)[0]);
         $order->update(['payment_status' => 'pending']);
         $this->admin();
@@ -165,7 +165,7 @@ class DirectCarrierShippingTest extends TestCase
     public function test_portal_draft_cannot_book_a_mixed_order_or_a_different_carrier(): void
     {
         $this->admin();
-        foreach ([['dpd'], ['fedex', 'palletways']] as $carriers) {
+        foreach ([['dpd'], ['tuffnells', 'palletways']] as $carriers) {
             $order = $this->order(app(DirectCarrierGateway::class)->quote([], [], $this->context($carriers))[0]);
             $this->postJson('/api/admin/orders/'.$order->id.'/shipping/label', ['palletways_draft' => true])->assertUnprocessable();
             $this->assertArrayNotHasKey('booking_attempts', $order->refresh()->shipping_metadata);
@@ -183,7 +183,7 @@ class DirectCarrierShippingTest extends TestCase
         $records = $created->json('shipping_metadata.shipments');
 
         $this->assertCount(3, $records);
-        $this->assertEqualsCanonicalizing(['dpd', 'fedex', 'palletways'], array_column($records, 'provider'));
+        $this->assertEqualsCanonicalizing(['dpd', 'tuffnells', 'palletways'], array_column($records, 'provider'));
         foreach ($records as $index => $record) {
             $this->assertSame('local', $record['label_disk']);
             Storage::disk('local')->assertExists($record['label_path']);
@@ -279,6 +279,22 @@ class DirectCarrierShippingTest extends TestCase
         return ['DPD' => ['standard', 'DPD'], 'Palletways' => ['freight', 'Palletways']];
     }
 
+    public function test_disabled_tuffnells_blocks_divider_bars_and_mixed_baskets_without_a_partial_price(): void
+    {
+        config(['services.shipping.mock' => false, 'services.shipping.carriers.tuffnells.enabled' => false]);
+        $bar = $this->product(['shipping_length_cm' => 250, 'shipping_width_cm' => 3, 'shipping_height_cm' => 0.09]);
+        $items = [['product_id' => $bar->id, 'quantity' => 1]];
+        $small = $this->product(['shipping_length_cm' => 3, 'shipping_width_cm' => 3, 'shipping_height_cm' => 3]);
+        foreach ([[], [['product_id' => $small->id, 'quantity' => 1]]] as $otherItems) {
+            $this->postJson('/api/v1/shipping/options', $this->requestBody([...$items, ...$otherItems]))
+                ->assertUnprocessable()
+                ->assertJsonPath('code', 'tuffnells_disabled')
+                ->assertJsonPath('carrier', 'tuffnells')
+                ->assertJsonMissingPath('options');
+        }
+        Http::assertNothingSent();
+    }
+
     public function test_changing_the_basket_rejects_a_previously_valid_quote_token(): void
     {
         $product = $this->product();
@@ -317,34 +333,55 @@ class DirectCarrierShippingTest extends TestCase
     public function test_changing_an_unused_carrier_account_does_not_invalidate_the_order_quote(): void
     {
         $order = $this->order($this->quote([['product_id' => $this->product()->id, 'quantity' => 1]]));
-        config(['services.shipping.carriers.fedex.client_id' => 'unrelated-new-account']);
+        config(['services.shipping.carriers.tuffnells.api_key' => 'unrelated-new-account']);
         $this->admin();
         $response = $this->postJson('/api/admin/orders/'.$order->id.'/shipping/label')->assertOk();
         $this->assertSame(['dpd'], array_column($response->json('shipping_metadata.shipments'), 'provider'));
         Http::assertNothingSent();
     }
 
-    public function test_fedex_quote_with_previous_vat_treatment_expires_before_payment_only(): void
+    public function test_a_retired_carrier_quote_cannot_be_reused_even_if_the_old_environment_matches(): void
+    {
+        // Model a cached quote created before a carrier was retired, with no API keys in mock mode.
+        $identity = ['mock' => true, 'retired' => [
+            'base_url' => null, 'key' => null, 'client_id' => null, 'account_number' => null, 'api_key' => null,
+        ]];
+        $quote = [
+            'carrier_options' => ['retired' => ['service_code' => 'test_delivery']],
+            'environment' => hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR)),
+        ];
+        $this->assertFalse(app(DirectCarrierGateway::class)->matchesEnvironment($quote));
+        Http::assertNothingSent();
+    }
+
+    public function test_tuffnells_quote_rejects_an_outdated_collection_option_or_tax_basis_before_payment(): void
     {
         config([
             'services.shipping.mock' => false,
-            'services.shipping.carriers.fedex.client_id' => 'test-client',
-            'services.shipping.carriers.fedex.client_secret' => 'test-secret',
-            'services.shipping.carriers.fedex.account_number' => 'test-account',
+            'services.shipping.carriers.tuffnells.enabled' => true,
+            'services.shipping.carriers.tuffnells.api_key' => 'test-key',
+            'services.shipping.carriers.tuffnells.collection_option' => 'next_day',
         ]);
         Http::fake([
-            '*/oauth/token' => Http::response(['access_token' => 'test-token', 'expires_in' => 3600]),
-            '*/rate/v1/rates/quotes' => Http::response(['output' => ['rateReplyDetails' => [[
-                'serviceType' => 'FEDEX_PRIORITY',
-                'ratedShipmentDetails' => [['rateType' => 'ACCOUNT', 'currency' => 'GBP', 'totalNetFedExCharge' => 10]],
-            ]]]]),
+            'https://www.tuffnells.co.uk/api/v1/quotes' => Http::response(['quotes' => [[
+                'service' => 'lengths', 'serviceLabel' => 'Tuffnells Lengths', 'available' => true,
+                'subtotalPence' => 1200, 'vatPence' => 240, 'totalPence' => 1440,
+            ]]]),
         ]);
         $items = [['product_id' => $this->product(['shipping_length_cm' => 130])->id, 'quantity' => 1]];
         $quote = $this->quote($items);
         $gateway = app(DirectCarrierGateway::class);
         $this->assertTrue($gateway->matchesEnvironment($quote));
+        $this->assertEquals(12, $quote['rate']);
+        $this->assertSame(1440, $quote['carrier_options']['tuffnells']['total_pence']);
+        Http::assertSentCount(1);
 
-        $quote['carrier_options']['fedex']['tax_basis'] = 'carrier_net_freight_and_surcharges_plus_store_vat';
+        config(['services.shipping.carriers.tuffnells.collection_option' => 'area_day']);
+        $this->assertFalse($gateway->matchesEnvironment($quote));
+        $this->assertTrue($gateway->matchesAccountEnvironment($quote));
+        config(['services.shipping.carriers.tuffnells.collection_option' => 'next_day']);
+
+        $quote['carrier_options']['tuffnells']['tax_basis'] = 'carrier_net_freight_and_surcharges_plus_store_vat';
         $this->assertFalse($gateway->matchesEnvironment($quote));
         $this->assertTrue($gateway->matchesAccountEnvironment($quote));
     }
@@ -384,7 +421,7 @@ class DirectCarrierShippingTest extends TestCase
                     public function createLabel(Order $order, array $context = []): array
                     {
                         $this->router->bookingCalls[] = $this->testCarrier;
-                        if ($this->testCarrier === 'fedex') {
+                        if ($this->testCarrier === 'tuffnells') {
                             throw new RuntimeException('Carrier booking timed out.');
                         }
 
@@ -393,17 +430,17 @@ class DirectCarrierShippingTest extends TestCase
                 };
             }
         };
-        $context = $this->context(['dpd', 'fedex', 'palletways']);
+        $context = $this->context(['dpd', 'tuffnells', 'palletways']);
         $order = $this->order($router->quote([], [], $context)[0]);
         try {
             $router->createLabel($order, $context);
-            $this->fail('The FedEx booking should have failed.');
+            $this->fail('The Tuffnells booking should have failed.');
         } catch (RuntimeException $exception) {
             $this->assertSame('Carrier booking timed out.', $exception->getMessage());
         }
         $metadata = $order->refresh()->shipping_metadata;
         $this->assertSame('complete', $metadata['booking_attempts']['dpd']);
-        $this->assertSame('pending', $metadata['booking_attempts']['fedex']);
+        $this->assertSame('pending', $metadata['booking_attempts']['tuffnells']);
         $this->assertArrayNotHasKey('palletways', $metadata['booking_attempts']);
         $this->assertCount(1, $metadata['shipments']);
         $this->assertSame('dpd', $metadata['shipments'][0]['provider']);
@@ -414,7 +451,7 @@ class DirectCarrierShippingTest extends TestCase
         } catch (RuntimeException $exception) {
             $this->assertStringContainsString('reconciliation', $exception->getMessage());
         }
-        $this->assertSame(['dpd', 'fedex'], $router->bookingCalls);
+        $this->assertSame(['dpd', 'tuffnells'], $router->bookingCalls);
     }
 
     public function test_router_preserves_confirmed_dpd_booking_and_recovers_a_failed_label_download(): void
@@ -512,7 +549,7 @@ class DirectCarrierShippingTest extends TestCase
                 };
             }
         };
-        $context = $this->context(['fedex', 'fedex']);
+        $context = $this->context(['tuffnells', 'tuffnells']);
         $order = $this->order($router->quote([], [], $context)[0]);
         try {
             $router->createLabel($order, $context);
@@ -521,7 +558,7 @@ class DirectCarrierShippingTest extends TestCase
             $this->assertStringContainsString('confirmed only part', $exception->getMessage());
         }
         $metadata = $order->refresh()->shipping_metadata;
-        $this->assertSame('pending', $metadata['booking_attempts']['fedex']);
+        $this->assertSame('pending', $metadata['booking_attempts']['tuffnells']);
         $this->assertCount($duplicateReferences ? 2 : 1, $metadata['shipments']);
         $confirmedIds = array_column($metadata['shipments'], 'shipment_id');
         foreach ($metadata['shipments'] as &$shipment) {
@@ -555,7 +592,7 @@ class DirectCarrierShippingTest extends TestCase
         {
             public array $cancellationCalls = [];
 
-            public bool $failFedex = true;
+            public bool $failTuffnells = true;
 
             protected function gateway(string $carrier): ShippingGateway
             {
@@ -569,7 +606,7 @@ class DirectCarrierShippingTest extends TestCase
                     public function voidShipment(Order $order): array
                     {
                         $this->router->cancellationCalls[] = $this->testCarrier;
-                        if ($this->testCarrier === 'fedex' && $this->router->failFedex) {
+                        if ($this->testCarrier === 'tuffnells' && $this->router->failTuffnells) {
                             throw new RuntimeException('Cancellation temporarily unavailable.');
                         }
 
@@ -578,27 +615,27 @@ class DirectCarrierShippingTest extends TestCase
                 };
             }
         };
-        $context = $this->context(['dpd', 'fedex', 'palletways']);
+        $context = $this->context(['dpd', 'tuffnells', 'palletways']);
         $order = $this->order($router->quote([], [], $context)[0]);
         $router->createLabel($order, $context);
         try {
             $router->voidShipment($order);
-            $this->fail('The first FedEx cancellation should fail.');
+            $this->fail('The first Tuffnells cancellation should fail.');
         } catch (RuntimeException $exception) {
             $this->assertSame('Cancellation temporarily unavailable.', $exception->getMessage());
         }
         $records = collect($order->refresh()->shipping_metadata['shipments'])->keyBy('provider');
         $this->assertSame('voided', $records['dpd']['status']);
-        $this->assertSame('pre_transit', $records['fedex']['status']);
+        $this->assertSame('pre_transit', $records['tuffnells']['status']);
         $this->assertSame('pre_transit', $records['palletways']['status']);
 
-        $router->failFedex = false;
+        $router->failTuffnells = false;
         $result = $router->voidShipment($order);
         $this->assertSame('voided', $result['shipping_status']);
-        $this->assertSame(['dpd', 'fedex', 'fedex', 'palletways'], $router->cancellationCalls);
+        $this->assertSame(['dpd', 'tuffnells', 'tuffnells', 'palletways'], $router->cancellationCalls);
         $this->assertSame(['voided'], array_values(array_unique(array_column($result['shipping_metadata']['shipments'], 'status'))));
         $router->voidShipment($order->refresh());
-        $this->assertSame(['dpd', 'fedex', 'fedex', 'palletways'], $router->cancellationCalls);
+        $this->assertSame(['dpd', 'tuffnells', 'tuffnells', 'palletways'], $router->cancellationCalls);
         Http::assertNothingSent();
     }
 }

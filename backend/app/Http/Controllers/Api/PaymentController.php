@@ -10,6 +10,7 @@ use App\Services\StripeCheckoutContext;
 use App\Services\StripeGateway;
 use App\Shipping\PalletwaysDeliveryDetails;
 use App\Shipping\ShippingManager;
+use App\Shipping\TuffnellsGateway;
 use App\Support\CheckoutCalculator;
 use Illuminate\Http\Request;
 use Stripe\PaymentMethod as StripePaymentMethod;
@@ -60,10 +61,13 @@ class PaymentController extends Controller
             ShippingManager::checkoutAddress($validated),
         );
 
-        // The server-issued quote also identifies Palletways in mixed baskets.
+        // The server-issued quote identifies carriers in mixed baskets.
         $deliveryPhone = null;
         if (isset($totals['shipping_option']['carrier_options']['palletways'])) {
             $delivery = $request->validate(PalletwaysDeliveryDetails::checkoutRules());
+            $deliveryPhone = $delivery['customer_phone'];
+        } elseif (isset($totals['shipping_option']['carrier_options']['tuffnells'])) {
+            $delivery = $request->validate(TuffnellsGateway::checkoutRules());
             $deliveryPhone = $delivery['customer_phone'];
         }
 

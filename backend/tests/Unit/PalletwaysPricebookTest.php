@@ -156,7 +156,7 @@ class PalletwaysPricebookTest extends TestCase
     public static function invalidPallets(): array
     {
         return [[['length' => 120.001]], [['width' => 120.001]], [['height' => 220.001]], [['weight' => 750.001]],
-            [['weight' => NAN]], [['weight' => INF]], [['height' => 0]], [['weight' => 'invalid']], [['carrier' => 'fedex']], [['mass_unit' => 'lb']]];
+            [['weight' => NAN]], [['weight' => INF]], [['height' => 0]], [['weight' => 'invalid']], [['carrier' => 'tuffnells']], [['mass_unit' => 'lb']]];
     }
 
     public function test_combined_tail_lift_consignment_must_not_exceed_750kg(): void
