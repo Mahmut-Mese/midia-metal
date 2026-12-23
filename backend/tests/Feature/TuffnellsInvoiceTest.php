@@ -144,6 +144,30 @@ class TuffnellsInvoiceTest extends TestCase
         $this->assertSame([], $stripe->refundRequests);
     }
 
+    public function test_checkout_quotes_147_divider_bars_as_one_item_even_across_cart_lines(): void
+    {
+        $bar = $this->bar();
+        $bar->update([
+            'slug' => 'divide-bar-srBX', 'ships_separately' => false,
+            'variants' => [['option' => 'Size', 'value' => '2500 mm', 'shipping_weight_kg' => null]],
+        ]);
+        $line = ['product_id' => $bar->id, 'selected_variants' => ['Size' => ['value' => '2500 mm']]];
+        Http::fake([self::API.'/quotes' => Http::response($this->price())]);
+
+        $this->postJson('/api/v1/shipping/options', [
+            'shipping_country' => 'GB', 'shipping_postcode' => 'B1 1BB',
+            'items' => [$line + ['quantity' => 100], $line + ['quantity' => 47]],
+        ])->assertOk()->assertJsonPath('options.0.carrier', 'Tuffnells')
+            ->assertJsonCount(1, 'options.0.parcels')
+            ->assertJsonPath('options.0.parcels.0.items.0.quantity', 147)
+            ->assertJsonPath('options.0.parcels.0.weight', 149);
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn (Request $request) => $request->url() === self::API.'/quotes'
+            && count($request['items']) === 1 && $request['items'][0]['quantity'] === 1
+            && $request['items'][0]['weightKg'] == 149);
+    }
+
     public function test_account_check_prices_a_divider_bar_without_creating_a_consignment(): void
     {
         config(['services.shipping.carriers.tuffnells.booking_enabled' => false]);
@@ -165,22 +189,24 @@ class TuffnellsInvoiceTest extends TestCase
 
         $this->artisan('shipping:check-carrier', [
             'carrier' => 'tuffnells', '--product' => $bar->id, '--postcode' => 'B1 1BB',
-            '--quantities' => '5,1,10,25,50,5',
+            '--quantities' => '5,1,10,25,50,5,147,148',
         ])->expectsTable(['Qty', 'Parcels x cm, kg each', 'Net', 'Inc VAT', 'Per unit', 'Saving'], [
             [1, '1 x 260x15x10, 3', '12.50', '15.00', '15.00', '-'],
             [5, '1 x 260x15x10, 7', '12.50', '15.00', '3.00', '80.0%'],
             [10, '1 x 260x15x10, 12', '12.50', '15.00', '1.50', '90.0%'],
-            [25, "1 x 260x15x10, 15\n1 x 260x15x10, 14", '12.50', '15.00', '0.60', '96.0%'],
-            [50, "2 x 260x15x10, 19\n1 x 260x15x10, 18", '12.50', '15.00', '0.30', '98.0%'],
+            [25, '1 x 260x15x10, 27', '12.50', '15.00', '0.60', '96.0%'],
+            [50, '1 x 260x15x10, 52', '12.50', '15.00', '0.30', '98.0%'],
+            [147, '1 x 260x15x10, 149', '12.50', '15.00', '0.10', '99.3%'],
+            [148, '2 x 260x15x10, 76', '12.50', '15.00', '0.10', '99.3%'],
         ])->assertSuccessful();
 
-        Http::assertSentCount(5);
+        Http::assertSentCount(7);
         foreach (Http::recorded() as $index => [$request]) {
             $this->assertSame('POST', $request->method());
             $this->assertSame(self::API.'/quotes', $request->url());
             $this->assertSame('B1 1BB', $request['deliveryPostcode']);
-            $this->assertSame([[1], [1], [1], [1, 1], [2, 1]][$index], array_column($request['items'], 'quantity'));
-            $this->assertEquals([[3], [7], [12], [15, 14], [19, 18]][$index], array_column($request['items'], 'weightKg'));
+            $this->assertSame([$index === 6 ? 2 : 1], array_column($request['items'], 'quantity'));
+            $this->assertEquals([[3], [7], [12], [27], [52], [149], [76]][$index], array_column($request['items'], 'weightKg'));
         }
     }
 

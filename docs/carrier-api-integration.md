@@ -4,7 +4,7 @@ Tuffnells supplies live prices. Palletways and DPD use tariffs with API service 
 
 ## Routing
 
-- The 2.5 m divider bar uses [dedicated Tuffnells cartons](tuffnells.md#divider-bar-cartons) holding up to 20 bars. Other items can share a parcel when they use the same carrier, fit within its limits and allow shared packing.
+- The 2.5 m divider bar uses [dedicated Tuffnells cartons](tuffnells.md#divider-bar-cartons) with a maximum of 147 bars and 150 kg including packaging per carton. Other items can share a parcel when they use the same carrier, fit within its limits and allow shared packing.
 - Standard products use DPD within the configured limits. The DPD Local defaults are **30 kg and 100 × 70 × 60 cm**, allowing box rotation. Padding and packaging weight count towards the limits. A quantity of small items splits into additional eligible DPD parcels rather than automatically becoming pallet freight.
 - Standard products whose longest packed side exceeds the DPD limit (normally 100 cm) go to [Tuffnells](tuffnells.md) when the packed item fits **650 × 300 × 300 cm and 150 kg**. This includes the 2.5 m divider bar. When Tuffnells pricing is disabled or unavailable, the order needs a manual delivery quote.
 - Other products exceeding DPD limits, and products explicitly requiring pallet delivery, route to Palletways. Online Palletways delivery is limited to **120 × 120 cm base, 220 cm height and 750 kg total per tail-lift consignment**, including packaging. Larger goods need a depot quote; the supplied tariff has no XL rate. Product measurements are mandatory, and each product unit gets its own pallet. A configurable 20 kg pallet tare and 15 cm pallet height are added to the ordinary wrapping/padding allowance.

@@ -24,19 +24,23 @@ TUFFNELLS_COLLECTION_OPTION=next_day
 
 ## Divider bar cartons
 
-The QA trial uses a 260 × 15 × 10 cm outer carton and 2 kg of packaging per box. These are estimates pending physical verification. Each carton holds up to 20 of the 2.5 m bars. The packing calculation adds the actual catalogue weight per bar and balances partial loads. The carton already includes protective ends and padding. Keep other products out of it.
+Checkout quotes up to 147 of the 2.5 m bars per carton. It uses the catalogue or selected variant weight and reduces the count if the packed carton would exceed 150 kg. Products marked for separate shipping still travel individually. The order is balanced across the fewest cartons meeting both limits.
+
+The 260 × 15 × 10 cm outer dimensions and 2 kg allowance for packaging, including end protection, are estimates. Verify the actual packed dimensions, weight, load rating and handling arrangements before dispatch. Keep other products out of these cartons.
 
 | Bars | Bars per carton | Packed kg at 1 kg per bar |
 | ---: | --- | --- |
 | 1 | 1 | 3 |
 | 5 | 5 | 7 |
 | 10 | 10 | 12 |
-| 20 | 20 | 22 |
-| 21 | 11 + 10 | 13 + 12 |
-| 25 | 13 + 12 | 15 + 14 |
-| 50 | 17 + 17 + 16 | 19 + 19 + 18 |
+| 30 | 30 | 32 |
+| 50 | 50 | 52 |
+| 147 | 147 | 149 |
+| 148 | 74 + 74 | 76 + 76 |
+| 149 | 75 + 74 | 77 + 76 |
+| 294 | 147 + 147 | 149 + 149 |
 
-Quote the cartons together as a single consignment for one delivery address. Protect both ends and attach a copy of each carton’s own label near each end. Before production, check a single and a full carton for fit, weight and safe handling.
+Quote the cartons together as a single consignment for one delivery address. With the weights above, 986 bars in seven cartons reach the 1,000 kg consignment limit. Larger orders need a separate delivery quote. Protect both ends and attach a copy of each carton’s own label near each end.
 
 ## Verify pricing before booking
 
@@ -49,7 +53,7 @@ php artisan shipping:check-carrier tuffnells --product=50 --postcode="B1 1BB"
 To compare divider bar orders, run this in the backend directory. The overrides apply only to this command.
 
 ```sh
-TUFFNELLS_ENABLED=true TUFFNELLS_BOOKING_ENABLED=false php artisan shipping:check-carrier tuffnells --product=50 --postcode="B1 1BB" --quantities=1,5,10,20,21,25,50
+TUFFNELLS_ENABLED=true TUFFNELLS_BOOKING_ENABLED=false php artisan shipping:check-carrier tuffnells --product=50 --postcode="B1 1BB" --quantities=1,30,50,147,148,149,294
 ```
 
 Each quantity uses the checkout packing rules and a separate price request. The packing column shows the parcel count, dimensions in cm and weight in kg per parcel. Check these against the boxes you actually dispatch. The per-bar delivery cost includes VAT. Savings compare the quoted order total with sending each bar in its own order using the new single-bar quote.

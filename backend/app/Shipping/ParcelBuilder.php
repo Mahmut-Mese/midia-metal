@@ -14,7 +14,7 @@ class ParcelBuilder
 
     private const DIVIDER_TARE_KG = 2.0;
 
-    private const DIVIDER_CAPACITY = 20;
+    private const DIVIDER_CAPACITY = 147;
 
     public function __construct(private CarrierRoutingPolicy $routingPolicy) {}
 
@@ -215,10 +215,15 @@ class ParcelBuilder
         ];
     }
 
-    /** Balance the smallest possible number of cartons, e.g. 50 bars become 17, 17, 16. */
+    /** Balance the fewest cartons that meet both the bar count and gross weight limits. */
     private function dividerCartons(array $profile, int $quantity): iterable
     {
-        $capacity = $profile['ships_separately'] ? 1 : self::DIVIDER_CAPACITY;
+        $availableGrams = (int) round(($this->routingPolicy->tuffnellsParcelWeightLimitKg() - self::DIVIDER_TARE_KG) * 1000);
+        $barGrams = (int) round($profile['weight_kg'] * 1000);
+        if ($availableGrams < $barGrams) {
+            throw new ShippingQuoteException('tuffnells_measurements_invalid', 'This packed divider bar order needs a separate delivery quote. Please contact us.', 'tuffnells');
+        }
+        $capacity = $profile['ships_separately'] ? 1 : min(self::DIVIDER_CAPACITY, intdiv($availableGrams, $barGrams));
         $count = (int) ceil($quantity / $capacity);
         if ($count > TuffnellsGateway::MAX_PARCELS
             || $quantity * $profile['weight_kg'] + $count * self::DIVIDER_TARE_KG > TuffnellsGateway::MAX_WEIGHT_KG) {

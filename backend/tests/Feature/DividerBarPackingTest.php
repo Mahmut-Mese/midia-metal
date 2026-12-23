@@ -33,13 +33,14 @@ class DividerBarPackingTest extends TestCase
         return [
             'single' => [1, [1]],
             'partial' => [5, [5]],
-            'half full' => [10, [10]],
-            'full' => [20, [20]],
-            'first split' => [21, [11, 10]],
-            'two partial cartons' => [25, [13, 12]],
-            'two full cartons' => [40, [20, 20]],
-            'third carton' => [41, [14, 14, 13]],
-            'bulk order' => [50, [17, 17, 16]],
+            'above old cap' => [21, [21]],
+            'bulk order' => [30, [30]],
+            'full' => [147, [147]],
+            'first split' => [148, [74, 74]],
+            'uneven split' => [149, [75, 74]],
+            'two full cartons' => [294, [147, 147]],
+            'third carton' => [295, [99, 98, 98]],
+            'exactly 1000 kg packed' => [986, [141, 141, 141, 141, 141, 141, 140]],
         ];
     }
 
@@ -78,14 +79,37 @@ class DividerBarPackingTest extends TestCase
         ]]]);
         $size = ['Size' => ['value' => '2500 mm']];
         $plan = app(ParcelBuilder::class)->buildForCheckoutItems([
-            ['product_id' => $bar->id, 'quantity' => 20, 'selected_variants' => $size],
-            ['product_id' => $bar->id, 'quantity' => 30, 'selected_variants' => $size],
+            ['product_id' => $bar->id, 'quantity' => 147, 'selected_variants' => $size],
+            ['product_id' => $bar->id, 'quantity' => 148, 'selected_variants' => $size],
         ]);
 
         $this->assertEquals([
-            ['quantity' => 2, 'lengthCm' => 260, 'widthCm' => 15, 'heightCm' => 10, 'weightKg' => 19],
-            ['quantity' => 1, 'lengthCm' => 260, 'widthCm' => 15, 'heightCm' => 10, 'weightKg' => 18],
+            ['quantity' => 1, 'lengthCm' => 260, 'widthCm' => 15, 'heightCm' => 10, 'weightKg' => 101],
+            ['quantity' => 2, 'lengthCm' => 260, 'widthCm' => 15, 'heightCm' => 10, 'weightKg' => 100],
         ], app(TuffnellsGateway::class)->consignmentItems($plan['parcels']));
+    }
+
+    public function test_heavier_bars_split_at_the_packed_weight_limit(): void
+    {
+        $bar = $this->bar();
+        $bar->update(['shipping_weight_kg' => 2]);
+        $builder = app(ParcelBuilder::class);
+        $full = $builder->buildForCheckoutItems([['product_id' => $bar->id, 'quantity' => 74]]);
+        $split = $builder->buildForCheckoutItems([['product_id' => $bar->id, 'quantity' => 75]]);
+
+        $this->assertEquals([150], array_column($full['parcels'], 'weight'));
+        $this->assertEquals([78, 76], array_column($split['parcels'], 'weight'));
+    }
+
+    public function test_a_single_bar_that_exceeds_the_limit_with_packaging_cannot_be_quoted(): void
+    {
+        $bar = $this->bar();
+        $bar->update(['shipping_weight_kg' => 149]);
+
+        $this->postJson('/api/v1/shipping/options', [
+            'shipping_postcode' => 'B1 1BB',
+            'items' => [['product_id' => $bar->id, 'quantity' => 1]],
+        ])->assertUnprocessable()->assertJsonPath('code', 'tuffnells_measurements_invalid');
     }
 
     public function test_similar_unflagged_products_keep_their_normal_packaging_and_cannot_share_a_divider_carton(): void
@@ -122,7 +146,7 @@ class DividerBarPackingTest extends TestCase
     {
         $this->postJson('/api/v1/shipping/options', [
             'shipping_postcode' => 'B1 1BB',
-            'items' => [['product_id' => $this->bar()->id, 'quantity' => 999]],
+            'items' => [['product_id' => $this->bar()->id, 'quantity' => 987]],
         ])->assertUnprocessable()->assertJsonPath('code', 'tuffnells_consignment_limit');
     }
 }

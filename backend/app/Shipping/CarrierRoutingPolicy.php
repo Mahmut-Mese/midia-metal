@@ -46,6 +46,11 @@ class CarrierRoutingPolicy
         return $limits;
     }
 
+    public function tuffnellsParcelWeightLimitKg(): float
+    {
+        return (float) $this->limits('tuffnells')['max_weight_kg'];
+    }
+
     // This is a tariff restriction. A single oversized item still needs a manual quote.
     public function requiresDpdSpecialHandling(array $parcel): bool
     {
