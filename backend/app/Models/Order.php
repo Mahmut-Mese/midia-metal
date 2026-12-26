@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Inventory\InventoryReservations;
 use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -111,6 +112,12 @@ class Order extends Model
 
     protected static function booted(): void
     {
+        static::updated(function (Order $order) {
+            if ($order->wasChanged('status') && in_array($order->status, ['shipped', 'delivered', 'collected', 'cancelled'], true)) {
+                app(InventoryReservations::class)->finishOrder($order);
+            }
+        });
+
         static::saving(function (Order $order) {
             if ($order->payment_status === 'refunded') {
                 $order->refunded_amount = $order->total;

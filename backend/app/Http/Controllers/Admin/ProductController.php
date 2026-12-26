@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\SaveProductRequest;
+use App\Inventory\CatalogInventory;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Support\HtmlSanitizer;
@@ -14,13 +15,17 @@ use Illuminate\Validation\ValidationException;
 
 class ProductController extends Controller
 {
+    public function __construct(private CatalogInventory $inventory) {}
+
     public function index(Request $request)
     {
-        $query = Product::with('category');
+        $query = Product::with(['category', 'catalogItems']);
         $perPage = max(1, min((int) $request->integer('per_page', 15), 500));
 
         if ($request->search) {
-            $query->where('name', 'like', "%{$request->search}%");
+            $query->where(fn ($q) => $q->where('name', 'like', "%{$request->search}%")
+                ->orWhere('product_code', 'like', "%{$request->search}%")
+                ->orWhereHas('catalogItems', fn ($items) => $items->where('sku', 'like', "%{$request->search}%")));
         }
         if ($request->category_id) {
             $query->where('product_category_id', $request->category_id);
@@ -29,7 +34,8 @@ class ProductController extends Controller
             $query->where('active', $request->active);
         }
 
-        return response()->json($query->orderBy('order')->orderBy('created_at', 'desc')->paginate($perPage));
+        return response()->json($query->orderBy('order')->orderBy('created_at', 'desc')->paginate($perPage)
+            ->through($this->inventory->adminPayload(...)));
     }
 
     public function store(SaveProductRequest $request)
@@ -72,14 +78,14 @@ class ProductController extends Controller
         $validated['variant_table_columns'] = $this->normalizeVariantTableColumns($validated['variant_table_columns'] ?? null);
 
         $validated['description'] = ProductDescription::optimize($validated['description']);
-        $product = Product::create($validated);
+        $product = $this->inventory->save(new Product, $validated, $request->user()?->id);
 
-        return response()->json($product->load('category'), 201);
+        return response()->json($this->inventory->adminPayload($product->load('category')), 201);
     }
 
     public function show(Product $product)
     {
-        return response()->json($product->load('category'));
+        return response()->json($this->inventory->adminPayload($product->load('category')));
     }
 
     public function update(SaveProductRequest $request, Product $product)
@@ -123,14 +129,14 @@ class ProductController extends Controller
         $validated['variant_table_columns'] = $this->normalizeVariantTableColumns($validated['variant_table_columns'] ?? null);
 
         $validated['description'] = ProductDescription::optimize($validated['description']);
-        $product->update($validated);
+        $product = $this->inventory->save($product, $validated, $request->user()?->id);
 
-        return response()->json($product->load('category'));
+        return response()->json($this->inventory->adminPayload($product->load('category')));
     }
 
     public function destroy(Product $product)
     {
-        $product->delete();
+        $this->inventory->remove($product, request()->user()?->id);
 
         return response()->json(['message' => 'Product deleted']);
     }
@@ -139,12 +145,9 @@ class ProductController extends Controller
     {
         $product = Product::query()->findOrFail($product);
 
-        $duplicate = $product->replicate();
-        $duplicate->name = $product->name.' (Copy)';
-        $duplicate->slug = Str::slug($duplicate->name).'-'.Str::random(4);
-        $duplicate->save();
+        $duplicate = $this->inventory->duplicate($product, request()->user()?->id);
 
-        return response()->json($duplicate->load('category'), 201);
+        return response()->json($this->inventory->adminPayload($duplicate->load('category')), 201);
     }
 
     public function categories()
@@ -211,7 +214,7 @@ class ProductController extends Controller
                 $shippingClass = null;
             }
 
-            $normalized[] = [
+            $normalized[] = array_intersect_key($variant, array_flip(['item_id', 'sku', 'safety_stock'])) + [
                 'option' => $option,
                 'value' => $value,
                 'price' => $price,
@@ -291,7 +294,7 @@ class ProductController extends Controller
                 $shippingClass = null;
             }
 
-            $normalized[] = [
+            $normalized[] = array_intersect_key($variant, array_flip(['item_id', 'sku', 'safety_stock'])) + [
                 'attributes' => $attributes,
                 'price' => $price,
                 'stock' => $stock,

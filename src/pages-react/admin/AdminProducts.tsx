@@ -12,6 +12,7 @@ import ProductImage from "@/components/ProductImage";
 import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
 import VariantColumnManager from "@/components/admin/VariantColumnManager";
 import DimensionInput from "@/components/admin/DimensionInput";
+import ProductInventory from "@/components/admin/ProductInventory";
 import QuantityPricingEditor, { quantityPriceTiersForStorage, toQuantityPriceTierDrafts, validateQuantityPriceTiers } from "@/components/admin/QuantityPricingEditor";
 import { DIMENSION_UNITS, DIMENSION_FIELD_LABELS, getDimensionUnit, dimensionColumnLabel } from "@/lib/dimensions";
 import { SortableTableHeader, sortRows, useTableSort } from "@/components/admin/SortableTableHeader";
@@ -169,7 +170,7 @@ export default function AdminProducts() {
             toast.success("Product deleted successfully");
             loadProducts();
         } catch (e) {
-            toast.error("Failed to delete product");
+            toast.error(e instanceof Error ? e.message : "Failed to delete product");
         }
     };
 
@@ -179,7 +180,7 @@ export default function AdminProducts() {
             toast.success("Product copied successfully");
             loadProducts();
         } catch (e) {
-            toast.error("Failed to copy product");
+            toast.error(e instanceof Error ? e.message : "Failed to copy product");
         }
     };
 
@@ -409,7 +410,7 @@ export default function AdminProducts() {
                 finalProduct.selection_table_config = null;
                 finalProduct.variants = mapVariantsForStorage(finalProduct.variants || [], finalProduct.price || "");
 
-                if (!finalProduct.price_on_request && (finalProduct.variants || []).length === 0) {
+                if (!finalProduct.price_on_request && !finalProduct.item_id && (finalProduct.variants || []).length === 0) {
                     toast.error("Add at least one simple option row before saving.");
                     return;
                 }
@@ -431,13 +432,16 @@ export default function AdminProducts() {
             setIsEditing(false);
             loadProducts();
         } catch (err: any) {
+            if (err.status === 409) void loadProducts();
             toast.error(err.message || "Failed to save product");
         }
     };
 
     const filteredProducts = sortRows(products
         .filter((p) => {
-            const matchesSearch = p.name.toLowerCase().includes(searchTerm.toLowerCase());
+            const query = searchTerm.trim().toLowerCase();
+            const matchesSearch = [p.name, p.product_code, p.sku, ...(p.variants || []).map((row: { sku?: string }) => row.sku)]
+                .some(value => value?.toLowerCase().includes(query));
             const matchesCategory = categoryFilter === "all" || p.product_category_id?.toString() === categoryFilter;
             const price = p.price_on_request ? NaN : Number.parseFloat(String(p.price ?? "").replace(/[£,]/g, "").trim());
             const min = filterPriceError || minPrice.trim() === "" ? null : Number(minPrice);
@@ -804,6 +808,13 @@ export default function AdminProducts() {
 
             variants.splice(index + 1, 0, {
                 ...source,
+                item_id: undefined,
+                sku: "",
+                stock: prev.track_stock ? 0 : null,
+                safety_stock: 0,
+                held_stock: 0,
+                allocated_stock: 0,
+                available_stock: undefined,
                 attributes: source.attributes ? { ...source.attributes } : source.attributes,
                 custom_fields: normalizeVariantCustomFields(source.custom_fields),
             });
@@ -1082,7 +1093,7 @@ export default function AdminProducts() {
     const selectionTableDataTabValues = selectionTableConfig.tab_option
         ? getSelectionTableSourceValues(currentProduct?.variants || [], selectionTableConfig.tab_option)
         : [];
-    const combinationVariantEntries = (currentProduct?.variants || []).map((variant: any, index: number) => ({ variant, index }));
+    const combinationVariantEntries: Array<{ variant: any; index: number }> = (currentProduct?.variants || []).map((variant: any, index: number) => ({ variant, index }));
     const visibleSizeColumns = [
         ...variantTableColumns.size.filter((column) => column.visible),
         ...FIXED_SIZE_COLUMNS,
@@ -1118,6 +1129,18 @@ export default function AdminProducts() {
         groups.push({ key: groupKey, label: groupLabel, items: [entry] });
         return groups;
     }, []);
+
+    const editStock = (index: number) => {
+        const group = combinationGroups.find(group => group.items.some(item => item.index === index));
+        if (group && collapsedCombinationGroups[group.key]) {
+            setCollapsedCombinationGroups(prev => ({ ...prev, [group.key]: false }));
+        }
+        requestAnimationFrame(() => {
+            const input = document.getElementById(`variant-stock-${index}`);
+            input?.scrollIntoView({ block: "center", inline: "center" });
+            input?.focus({ preventScroll: true });
+        });
+    };
 
     const renderSizeVariantCell = (columnKey: string, variant: any, index: number) => {
         const baseInputClass = "rounded border border-gray-300 bg-white px-1.5 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none";
@@ -1160,6 +1183,7 @@ export default function AdminProducts() {
             case "stock":
                 return (
                     <input
+                        id={`variant-stock-${index}`}
                         type="number"
                         min={0}
                         value={variant.stock ?? ""}
@@ -1388,7 +1412,7 @@ export default function AdminProducts() {
                 <input
                     type="text"
                     aria-label="Search products"
-                    placeholder="Search products..."
+                    placeholder="Search products or SKUs..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                     className="h-10 px-4 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary w-full lg:w-80 text-sm"
@@ -1473,9 +1497,12 @@ export default function AdminProducts() {
                                         <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${product.active ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
                                             {product.active ? "Active" : "Inactive"}
                                         </span>
+                                        {product.inventory_review && (
+                                            <div className="mt-1 text-xs text-amber-800" title={product.inventory_review}>Review options</div>
+                                        )}
                                         {product.track_stock && (
                                             <div className="text-xs text-gray-500 mt-1">
-                                                Stock: {product.stock_quantity ?? 0}
+                                                Available: {product.available_stock ?? product.stock_quantity ?? 0}
                                             </div>
                                         )}
                                     </td>
@@ -1823,6 +1850,20 @@ export default function AdminProducts() {
                                             <span className="ml-2 text-sm text-gray-600">Track Stock</span>
                                         </label>
                                     </div>
+                                    {currentProduct.inventory_review && !currentProduct.price_on_request && (
+                                        <p className="col-span-2 rounded-md bg-amber-50 p-3 text-sm text-amber-900" role="status">
+                                            {currentProduct.inventory_review}
+                                        </p>
+                                    )}
+                                    {!currentProduct.price_on_request && (currentProduct.variants?.length > 0 || currentProduct.item_id) && (
+                                        <ProductInventory product={currentProduct} search={searchTerm} editStock={editStock}
+                                            sizeStockVisible={visibleSizeColumns.some(column => column.key === "stock")}
+                                            onChange={(index, fields) => setCurrentProduct((prev: typeof currentProduct) =>
+                                                index === null ? { ...prev, ...fields } : {
+                                                    ...prev,
+                                                    variants: prev.variants.map((row: object, i: number) => i === index ? { ...row, ...fields } : row),
+                                                })} />
+                                    )}
                                      <div className="hidden col-span-2 rounded-lg border border-gray-200 bg-gray-50/60 p-4">
                                          <label className="block text-sm font-bold text-[#10275c] uppercase tracking-wider">Frontend Layout</label>
                                         <p className="mt-2 text-xs text-gray-500">
@@ -2153,7 +2194,7 @@ export default function AdminProducts() {
                                                                                                 <td key={column.key} className="px-2 py-2">{renderCombinationCustomFieldCell(variant, index, column.key)}</td>
                                                                                             ))}
                                                                                             <td className="px-2 py-2"><input type="text" disabled={Boolean(currentProduct?.price_on_request)} value={variant.price ?? ""} onChange={(event) => updateCombinationVariantField(index, "price", event.target.value)} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" placeholder={currentProduct.price || "£0.00"} /></td>
-                                                                                            <td className="px-2 py-2"><input type="number" min={0} value={variant.stock ?? ""} onChange={(event) => updateCombinationVariantField(index, "stock", normalizeVariantStock(event.target.value))} className="w-16 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" /></td>
+                                                                                            <td className="px-2 py-2"><input id={`variant-stock-${index}`} type="number" min={0} value={variant.stock ?? ""} onChange={(event) => updateCombinationVariantField(index, "stock", normalizeVariantStock(event.target.value))} className="w-16 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" /></td>
                                                                                             <td className="px-2 py-2"><input type="number" min={0.01} step="0.001" aria-label="Weight (kg)" value={variant.shipping_weight_kg ?? ""} onChange={(event) => updateCombinationVariantField(index, "shipping_weight_kg", normalizeShippingNumber(event.target.value))} className="w-16 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" placeholder={String(currentProduct.shipping_weight_kg ?? "")} /></td>
                                                                                             <td className="px-2 py-2"><DimensionInput valueCm={variant.shipping_length_cm} fallbackCm={currentProduct.shipping_length_cm} unit={dimensionUnit} label="Length" onChangeCm={(value) => updateCombinationVariantField(index, "shipping_length_cm", value)} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" /></td>
                                                                                             <td className="px-2 py-2"><DimensionInput valueCm={variant.shipping_width_cm} fallbackCm={currentProduct.shipping_width_cm} unit={dimensionUnit} label="Width" onChangeCm={(value) => updateCombinationVariantField(index, "shipping_width_cm", value)} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" /></td>

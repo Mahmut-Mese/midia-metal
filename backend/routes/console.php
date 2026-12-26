@@ -1,5 +1,6 @@
 <?php
 
+use App\Inventory\CardHolds;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Log;
@@ -8,6 +9,16 @@ use Illuminate\Support\Facades\Schedule;
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+Artisan::command('inventory:expire-holds', function (CardHolds $holds) {
+    $unresolved = $holds->expire();
+    $this->info("Unresolved card reservations: $unresolved");
+
+    return $unresolved ? 1 : 0;
+})->purpose('Release only abandoned card reservations confirmed cancelled by Stripe');
+
+Schedule::call(fn () => app(CardHolds::class)->expire())
+    ->name('inventory:expire-holds')->everyFiveMinutes()->withoutOverlapping(15);
 
 // Run in-process on hosts where PHP cannot start a subprocess.
 Schedule::call(static function (): bool {

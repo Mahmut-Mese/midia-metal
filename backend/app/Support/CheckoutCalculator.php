@@ -23,6 +23,7 @@ class CheckoutCalculator
         ?string $shippingOptionToken = null,
         array $shippingAddress = [],
         ?array $authorizedShippingOption = null,
+        array $inventoryCredits = [],
     ): array {
         if (count($items) === 0) {
             throw ValidationException::withMessages([
@@ -38,6 +39,23 @@ class CheckoutCalculator
             ->values();
 
         $products = Product::whereIn('id', $productIds)->get()->keyBy('id');
+        // Credit only this payment's hold in the in-memory pricing snapshot.
+        // The inventory service rechecks all quantities under lock before commit.
+        foreach ($inventoryCredits as $id => $credits) {
+            $product = $products->get($id);
+            if (! $product?->track_stock || ! $product->inventory_version) {
+                continue;
+            }
+            if ($product->variants) {
+                $variants = $product->variants;
+                foreach ($variants as &$variant) {
+                    $variant['stock'] += $credits[$variant['item_id']] ?? 0;
+                }
+                unset($variant);
+                $product->variants = $variants;
+            }
+            $product->stock_quantity += array_sum($credits);
+        }
 
         if ($products->count() !== $productIds->count()) {
             throw ValidationException::withMessages([
@@ -76,9 +94,16 @@ class CheckoutCalculator
             $variantDetails = $this->resolveVariants($product, $item['selected_variants'] ?? [], $quantity, $index);
             $this->checkCombinedStock($product, $variantDetails, $quantity, $index, $requestedStock);
             $unitPrice = $this->resolveUnitPrice($product, $variantDetails, $quantity);
+            $itemId = null;
+            if ($product->inventory_version) {
+                $itemId = $product->variants
+                    ? (ProductVariantResolver::resolveSelectedVariant($product, $variantDetails)['item_id'] ?? null)
+                    : $product->catalogItems->sole()->id;
+            }
 
             return [
                 'product_id' => $product->id,
+                'inventory_item_id' => $itemId,
                 'product_name' => $product->name,
                 'product_price' => $this->formatMoney($unitPrice),
                 'quantity' => $quantity,

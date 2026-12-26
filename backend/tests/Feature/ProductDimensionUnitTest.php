@@ -108,7 +108,12 @@ class ProductDimensionUnitTest extends TestCase
         $copy = $this->postJson('/api/admin/products/'.$product->id.'/duplicate')->assertCreated()
             ->assertJsonPath('variant_table_columns.dimension_unit', $nextUnit);
         $duplicate = Product::findOrFail($copy->json('id'));
-        $this->assertSame($product->fresh()->variants, $duplicate->variants);
+        $expected = $product->fresh()->variants;
+        $this->assertNotSame($expected[0]['item_id'], $duplicate->variants[0]['item_id']);
+        $this->assertNotSame($product->catalogItems()->sole()->sku, $duplicate->catalogItems()->sole()->sku);
+        $expected[0]['item_id'] = $duplicate->variants[0]['item_id'];
+        $expected[0]['stock'] = 0;
+        $this->assertSame($expected, $duplicate->variants);
         $this->assertSame($product->fresh()->variant_table_columns, $duplicate->variant_table_columns);
     }
 

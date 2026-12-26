@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AdminUser;
 use App\Models\Product;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Arr;
 use Tests\TestCase;
 
 class AdminProductValidationTest extends TestCase
@@ -220,6 +221,12 @@ class AdminProductValidationTest extends TestCase
         $this->assertSame($product->gallery, $duplicate->gallery);
         $this->assertSame($product->tags, $duplicate->tags);
         $this->assertSame($product->specifications, $duplicate->specifications);
-        $this->assertSame($product->variants, $duplicate->variants);
+        $this->assertFalse($duplicate->active);
+        $this->assertNull($duplicate->variants[0]['stock']);
+        $this->assertSame($duplicate->catalogItems()->sole()->id, $duplicate->variants[0]['item_id']);
+        $this->assertSame(
+            Arr::except($product->variants[0], ['stock']),
+            Arr::except($duplicate->variants[0], ['stock', 'item_id'])
+        );
     }
 }

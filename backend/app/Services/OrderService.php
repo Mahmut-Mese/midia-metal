@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Inventory\InventoryReservations;
 use App\Mail\AdminNotification;
 use App\Mail\CustomerOrderConfirmation;
 use App\Models\Customer;
@@ -35,6 +36,7 @@ class OrderService
         private StripePaymentVerifier $stripeVerifier,
         private StripeCheckoutContext $checkoutContext,
         private DirectBankTransfer $bankTransfer,
+        private InventoryReservations $inventory,
     ) {}
 
     /**
@@ -76,6 +78,7 @@ class OrderService
             $validated['shipping_option_token'] ?? null,
             ShippingManager::checkoutAddress($validated),
             $context['shipping_option'] ?? null,
+            $bank ? [] : $this->inventory->credits(intent: $validated['stripe_payment_intent_id']),
         );
 
         $subtotal = $totals['subtotal'];
@@ -163,8 +166,9 @@ class OrderService
                     'stripe_receipt_url' => $receiptUrl,
                 ]);
 
-                foreach ($totals['items'] as $item) {
-                    OrderItem::create([
+                $snapshots = $this->inventory->reserveOrder($order, $totals['items']);
+                foreach ($totals['items'] as $index => $item) {
+                    OrderItem::create(($snapshots[$index] ?? []) + [
                         'order_id' => $order->id,
                         'product_id' => $item['product_id'],
                         'product_name' => $item['product_name'],
@@ -173,7 +177,9 @@ class OrderService
                         'variant_details' => $item['variant_details'],
                     ]);
 
-                    $this->decrementProductStock((int) $item['product_id'], $item['variant_details'] ?? null, (int) $item['quantity']);
+                    if (! isset($snapshots[$index])) {
+                        $this->decrementProductStock((int) $item['product_id'], $item['variant_details'] ?? null, (int) $item['quantity']);
+                    }
                 }
 
                 return $order;
@@ -272,7 +278,7 @@ class OrderService
     private function decrementProductStock(int $productId, ?array $variantDetails, int $quantity): void
     {
         /** @var Product|null $product */
-        $product = Product::find($productId);
+        $product = Product::lockForUpdate()->find($productId);
         if (! $product || ! $product->track_stock) {
             return;
         }
@@ -293,7 +299,10 @@ class OrderService
                     return $variant;
                 }
 
-                $variant['stock'] = max(0, $currentStock - $quantity);
+                if ($currentStock < $quantity) {
+                    throw ValidationException::withMessages(['items' => 'Insufficient stock. Please review your basket.']);
+                }
+                $variant['stock'] = $currentStock - $quantity;
 
                 return $variant;
             })->all();
@@ -309,6 +318,9 @@ class OrderService
         }
 
         if ($product->stock_quantity !== null) {
+            if ($product->stock_quantity < $quantity) {
+                throw ValidationException::withMessages(['items' => 'Insufficient stock. Please review your basket.']);
+            }
             $product->decrement('stock_quantity', $quantity);
         }
     }

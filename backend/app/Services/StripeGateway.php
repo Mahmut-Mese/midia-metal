@@ -56,4 +56,11 @@ class StripeGateway
     {
         return $this->client()->paymentIntents->retrieve($id, ['expand' => ['latest_charge']]);
     }
+
+    public function abandonIntent(string $id): PaymentIntent
+    {
+        return $this->client()->paymentIntents->cancel($id, ['cancellation_reason' => 'abandoned'], [
+            'idempotency_key' => 'abandon-stock-'.$id,
+        ]);
+    }
 }

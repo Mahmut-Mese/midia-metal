@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Inventory\InventoryReservations;
 use App\Models\Order;
 use App\Services\StripeGateway;
 use App\Services\StripePaymentVerifier;
@@ -56,6 +57,11 @@ class StripeWebhookController extends Controller
         $id = $event->data->object->id;
         $order = Order::where('stripe_payment_intent_id', $id)->first();
         if (! $order) {
+            if ($event->type === 'payment_intent.canceled') {
+                app(InventoryReservations::class)->releaseCancelledIntent($id);
+
+                return response()->json(['received' => true]);
+            }
             // Confirmation can reach Stripe before the browser has saved its order.
             $ours = ($event->data->object->metadata->checkout_source ?? null) === 'midia-metal';
 

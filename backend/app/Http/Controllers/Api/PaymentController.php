@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Inventory\CardHolds;
+use App\Inventory\InventoryReservations;
 use App\Models\Customer;
 use App\Models\CustomerPaymentMethod;
 use App\Services\PaymentVerificationException;
@@ -22,6 +24,7 @@ class PaymentController extends Controller
         private CheckoutCalculator $checkoutCalculator,
         private StripeGateway $gateway,
         private StripeCheckoutContext $context,
+        private InventoryReservations $inventory,
     ) {}
 
     /**
@@ -53,12 +56,19 @@ class PaymentController extends Controller
             'save_card' => 'nullable|boolean',
         ]);
 
+        $customer = auth('sanctum')->user();
+        $customer = $customer instanceof Customer ? $customer : null;
+        $fingerprint = $this->context->fingerprint($validated, $customer);
+        $attemptKey = hash('sha256', $validated['payment_attempt_id'].$fingerprint);
+        $reference = 'payment-'.$attemptKey.'-'.(! empty($validated['save_card']) ? 'save' : 'once');
+
         $totals = $this->checkoutCalculator->calculate(
             $validated['items'],
             $validated['coupon_code'] ?? null,
             $validated['fulfilment_method'] ?? 'delivery',
             $validated['shipping_option_token'] ?? null,
             ShippingManager::checkoutAddress($validated),
+            inventoryCredits: $this->inventory->credits(attempt: $reference),
         );
 
         // The server-issued quote identifies carriers in mixed baskets.
@@ -75,11 +85,6 @@ class PaymentController extends Controller
         if ($amountInPence <= 0) {
             return response()->json(['message' => 'The order total must be greater than zero.'], 422);
         }
-        $customer = auth('sanctum')->user();
-        $customer = $customer instanceof Customer ? $customer : null;
-        $fingerprint = $this->context->fingerprint($validated, $customer);
-        $attemptKey = hash('sha256', $validated['payment_attempt_id'].$fingerprint);
-
         $intentData = [
             'amount' => $amountInPence,
             'currency' => 'gbp',
@@ -108,22 +113,29 @@ class PaymentController extends Controller
             if ($customer && ! empty($validated['save_card'])) {
                 $intentData['setup_future_usage'] = 'off_session';
             }
-            $intent = $this->gateway->createIntent($intentData, 'payment-'.$attemptKey.'-'.(! empty($validated['save_card']) ? 'save' : 'once'));
+            $intent = $this->gateway->createIntent($intentData, $reference);
         } catch (\Exception $e) {
             report($e);
 
             return response()->json(['message' => 'Card payment is currently unavailable. Please try again later.'], 503);
         }
 
+        // A new intent cannot be confirmed in the browser until it has a hold.
+        if ($intent->status === 'canceled') {
+            return response()->json(['message' => 'Payment session expired. Please restart checkout.'], 409);
+        }
+        $reserved = $this->inventory->reserveCard($totals['items'], $reference, $intent->id);
+
         return response()->json([
             'client_secret' => $intent->client_secret,
+            'stock_reserved' => $reserved,
             'payment_intent_id' => $intent->id,
             'payment_token' => $this->context->issue($intent->id, $fingerprint, $totals['shipping_option'], $deliveryPhone),
             'amount' => $totals['total'],
         ]);
     }
 
-    public function status(Request $request)
+    public function status(Request $request, CardHolds $holds)
     {
         $data = $request->validate([
             'stripe_payment_intent_id' => 'required|string|starts_with:pi_',
@@ -137,6 +149,7 @@ class PaymentController extends Controller
             'items.*.selected_variants' => 'nullable|array',
             'coupon_code' => 'nullable|string', 'fulfilment_method' => 'nullable|in:delivery,click_collect',
             'shipping_option_token' => 'nullable|string',
+            'release_reservation' => 'sometimes|boolean',
         ]);
         $customer = auth('sanctum')->user();
         try {
@@ -146,7 +159,11 @@ class PaymentController extends Controller
                 return response()->json(['message' => 'Payment does not belong to this checkout.'], 403);
             }
 
-            return response()->json(['status' => $intent->status]);
+            if ($request->boolean('release_reservation') && $holds->active($intent->id)) {
+                $intent = $holds->abandon($intent);
+            }
+
+            return response()->json(['status' => $intent->status, 'stock_reserved' => $holds->active($intent->id)]);
         } catch (PaymentVerificationException $e) {
             return response()->json(['message' => $e->getMessage()], 403);
         } catch (\Exception $e) {

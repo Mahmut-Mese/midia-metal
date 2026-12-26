@@ -42,7 +42,16 @@ class AdminOrderResource extends JsonResource
         $lastEvent = last($meta['palletways_history'] ?? []);
         $cancellation = PalletwaysCancellation::forOrder($order);
 
-        return array_merge($order->toArray(), [
+        $data = $order->toArray();
+        if ($order->relationLoaded('items')) {
+            foreach ($order->items as $index => $item) {
+                if ($item->sku !== null) {
+                    $data['items'][$index]['sku'] = $item->sku;
+                }
+            }
+        }
+
+        return array_merge($data, [
             'tuffnells_booking' => TuffnellsBooking::adminDetails($order),
             'can_book_tuffnells' => isset($meta['selected_delivery_option']['carrier_options']['tuffnells'])
                 && (TuffnellsBooking::enabled() || (config('services.shipping.mock') && app()->environment('local', 'testing')))

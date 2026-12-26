@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Admin;
 
+use App\Models\Product;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 
@@ -57,6 +58,11 @@ class SaveProductRequest extends FormRequest
     /** @return array<string, mixed> */
     public function rules(): array
     {
+        $product = $this->route('product');
+        $simple = $product instanceof Product && ! $product->variants && ! $product->price_on_request;
+        $requireCount = $simple && ! $this->input('variants') && ! $this->boolean('price_on_request')
+            && $this->boolean('track_stock', $product->track_stock);
+
         return [
             'name' => 'required|string|max:255',
             'product_code' => 'nullable|string|max:100',
@@ -88,7 +94,16 @@ class SaveProductRequest extends FormRequest
             'active' => 'boolean',
             'order' => 'integer',
             'track_stock' => 'boolean',
-            'stock_quantity' => 'nullable|integer',
+            'inventory_version' => 'sometimes|integer|min:0',
+            'stock_quantity' => ($requireCount ? 'required' : 'nullable').'|integer|min:0|max:2147483647',
+            'sku' => 'nullable|string|max:40',
+            'item_id' => 'nullable|uuid',
+            'safety_stock' => 'nullable|integer|min:0|max:2147483647',
+            'variants.*' => 'array',
+            'variants.*.item_id' => 'nullable|uuid|distinct',
+            'variants.*.sku' => 'nullable|string|max:40',
+            'variants.*.stock' => 'nullable|integer|min:0|max:2147483647',
+            'variants.*.safety_stock' => 'nullable|integer|min:0|max:2147483647',
             'shipping_weight_kg' => 'nullable|numeric|min:0.01|max:999.999',
             'shipping_length_cm' => 'nullable|numeric|min:0.01|max:999.99',
             'shipping_width_cm' => 'nullable|numeric|min:0.01|max:999.99',
@@ -97,7 +112,7 @@ class SaveProductRequest extends FormRequest
             'ships_separately' => 'nullable|boolean',
             'freight_delivery_price' => 'nullable|numeric|min:0|max:9999.99',
             'specifications' => 'nullable|array',
-            'variants' => $this->boolean('price_on_request') ? 'nullable|array' : 'required|array|min:1',
+            'variants' => $this->boolean('price_on_request') || $simple ? 'nullable|array' : 'required|array|min:1',
             'variant_table_columns' => 'nullable|array',
             'variant_table_columns.dimension_unit' => 'sometimes|required|string|in:mm,cm,m',
         ];

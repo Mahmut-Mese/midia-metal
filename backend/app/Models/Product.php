@@ -52,7 +52,27 @@ class Product extends Model
 
     protected $attributes = ['pdf_download_enabled' => true];
 
-    protected $hidden = ['is_divider_bar'];
+    protected $hidden = ['is_divider_bar', 'inventory_version', 'catalogItems'];
+
+    public function catalogItems()
+    {
+        return $this->hasMany(CatalogItem::class)->whereNull('retired_at');
+    }
+
+    public function attributesToArray(): array
+    {
+        $attributes = parent::attributesToArray();
+        // Only the admin resource exposes the stable keys alongside private SKUs.
+        if (is_array($attributes['variants'] ?? null)) {
+            foreach ($attributes['variants'] as &$variant) {
+                if (is_array($variant)) {
+                    unset($variant['item_id']);
+                }
+            }
+        }
+
+        return $attributes;
+    }
 
     protected $appends = ['image_alt'];
 

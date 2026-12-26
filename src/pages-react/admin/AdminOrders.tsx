@@ -1200,6 +1200,7 @@ export default function AdminOrders() {
                     <div key={idx} className="flex justify-between items-center py-4 border-b last:border-0">
                       <div>
                         <p className="text-sm font-medium text-gray-900">{item.quantity}x {item.product_name}</p>
+                        {item.sku && <p className="mt-1 text-xs text-gray-600">SKU {item.sku}</p>}
                         {item.variant_details && (
                           <div className="mt-1 space-y-1">
                             {Object.entries(item.variant_details).map(([opt, value]: [string, any]) => (

@@ -40,8 +40,9 @@ describe("normalizeVariantStock", () => {
     expect(normalizeVariantStock("")).toBeNull();
   });
 
-  it("truncates floats to integer", () => {
-    expect(normalizeVariantStock("5.9")).toBe(5);
+  it("preserves decimal input so whole-unit validation can reject it", () => {
+    expect(normalizeVariantStock("5.9")).toBe(5.9);
+    expect(normalizeVariantStock("5units")).toBeNull();
   });
 });
 

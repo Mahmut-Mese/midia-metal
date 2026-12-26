@@ -9,7 +9,9 @@ class OrderItem extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['order_id', 'product_id', 'product_name', 'product_price', 'quantity', 'variant_details'];
+    protected $fillable = ['order_id', 'product_id', 'product_name', 'product_price', 'quantity', 'variant_details', 'catalog_item_id', 'sku'];
+
+    protected $hidden = ['catalog_item_id', 'sku'];
 
     protected $casts = [
         'variant_details' => 'array',

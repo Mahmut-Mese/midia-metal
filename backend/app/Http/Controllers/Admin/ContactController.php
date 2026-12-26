@@ -129,7 +129,8 @@ class ContactController extends Controller
                 $order->payment_status = $manualBankTransfer ? 'manual_refund_pending' : 'refund_pending';
             }
 
-            $order->save();
+            // Commit the cancellation and the stock release together.
+            $order->saveOrFail();
 
             if ($order->status !== $previousOrderStatus) {
                 $this->orderStatusNotifications->send($order, (string) $previousOrderStatus);

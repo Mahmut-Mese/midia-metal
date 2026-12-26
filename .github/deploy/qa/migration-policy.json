@@ -113,6 +113,10 @@
     "database/migrations/2026_12_18_180100_add_bank_transfer_attempt_to_orders.php": {
       "sha256": "de60aa17762cc30dc46f1e90fdf88570a2e5a27478d4eb40ffeac4cacd3ecec6",
       "rationale": "Adds two nullable hashes to orders. Only new bank transfer attempts set the unique hash. Existing orders and older writers can leave both columns null."
+    },
+    "database/migrations/2026_12_26_000000_add_catalog_inventory.php": {
+      "sha256": "168828d8246cd06be498091f0b8242b79f6449409e742d9566ba4d94b9f36b15",
+      "rationale": "New inventory tables start empty. Existing products default to version zero with legacy stock behaviour, and both order item fields are nullable. Enrol only after successful activation. Keep stock tracking off for the catalogue refresh."
     }
   }
 }

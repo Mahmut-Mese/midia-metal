@@ -9,7 +9,8 @@ import { getDimensionUnit, sizeLabelMeasurements } from "@/lib/dimensions";
 // -- Variant field normalization ---------------------------------------------
 
 export const normalizeVariantStock = (value: unknown): number | null => {
-    const parsed = Number.parseInt(String(value ?? ""), 10);
+    if (String(value ?? "").trim() === "") return null;
+    const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : null;
 };
 

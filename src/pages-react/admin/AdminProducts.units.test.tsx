@@ -87,6 +87,60 @@ async function saveProduct() {
   return savedProduct();
 }
 
+describe('inventory in the existing product editor', () => {
+  it.each<Mode>(['legacy', 'combination'])('saves the %s item identity and physical count separately from availability', async mode => {
+    const fixture = product(mode);
+    Object.assign(fixture, { inventory_version: 5 });
+    Object.assign(fixture.variants[0], {
+      sku: 'MM-ORIGINAL', item_id: 'item-one', safety_stock: 1, held_stock: 2, allocated_stock: 1, available_stock: 3,
+    });
+    await mountProducts([fixture]);
+    const summary = screen.getByText('Inventory & SKUs');
+    expect(summary.closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(summary);
+    expect(screen.getByText('Available 3')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/^Safety stock for/), { target: { value: '2' } });
+    expect(screen.getByText('Available 2')).toBeInTheDocument();
+    expect(screen.getByLabelText(/^SKU for/)).toHaveValue('MM-ORIGINAL');
+    const saved = await saveProduct();
+    expect(saved.inventory_version).toBe(5);
+    expect(saved.variants[0]).toMatchObject({ sku: 'MM-ORIGINAL', item_id: 'item-one', stock: 7, safety_stock: '2' });
+    const search = screen.getByPlaceholderText('Search products or SKUs...');
+    fireEvent.change(search, { target: { value: 'no-such-sku' } });
+    expect(screen.queryByRole('button', { name: 'Edit ' + fixture.name })).toBeNull();
+    fireEvent.change(search, { target: { value: 'mm-original' } });
+    expect(screen.getByRole('button', { name: 'Edit ' + fixture.name })).toBeInTheDocument();
+  });
+
+  it('clears the SKU, reserves and count on a cloned size row', async () => {
+    const fixture = product();
+    Object.assign(fixture.variants[0], { sku: 'MM-SIZE', item_id: 'item-one', safety_stock: 1, held_stock: 2 });
+    await mountProducts([fixture]);
+    fireEvent.click(screen.getByText('Inventory & SKUs'));
+    fireEvent.click(screen.getByRole('button', { name: 'Clone' }));
+    const fields = screen.getAllByLabelText(/^SKU for/);
+    expect(fields[0]).toHaveValue('MM-SIZE');
+    expect(fields[1]).toHaveValue('');
+    expect(screen.getByText('Available 0')).toBeInTheDocument();
+  });
+
+  it('keeps longer combination lists compact and edits the selected item only', async () => {
+    const fixture = product('combination');
+    fixture.variants = [1, 2, 3, 4].map(n => ({
+      ...fixture.variants[0], attributes: { Finish: 'Finish ' + n }, item_id: 'item-' + n, sku: 'MM-' + n,
+    }));
+    await mountProducts([fixture]);
+    fireEvent.click(screen.getByText('Inventory & SKUs'));
+    fireEvent.change(screen.getByLabelText('Inventory item'), { target: { value: 'item-3' } });
+    expect(screen.getByLabelText('SKU for Finish 3')).toHaveValue('MM-3');
+    fireEvent.change(screen.getByLabelText('Safety stock for Finish 3'), { target: { value: '4' } });
+    expect(screen.getByText('Available 3')).toBeInTheDocument();
+    const saved: { variants: Array<{ sku: string; safety_stock?: number | string }> } = await saveProduct();
+    expect(saved.variants.map(row => row.sku)).toEqual(['MM-1', 'MM-2', 'MM-3', 'MM-4']);
+    expect(saved.variants.map(row => Number(row.safety_stock || 0))).toEqual([0, 0, 4, 0]);
+  });
+});
+
 describe('product measurement units', () => {
   it.each<Mode>(['legacy', 'combination'])('saves and reopens sub-millimetre %s dimensions without changing prices or stock', async mode => {
     const fixture = product(mode);

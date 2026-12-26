@@ -99,4 +99,11 @@ class StripeGatewayFake extends StripeGateway
     {
         return PaymentIntent::constructFrom($this->intents[$id]);
     }
+
+    public function abandonIntent(string $id): PaymentIntent
+    {
+        $this->intents[$id]['status'] = 'canceled';
+
+        return $this->retrieveIntent($id);
+    }
 }

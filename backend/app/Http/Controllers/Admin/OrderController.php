@@ -70,6 +70,10 @@ class OrderController extends Controller
                 'payment_status.missing' => 'Payments and refunds update the payment status.',
             ]);
             $previousStatus = $order->status;
+            if (isset($validated['status']) && $validated['status'] !== $previousStatus
+                && DB::table('inventory_holds')->where('order_id', $order->id)->whereIn('status', ['released', 'dispatched'])->exists()) {
+                throw new ConflictHttpException('Stock for this order has already been released or dispatched. Start a new order to reserve it again.');
+            }
             $order->update($validated);
 
             return [$order, $previousStatus];
@@ -150,6 +154,9 @@ class OrderController extends Controller
             if ($entry && in_array($entry->status, ['booking', 'booked', 'cancelling', 'needs_review'], true) && ! $pastDelivery) {
                 return response()->json(['message' => 'Resolve the DPD collection before deleting this order.'], 409);
             }
+            if (DB::table('inventory_holds')->where('order_id', $order->id)->where('status', 'ordered')->exists()) {
+                throw new ConflictHttpException('This order has reserved stock. Complete or cancel it before deleting it.');
+            }
             $order->delete();
 
             return response()->json(['message' => 'Order deleted']);
@@ -211,7 +218,8 @@ class OrderController extends Controller
                 $newStatus = $order->payment_status;
                 $isFullRefund = $newStatus === 'refunded' || ($newStatus === 'refund_pending' && $requestedFullRefund);
                 if ($isFullRefund) {
-                    $order->update(['status' => 'cancelled']);
+                    $order->status = 'cancelled';
+                    $order->saveOrFail();
                 }
                 if ($order->status !== $previousOrderStatus) {
                     $this->orderStatusNotifications->send($order, $previousOrderStatus);

@@ -33,6 +33,7 @@ interface PaymentSetup {
   payment_intent_id: string;
   payment_token: string;
   amount: number;
+  stock_reserved?: boolean;
 }
 interface CheckoutSession {
   key: string;
@@ -75,18 +76,18 @@ function PaymentIsland() {
       try {
         const parsed = normalizeCheckoutForm(JSON.parse(stored));
         const previous = readCheckoutSession();
-        const [previousPayload] = previous?.setup ? JSON.parse(previous.key) : [];
-        const hasCardAttempt = previousPayload?.payment_method === "card";
+        const [previousPayload] = previous?.attempt || previous?.setup ? JSON.parse(previous.key) : [];
+        const hasCardAttempt = !!previous?.setup && previousPayload?.payment_method === "card";
         // A payment already started before the carrier rules changed must
         // remain recoverable. The server checks all new payment attempts.
         if (Object.keys(getCheckoutErrors(parsed, hasCardAttempt ? null : parsed.selectedShippingOption)).length) throw new Error('Invalid checkout details');
         sessionStorage.setItem("checkoutForm", JSON.stringify(parsed));
         setCheckoutForm(parsed);
+        if (previousPayload?.payment_method === "card") setSaveCard(Boolean(previousPayload.save_card));
         if (hasCardAttempt) {
           // Wait for the basket and coupon before letting a returning customer
           // switch away from a card payment that might already have succeeded.
           setRecoveringCard(true);
-          setSaveCard(Boolean(previousPayload.save_card));
         }
       } catch {
         // Invalid data, redirect back to checkout
@@ -114,6 +115,7 @@ function PaymentIsland() {
   const [selectedCardId, setSelectedCardId] = useState<string>("new");
 
   const paymentSession = useRef<CheckoutSession | null>(null);
+  const [verifiedHoldKey, setVerifiedHoldKey] = useState<string | null>(null);
   const [confirmedPayment, setConfirmedPayment] = useState<string | null>(null);
 
   const fulfilmentMethod = checkoutForm?.fulfillmentMethod === "click_collect" ? "click_collect" : "delivery";
@@ -180,6 +182,10 @@ function PaymentIsland() {
     };
   }, [checkoutForm, coupon?.code, fulfilmentMethod, shippingOptionToken, cart, method, customer, saveCard]);
   const sessionKey = JSON.stringify([orderPayload, customer?.id ?? null, totalForOrder]);
+  // Public availability excludes our own units. Only a matching server-verified
+  // reservation may cover that shortfall. Missing products and errors still block.
+  const stockOnly = !availability.checking && !availability.error && !cart.some(item => item.availability_error);
+  const usingHold = method === "card" && verifiedHoldKey === sessionKey && stockOnly;
 
   const assertCurrentTotal = useCallback(() => {
     if (!orderPayload) throw new Error("Missing checkout details.");
@@ -212,10 +218,55 @@ function PaymentIsland() {
     return session.setup;
   }, [assertCurrentTotal, orderPayload, sessionKey, totalForOrder]);
 
+  const cardStatus = useCallback((setup: PaymentSetup, release = false) =>
+    apiFetch<{ status: string; stock_reserved?: boolean }>("/v1/payment/status", {
+      method: "POST", body: JSON.stringify({
+        ...orderPayload, stripe_payment_intent_id: setup.payment_intent_id, payment_token: setup.payment_token,
+        ...(release ? { release_reservation: true } : {}),
+      }),
+    }), [orderPayload]);
+
+  const changePayment = async (next: () => void) => {
+    setPaymentError('');
+    const session = paymentSession.current;
+    if (method === "card" && session?.key === sessionKey && session.setup?.stock_reserved) {
+      setLoadingIntent(true);
+      try {
+        const result = await cardStatus(session.setup, true);
+        if (result.status === "succeeded") {
+          session.confirmed = true;
+          sessionStorage.setItem("stripeCheckout", JSON.stringify(session));
+          setConfirmedPayment(session.setup.payment_intent_id);
+          return;
+        }
+        if (result.status !== "canceled" || result.stock_reserved) {
+          setPaymentError("Your card payment is still pending. Check its status before changing payment.");
+          return;
+        }
+        paymentSession.current = null;
+        sessionStorage.removeItem("stripeCheckout");
+        setVerifiedHoldKey(null);
+        void availability.refresh();
+      } catch {
+        setPaymentError("We could not verify your card payment. Please try again before switching.");
+        return;
+      } finally {
+        setLoadingIntent(false);
+      }
+    }
+    setClientSecret(null);
+    next();
+  };
+
   useEffect(() => {
     if (!authReady || !orderPayload || method === "bank") return undefined;
+    let checkHold = false;
     try {
       const saved = readCheckoutSession();
+      // A lost setup response may also have reserved the last unit. Let the
+      // customer retry that exact attempt. The server checks its stock again.
+      checkHold = saved?.key === sessionKey && stockOnly && (!!saved.setup?.stock_reserved ||
+        (method === "card" && !!saved.attempt && !saved.setup));
       if (saved?.key === sessionKey && saved.setup && saved.confirmed) {
         paymentSession.current = saved;
         setMethod("card");
@@ -223,14 +274,14 @@ function PaymentIsland() {
         setConfirmedPayment(saved.setup.payment_intent_id);
         return undefined;
       }
-      if (!method && saved?.key === sessionKey && saved.setup && !availability.blocked && !couponState.blocked) {
+      if (!method && saved?.key === sessionKey && saved.setup && (!availability.blocked || checkHold) && !couponState.blocked) {
         // Check a matching card attempt first in case a redirect already completed the charge.
         paymentSession.current = saved;
         setMethod("card");
         return undefined;
       }
     } catch { /* An incomplete stored session is replaced on the next attempt. */ }
-    if (availability.blocked || couponState.blocked) { setClientSecret(null); return undefined; }
+    if ((availability.blocked && !checkHold) || couponState.blocked) { setClientSecret(null); return undefined; }
     setConfirmedPayment(null);
     if (method !== "card" || totalForOrder <= 0 || (fulfilmentMethod === "delivery" && !shippingOptionToken)) {
       setRecoveringCard(false);
@@ -242,11 +293,19 @@ function PaymentIsland() {
     setClientSecret(null);
     getCardSetup().then(async (setup) => {
       if (cancelled) return;
-      setClientSecret(setup.client_secret);
-      const result = await apiFetch<{ status: string }>("/v1/payment/status", {
-        method: "POST", body: JSON.stringify({ ...orderPayload, stripe_payment_intent_id: setup.payment_intent_id, payment_token: setup.payment_token }),
-      });
+      const result = await cardStatus(setup);
       if (cancelled) return;
+      if (result.status === "canceled") {
+        paymentSession.current = null;
+        sessionStorage.removeItem("stripeCheckout");
+        setVerifiedHoldKey(null);
+        throw new Error("Your payment session expired. Please return to checkout and review stock.");
+      }
+      if (setup.stock_reserved && !result.stock_reserved && result.status !== "succeeded") {
+        throw new Error("We could not confirm your reserved items. Please return to checkout.");
+      }
+      setVerifiedHoldKey(result.stock_reserved ? sessionKey : null);
+      setClientSecret(setup.client_secret);
       if (result.status === "succeeded") {
         const session = paymentSession.current;
         if (session?.key === sessionKey) {
@@ -271,7 +330,7 @@ function PaymentIsland() {
       }
     });
     return () => { cancelled = true; };
-  }, [method, sessionKey, authReady, availability.blocked, couponState.blocked, orderPayload, totalForOrder, fulfilmentMethod, shippingOptionToken, getCardSetup]);
+  }, [method, sessionKey, authReady, availability.blocked, couponState.blocked, orderPayload, totalForOrder, fulfilmentMethod, shippingOptionToken, getCardSetup, stockOnly, cardStatus]);
 
   const submitOrder = async (payload: Record<string, unknown>) => {
     const order = await apiFetch<{ confirmation: { order: string; token: string } }>("/v1/orders", {
@@ -359,7 +418,7 @@ function PaymentIsland() {
                   key={m.id}
                   className={`flex items-start gap-4 p-5 border cursor-pointer transition-colors ${method === m.id ? "border-orange bg-[#fff3e9]" : "border-[#cad4e4] bg-[#f0f3f7] hover:border-orange/60"}`}
                 >
-                  <input type="radio" name="payment" disabled={isSubmitting || recoveringCard || !!confirmedPayment} checked={method === m.id} onChange={() => { setPaymentError(''); setClientSecret(null); setMethod(m.id); }} className="accent-orange mt-1" />
+                  <input type="radio" name="payment" disabled={isSubmitting || recoveringCard || loadingIntent || !!confirmedPayment} checked={method === m.id} onChange={() => void changePayment(() => setMethod(m.id))} className="accent-orange mt-1" />
                   <m.icon className="w-5 h-5 text-primary mt-0.5 flex-shrink-0" />
                   <div>
                     <p className="text-[16px] font-semibold text-primary leading-none">{m.label}</p>
@@ -378,10 +437,10 @@ function PaymentIsland() {
               </div>
             )}
             {/* Card: Stripe Elements */}
-            {!confirmedPayment && <CartAvailabilityNotice state={availability} />}
+            {!confirmedPayment && !usingHold && <CartAvailabilityNotice state={availability} />}
             {!confirmedPayment && <CartCouponNotice state={couponState} />}
             {paymentError && <p role="alert" className="mb-4 text-sm text-red-700">{paymentError}</p>}
-            {method === "card" && !confirmedPayment && !availability.blocked && !couponState.blocked && (
+            {method === "card" && !confirmedPayment && (!availability.blocked || usingHold) && !couponState.blocked && (
               <div className="border border-[#cad4e4] bg-[#f0f3f7] p-6 md:p-8">
                 <h3 className="font-sans text-[24px] md:text-[30px] leading-none font-semibold text-primary mb-6 flex items-center gap-3">
                   <Lock className="w-5 h-5 text-orange" /> Card Details
@@ -421,7 +480,7 @@ function PaymentIsland() {
                       isSubmitting={isSubmitting}
                       totalFormatted={totalFormatted}
                       saveCard={saveCard}
-                      setSaveCard={setSaveCard}
+                      setSaveCard={value => void changePayment(() => setSaveCard(value))}
                       showSaveCheckbox={!!customer}
                       onSuccess={createCardOrder}
                       onBusy={setIsSubmitting}

@@ -6,7 +6,9 @@ import { $cart, clearCart } from '@/stores/cart';
 import { $customer, $isAuthLoading, $authError } from '@/stores/auth';
 import PaymentIsland from './PaymentIsland';
 
-vi.mock('@/hooks/use-cart-availability', () => ({ useCartAvailability: () => ({ blocked: false, checking: false, error: '', issues: [], refresh: vi.fn() }) }));
+const availability = vi.hoisted(() => ({ blocked: false, checking: false, error: '', issues: [] as string[], refresh: vi.fn() }));
+vi.mock('@/hooks/use-cart-availability', () => ({ useCartAvailability: () => availability }));
+vi.mock('@/components/CardPayment', () => ({ default: () => <div>Card payment ready</div> }));
 vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), apiFetch: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@stripe/react-stripe-js', () => ({
@@ -18,6 +20,8 @@ vi.mock('@stripe/react-stripe-js', () => ({
 
 beforeEach(() => {
   clearCart();
+  availability.blocked = false;
+  availability.issues = [];
   vi.resetAllMocks();
   sessionStorage.clear();
   vi.stubGlobal('crypto', { randomUUID: () => 'test-attempt' });
@@ -33,6 +37,66 @@ beforeEach(() => {
 });
 
 afterEach(() => { cleanup(); clearCart(); sessionStorage.clear(); vi.unstubAllGlobals(); });
+
+it('reuses the same attempt after a lost response reserved the last unit', async () => {
+  const attempts: string[] = [];
+  vi.mocked(apiFetch).mockImplementation(async (endpoint, options) => {
+    if (endpoint === '/v1/payment/intent') {
+      attempts.push(JSON.parse(options!.body as string).payment_attempt_id);
+      if (attempts.length === 1) throw new Error('Connection lost');
+      return { stock_reserved: true, client_secret: 'secret', payment_intent_id: 'pi_retry', payment_token: 'token', amount: 19 };
+    }
+    if (endpoint === '/v1/payment/status') return { status: 'requires_payment_method', stock_reserved: true };
+    throw new Error('Unexpected call');
+  });
+  const first = render(<PaymentIsland />);
+  fireEvent.click(screen.getByRole('radio', { name: /^Credit/ }));
+  await screen.findByRole('alert');
+  first.unmount();
+  availability.blocked = true;
+  availability.issues = ['Fan is out of stock.'];
+  vi.stubGlobal('crypto', { randomUUID: () => 'new-attempt' });
+  render(<PaymentIsland />);
+  fireEvent.click(screen.getByRole('radio', { name: /^Credit/ }));
+  await screen.findByText('Card payment ready');
+  expect(attempts).toEqual(['test-attempt', 'test-attempt']);
+});
+
+it.each(['canceled', 'processing', 'succeeded'])('handles a %s card when switching away from a reserved basket', async status => {
+  vi.mocked(apiFetch).mockImplementation(async (endpoint, options) => {
+    const payload = JSON.parse(options!.body as string);
+    if (endpoint === '/v1/payment/intent') return {
+      stock_reserved: true, client_secret: 'secret', payment_intent_id: 'pi_stock', payment_token: 'token', amount: 19,
+    };
+    if (endpoint === '/v1/payment/status') return payload.release_reservation
+      ? { status, stock_reserved: status !== 'canceled' } : { status: 'requires_payment_method', stock_reserved: true };
+    throw new Error('Unexpected call');
+  });
+  const first = render(<PaymentIsland />);
+  fireEvent.click(screen.getByRole('radio', { name: /^Credit/ }));
+  await screen.findByText('Card payment ready');
+  first.unmount();
+
+  // On reload the public stock count shows zero because this payment holds the last unit.
+  availability.blocked = true;
+  availability.issues = ['Fan is out of stock.'];
+  render(<PaymentIsland />);
+  await screen.findByText('Card payment ready');
+  expect(screen.queryByText('Fan is out of stock.')).toBeNull();
+  availability.blocked = false;
+  fireEvent.click(screen.getByRole('radio', { name: /^Bank Transfer/ }));
+  await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.at(-1)?.[1]?.body).toContain('"release_reservation":true'));
+  if (status === 'canceled') {
+    expect(await screen.findByRole('button', { name: 'Place order' })).toBeEnabled();
+    expect(sessionStorage.getItem('stripeCheckout')).toBeNull();
+    expect(availability.refresh).toHaveBeenCalledOnce();
+  } else {
+    if (status === 'processing') expect(await screen.findByRole('alert')).toHaveTextContent('pending');
+    else expect(await screen.findByRole('button', { name: 'Complete order confirmation' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Place order' })).toBeNull();
+    expect(sessionStorage.getItem('stripeCheckout')).not.toBeNull();
+  }
+});
 
 it('clears a failed card setup when switching to bank and displays direct bank order errors', async () => {
   const cardError = 'Card payment is currently unavailable. Please try again later.';
