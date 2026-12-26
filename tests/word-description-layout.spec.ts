@@ -6,7 +6,7 @@ test('saved Word descriptions retain formatting and keep wide data tables inside
   expect(login.ok()).toBeTruthy();
   const description = '<div style="display:flex;justify-content:center"><div class="word-paste"><h1>Fan overview</h1><div class="word-table"><table style="width:100%"><tbody><tr><td style="width:55%"><p>A <strong>compact blower</strong> with adjustable speed. The description must stay readable on a phone.</p></td><td style="width:5%">&nbsp;</td><td style="width:40%"><img src="/images/ventilation-fan-circular.png" alt="Fan photo"></td></tr></tbody></table></div><div class="word-table word-table--bordered"><table><tbody><tr><td>Airflow</td><td>Static pressure</td><td>Total pressure</td><td>Speed</td><td>Noise</td></tr><tr><td>1400</td><td>0</td><td>65</td><td>1200</td><td>60.3</td></tr></tbody></table></div></div></div>';
   const saved = await request.post(`${admin}/products`, { data: {
-    name: 'Word layout regression', price: '£10.00', active: true, image: '/images/ventilation-fan-circular.png',
+    name: 'Word layout regression', product_code: 'QA-WORD-01', price: '£10.00', active: true, image: '/images/ventilation-fan-circular.png',
     variants: [{ option: 'Model', value: 'Test', price: '£10.00' }], description,
   } });
   expect(saved.status()).toBe(201);

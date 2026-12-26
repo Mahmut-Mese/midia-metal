@@ -9,7 +9,7 @@ test('a newly published product appears first after refreshing the default shop'
   const login = await request.post(`${admin}/login`, { data: { email: 'admin@midiametal.com', password: 'password' } });
   expect(login.ok()).toBeTruthy();
   const saved = await request.post(`${admin}/products`, { data: {
-    name: 'Latest publishing regression', price: '£11.00', active: true, order: 9999,
+    name: 'Latest publishing regression', product_code: 'QA-PUBLISH-01', price: '£11.00', active: true, order: 9999,
     product_category_id: 1, image: '/images/baffle-filter.jpg',
     variants: [{ option: 'Model', value: 'Test', price: '£11.00' }],
   } });
