@@ -7,8 +7,11 @@ use App\Channels\MarketplaceShipping;
 use App\Inventory\CatalogInventory;
 use App\Inventory\InventoryReservations;
 use App\Models\AdminUser;
+use App\Models\DpdPickup;
 use App\Models\Order;
 use App\Models\Product;
+use App\Shipping\DpdCollectionClient;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,15 +19,19 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 class MarketplaceShippingTest extends TestCase
 {
     use RefreshDatabase;
 
+    private array $scans = [];
+
     protected function setUp(): void
     {
         parent::setUp();
+        $this->travelTo(CarbonImmutable::parse('2026-12-10 13:55', 'Europe/London'));
         Http::preventStrayRequests();
         Mail::fake();
         Storage::fake('local');
@@ -58,14 +65,27 @@ class MarketplaceShippingTest extends TestCase
         return $order->refresh();
     }
 
-    private function act(Order $order, string $action = 'book', ?string $tracking = null)
+    private function act(Order $order, string $action = 'book'): TestResponse
     {
-        return $this->postJson("/api/admin/orders/$order->id/channel-dispatch", array_filter([
-            'action' => $action, 'confirmed' => true, 'tracking' => $tracking,
-        ]));
+        $payload = ['action' => $action];
+        if ($action === 'book') {
+            $payload['confirmed'] = true;
+        }
+
+        return $this->postJson("/api/admin/orders/$order->id/channel-dispatch", $payload);
     }
 
-    public function test_simulation_never_calls_a_courier_or_seller_and_handover_is_single_use(): void
+    private function ready(Order $order): TestResponse
+    {
+        return $this->postJson("/api/admin/orders/$order->id/shipping/pickup/ready");
+    }
+
+    private function scan(string $tracking, string $status): void
+    {
+        $this->scans = [['parcelNumber' => $tracking, 'deliveryStatus' => $status]];
+    }
+
+    public function test_simulated_collection_uses_the_ready_button_and_clock_without_any_external_calls(): void
     {
         $order = $this->seller();
         $path = "/api/admin/orders/$order->id";
@@ -74,24 +94,66 @@ class MarketplaceShippingTest extends TestCase
         $this->postJson($path.'/channel-dispatch', ['action' => 'book'])->assertUnprocessable();
         $this->postJson($path.'/shipping/label')->assertForbidden();
         $this->postJson($path.'/refund')->assertForbidden();
-        $this->postJson($path.'/shipping/pickup/ready')->assertForbidden();
+        $this->ready($order)->assertForbidden();
         $this->getJson($path.'/shipping/label/download')->assertForbidden();
         $tracking = $this->act($order)->assertOk()->assertJsonPath('status', 'processing')
-            ->assertJsonPath('dispatch.state', 'labelled')->assertJsonMissingPath('shipping_metadata')->json('dispatch.tracking');
+            ->assertJsonPath('dispatch.state', 'labelled')->assertJsonPath('can_mark_dpd_ready', true)
+            ->assertJsonMissingPath('shipping_metadata')->json('dispatch.tracking');
         $this->assertStringStartsWith('TEST-DPD-', $tracking);
         $this->assertStringNotContainsString('SIMULATION', DB::table('marketplace_dispatches')->value('label'));
         $this->get($path.'/channel-label')->assertOk()->assertSeeText('NOT VALID FOR SHIPPING');
         $this->act($order)->assertConflict();
-        $this->act($order, 'handover', 'wrong')->assertConflict();
-        $this->act($order, 'handover', $tracking)->assertOk()->assertJsonPath('status', 'shipped')
+        $this->postJson($path.'/channel-dispatch', ['action' => 'handover', 'tracking' => $tracking, 'confirmed' => true])
+            ->assertUnprocessable();
+        $this->ready($order)->assertOk()->assertJsonPath('order.status', 'processing')
+            ->assertJsonPath('order.can_mark_dpd_ready', false)->assertJsonPath('order.dpd_pickup.status', 'ready')
+            ->assertJsonPath('order.dpd_pickup.reference', null)->assertJsonMissingPath('order.customer_email');
+        $this->assertDatabaseHas('dpd_pickup_orders', ['order_id' => $order->id, 'status' => 'practice_ready', 'dpd_pickup_id' => null]);
+        $this->artisan('shipping:book-dpd-pickups')->assertSuccessful();
+        $this->travel(29)->seconds();
+        $this->act($order, 'refresh')->assertOk()->assertJsonPath('dpd_pickup.status', 'ready');
+        $this->travel(1)->second();
+        app(MarketplaceShipping::class)->maintain();
+        $this->getJson($path)->assertOk()->assertJsonPath('dpd_pickup.status', 'booked')
+            ->assertJsonPath('dpd_pickup.reference', null)->assertJsonPath('status', 'processing')
+            ->assertJsonPath('tracking_acknowledgement', null);
+        $this->assertDatabaseHas('dpd_pickup_orders', ['order_id' => $order->id, 'status' => 'practice_booked', 'dpd_pickup_id' => null]);
+        $this->travel(30)->seconds();
+        $this->act($order, 'refresh')->assertOk()->assertJsonPath('status', 'shipped')
             ->assertJsonPath('tracking_acknowledgement', 'simulated')->assertJsonPath('dispatch.state', 'confirmed');
-        $this->act($order, 'handover', $tracking)->assertConflict();
         $this->getJson($path.'/channel-label')->assertConflict();
+        $this->travel(60)->seconds();
+        app(MarketplaceShipping::class)->maintain();
+        $this->getJson($path)->assertOk()->assertJsonPath('status', 'delivered')
+            ->assertJsonPath('tracking_acknowledgement', 'simulated');
         $this->assertDatabaseHas('marketplace_dispatches', ['order_id' => $order->id, 'label' => null]);
         $this->assertDatabaseCount('inventory_holds', 0);
-        $this->assertDatabaseCount('dpd_pickup_orders', 0);
+        $this->assertDatabaseEmpty('dpd_pickups');
         Http::assertNothingSent();
         Mail::assertNothingSent();
+    }
+
+    public function test_simulated_collection_can_be_removed_and_requeued_without_leaking_into_dpd(): void
+    {
+        $order = $this->seller('ebay-uk');
+        $this->act($order)->assertOk();
+        $cancel = "/api/admin/orders/$order->id/shipping/pickup/cancel";
+        $this->ready($order)->assertOk();
+        $this->postJson($cancel, ['expected_status' => 'ready'])->assertOk()
+            ->assertJsonPath('order.can_mark_dpd_ready', true)->assertJsonPath('order.dpd_pickup', null);
+        $this->travel(2)->minutes();
+        app(MarketplaceShipping::class)->maintain();
+        $this->ready($order)->assertOk()->assertJsonPath('order.dpd_pickup.status', 'ready');
+        $this->travel(30)->seconds();
+        $this->act($order, 'refresh')->assertOk()->assertJsonPath('dpd_pickup.status', 'booked');
+        $this->postJson($cancel, ['expected_status' => 'ready'])->assertConflict();
+        $this->postJson($cancel, ['expected_status' => 'booked', 'reference' => null])->assertOk()
+            ->assertJsonPath('order.can_mark_dpd_ready', true);
+        $this->travel(2)->minutes();
+        app(MarketplaceShipping::class)->maintain();
+        $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'processing', 'tracking_acknowledgement' => null]);
+        $this->assertDatabaseEmpty('dpd_pickups');
+        Http::assertNothingSent();
     }
 
     public function test_website_fba_unpaid_hold_missing_item_and_stale_parcel_fail_closed(): void
@@ -118,9 +180,9 @@ class MarketplaceShippingTest extends TestCase
         $line->product->update(['ships_separately' => true]);
         $this->act($order)->assertConflict();
         $line->update(['quantity' => 1]);
-        $tracking = $this->act($order)->assertOk()->json('dispatch.tracking');
+        $this->act($order)->assertOk();
         $line->update(['quantity' => 2]);
-        $this->act($order, 'handover', $tracking)->assertConflict();
+        $this->ready($order)->assertConflict();
         $this->travel(8)->days();
         app(MarketplaceShipping::class)->maintain();
         $this->assertDatabaseHas('marketplace_dispatches', ['order_id' => $order->id, 'label' => null]);
@@ -168,10 +230,77 @@ class MarketplaceShippingTest extends TestCase
         unset($remote['fulfillmentStartInstructions'][0]['ebaySupportedFulfillment']);
         $tracking = $this->act($order)->assertOk()->json('dispatch.tracking');
         $remote['fulfillmentStartInstructions'][0]['shippingStep']['shipTo']['contactAddress']['city'] = 'Changed';
-        $this->act($order, 'handover', $tracking)->assertConflict();
+        $this->ready($order)->assertConflict();
+        $this->assertDatabaseEmpty('dpd_pickup_orders');
         $remote['fulfillmentStartInstructions'][0]['shippingStep']['shipTo']['contactAddress']['city'] = 'Ilford';
-        $this->act($order, 'handover', $tracking)->assertOk()->assertJsonPath('dispatch.state', 'confirmed');
+        $this->ready($order)->assertOk()->assertJsonPath('order.dpd_pickup.status', 'ready');
+        $this->scan($tracking, 'Out for delivery');
+        $remote['lineItems'][0]['lineItemId'] = 'replaced';
+        $this->act($order, 'refresh')->assertConflict();
+        Http::assertNotSent(fn (Request $r) => str_ends_with($r->url(), '/shipping_fulfillment'));
+        $this->assertDatabaseHas('inventory_holds', ['order_id' => $order->id, 'status' => 'ordered']);
+        $remote['lineItems'][0]['lineItemId'] = 'line-1';
+        $this->act($order, 'refresh')->assertOk()->assertJsonPath('status', 'shipped')->assertJsonPath('dispatch.state', 'confirmed');
         $this->assertDatabaseHas('marketplace_dispatches', ['order_id' => $order->id, 'receipt' => '987', 'label' => null]);
+    }
+
+    public function test_live_seller_and_website_parcels_share_one_collection_without_confirming_dispatch(): void
+    {
+        $order = $this->seller('amazon-uk', true);
+        $remote = [];
+        $this->provider($order, $remote);
+        $carrier = $this->mock(DpdCollectionClient::class);
+        $carrier->expects('availableDates')->andReturn([[
+            'date' => '2026-12-10', 'firstInArea' => '09:00', 'lastInArea' => '17:00', 'collectionCutOff' => '14:00',
+        ]]);
+        $carrier->expects('book')->with('2026-12-10', '13:55', '17:00', 2, 2.90)->andReturn([
+            'collectionReference' => 'REF1234', 'collectionCode' => '1234*12345*123456',
+            'contactName' => 'Warehouse', 'email' => 'warehouse@example.test',
+        ]);
+        $website = Order::factory()->processing()->paid()->create();
+        $path = "shipping-labels/dpd/$website->id/label.html";
+        Storage::disk('local')->put($path, '<html>Website parcel label</html>');
+        $website->update(['shipping_metadata' => [
+            'parcels' => [['carrier' => 'dpd', 'reference' => 'parcel_1', 'weight' => 1.25]],
+            'shipments' => [['provider' => 'dpd', 'status' => 'pre_transit', 'parcel_reference' => 'parcel_1',
+                'shipment_id' => 'website-parcel', 'tracking_number' => '15501234567891', 'label_path' => $path]],
+        ]]);
+        $this->ready($website)->assertOk();
+        $tracking = $this->act($order)->assertOk()->assertJsonPath('dispatch.parcel.weight', 1.65)->json('dispatch.tracking');
+        $this->ready($order)->assertOk()->assertJsonPath('order.dpd_pickup.status', 'ready');
+        $this->artisan('shipping:book-dpd-pickups')->assertSuccessful();
+        $this->artisan('shipping:book-dpd-pickups')->assertSuccessful();
+        $pickup = DpdPickup::sole();
+        $this->assertEqualsCanonicalizing([$website->id, $order->id], $pickup->orders()->pluck('order_id')->all());
+        $this->getJson("/api/admin/orders/$order->id")->assertOk()->assertJsonPath('status', 'processing')
+            ->assertJsonPath('dpd_pickup.status', 'booked')->assertJsonPath('dpd_pickup.reference', 'REF1234')
+            ->assertJsonPath('dpd_pickup.order_count', 2)->assertJsonPath('tracking_acknowledgement', null)
+            ->assertJsonMissingPath('customer_email')->assertDontSee('Private Recipient');
+        $this->assertDatabaseHas('inventory_holds', ['order_id' => $order->id, 'status' => 'ordered']);
+        Http::assertNotSent(fn (Request $r) => str_ends_with($r->url(), '/shipmentConfirmation'));
+
+        $this->scan($tracking, 'Collected');
+        $this->act($order, 'refresh')->assertOk()->assertJsonPath('status', 'shipped')->assertJsonPath('dpd_pickup', null);
+        $this->postJson("/api/admin/orders/$website->id/shipping/pickup/cancel",
+            ['expected_status' => 'booked', 'reference' => 'REF1234'])->assertConflict();
+        $this->assertSame('booked', $pickup->refresh()->status);
+    }
+
+    public function test_a_collection_after_the_seller_deadline_cannot_be_booked(): void
+    {
+        $order = $this->seller('ebay-uk', true);
+        $remote = [];
+        $this->provider($order, $remote, 201);
+        $this->act($order)->assertOk();
+        $this->ready($order)->assertOk();
+        $carrier = $this->mock(DpdCollectionClient::class);
+        $carrier->expects('availableDates')->andReturn([[
+            'date' => '2026-12-11', 'firstInArea' => '14:00', 'lastInArea' => '17:00', 'collectionCutOff' => '14:00',
+        ]]);
+        $carrier->shouldNotReceive('book');
+        $this->artisan('shipping:book-dpd-pickups')->assertSuccessful();
+        $this->getJson("/api/admin/orders/$order->id")->assertOk()->assertJsonPath('dpd_pickup.status', 'failed')
+            ->assertJsonPath('status', 'processing')->assertJsonPath('tracking_acknowledgement', null);
     }
 
     /** Use strict HTTP fakes to exercise the actual production-only paths. */
@@ -224,6 +353,7 @@ class MarketplaceShippingTest extends TestCase
                 str_contains($url, '/orders/2026-01-01/') => Http::response(['order' => $remote]),
                 str_contains($url, '/sell/fulfillment/v1/order/') => Http::response($remote),
                 str_ends_with($url, '/auth/access') => Http::response(['data' => ['accessToken' => 'test']]),
+                str_ends_with($url, '/v1/customer/parcel/tracking') => Http::response(['data' => ['parcelDetails' => $this->scans]]),
                 str_ends_with($url, '/outboundservices') => Http::response(['data' => [['networkKey' => '1^12', 'networkDesc' => 'DPD NEXT DAY',
                     'product' => ['productDesc' => 'Parcel'], 'service' => ['serviceDesc' => 'Dpd Next Day'], 'networkDetails' => ['shipToPickup' => 'N'], 'proforma' => 'N']]]),
                 str_ends_with($url, '/domestic') => $bookingTimeout ? Http::response('', 504) : Http::response(['data' => [
@@ -234,7 +364,7 @@ class MarketplaceShippingTest extends TestCase
         });
     }
 
-    public function test_amazon_revalidates_before_handover_and_only_confirms_once_without_disclosing_the_address(): void
+    public function test_amazon_waits_for_matching_transit_revalidates_and_only_confirms_once(): void
     {
         $order = $this->seller('amazon-uk', true);
         $remote = [];
@@ -244,16 +374,60 @@ class MarketplaceShippingTest extends TestCase
         $this->assertStringNotContainsString('Private Recipient', DB::table('marketplace_dispatches')->value('label'));
         $this->assertSame([], Storage::disk('local')->allFiles());
         $remote['orderItems'][0]['cancellation'] = ['cancellationRequest' => ['requester' => 'BUYER']];
-        $this->act($order, 'handover', $tracking)->assertConflict();
+        $this->ready($order)->assertConflict();
         unset($remote['orderItems'][0]['cancellation']);
-        $this->act($order, 'handover', $tracking)->assertOk()->assertJsonPath('tracking_acknowledgement', 'confirmed');
+        $this->ready($order)->assertOk()->assertJsonPath('order.status', 'processing');
+        foreach ([['15501234567891', 'Delivered'], [$tracking, 'Customer data received'], [$tracking, 'Unknown']] as [$number, $status]) {
+            $this->scan($number, $status);
+            $this->act($order, 'refresh')->assertOk()->assertJsonPath('status', 'processing')
+                ->assertJsonPath('tracking_acknowledgement', null);
+        }
+        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/v1/customer/parcel/tracking') && $r['parcelNumbers'] === [$tracking]);
+        $this->scan($tracking, 'In transit');
+        $remote['recipient']['deliveryAddress']['city'] = 'New destination';
+        $this->act($order, 'refresh')->assertConflict();
+        Http::assertNotSent(fn (Request $r) => str_ends_with($r->url(), '/shipmentConfirmation'));
+        $this->assertDatabaseHas('inventory_holds', ['order_id' => $order->id, 'status' => 'ordered']);
+        $remote['recipient']['deliveryAddress']['city'] = 'Ilford';
+        $this->act($order, 'refresh')->assertOk()->assertJsonPath('status', 'shipped')
+            ->assertJsonPath('tracking_acknowledgement', 'confirmed')->assertDontSee('Private Recipient');
         Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/shipmentConfirmation')
             && $r['packageDetail']['orderItems'] === [['orderItemId' => 'line-1', 'quantity' => 1]]
             && $r['packageDetail']['trackingNumber'] === $tracking && $r['marketplaceId'] === MarketplaceClient::UK);
+        $this->act($order, 'refresh')->assertOk()->assertJsonPath('status', 'shipped');
+        $this->scan($tracking, 'Delivered');
+        $this->act($order, 'refresh')->assertOk()->assertJsonPath('status', 'delivered')
+            ->assertJsonPath('tracking_acknowledgement', 'confirmed');
+        $this->act($order, 'refresh')->assertOk()->assertJsonPath('status', 'delivered');
+        $this->assertCount(1, Http::recorded(fn (Request $r) => str_ends_with($r->url(), '/shipmentConfirmation')));
         $this->assertDatabaseHas('inventory_holds', ['order_id' => $order->id, 'status' => 'dispatched']);
         $this->assertDatabaseHas('catalog_items', ['on_hand' => 2, 'held' => 0]);
         $this->assertStringNotContainsString('Private Recipient', json_encode(DB::table('audit_logs')->get()));
-        $this->act($order, 'handover', $tracking)->assertConflict();
+        Mail::assertNothingSent();
+    }
+
+    public function test_polling_can_receive_delivery_first_after_label_expiry_and_dispatch_exactly_once(): void
+    {
+        $order = $this->seller('amazon-uk', true);
+        $remote = [];
+        $this->provider($order, $remote);
+        $tracking = $this->act($order)->assertOk()->json('dispatch.tracking');
+        $this->ready($order)->assertOk();
+        $this->scan($tracking, 'Delivered');
+        $this->travel(8)->days();
+        config(['services.shipping.tracking_poll_enabled' => false]);
+        app(MarketplaceShipping::class)->maintain();
+        $this->assertDatabaseHas('marketplace_dispatches', ['order_id' => $order->id, 'label' => null]);
+        Http::assertNotSent(fn (Request $r) => str_ends_with($r->url(), '/v1/customer/parcel/tracking'));
+        config(['services.shipping.tracking_poll_enabled' => true]);
+        app(MarketplaceShipping::class)->maintain();
+        $this->travel(6)->minutes();
+        app(MarketplaceShipping::class)->maintain();
+        $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'delivered', 'tracking_acknowledgement' => 'confirmed']);
+        $this->assertDatabaseHas('inventory_holds', ['order_id' => $order->id, 'status' => 'dispatched']);
+        $this->assertDatabaseHas('catalog_items', ['on_hand' => 2, 'held' => 0]);
+        $this->assertCount(1, Http::recorded(fn (Request $r) => str_ends_with($r->url(), '/v1/customer/parcel/tracking')));
+        $this->assertCount(1, Http::recorded(fn (Request $r) => str_ends_with($r->url(), '/shipmentConfirmation')));
         Mail::assertNothingSent();
     }
 
@@ -263,8 +437,15 @@ class MarketplaceShippingTest extends TestCase
         $remote = [];
         $this->provider($order, $remote, 504);
         $tracking = $this->act($order)->assertOk()->json('dispatch.tracking');
-        $this->act($order, 'handover', $tracking)->assertOk()->assertJsonPath('dispatch.state', 'review');
-        $this->act($order, 'check')->assertOk()->assertJsonPath('dispatch.state', 'confirmed');
+        $this->ready($order)->assertOk();
+        $this->scan($tracking, 'Collected');
+        $this->act($order, 'refresh')->assertOk()->assertJsonPath('dispatch.state', 'review')
+            ->assertJsonPath('tracking_acknowledgement', 'action_required');
+        $this->scan($tracking, 'Delivered');
+        $this->act($order, 'refresh')->assertOk()->assertJsonPath('status', 'delivered')
+            ->assertJsonPath('dispatch.state', 'review');
+        $this->act($order, 'check')->assertOk()->assertJsonPath('dispatch.state', 'confirmed')
+            ->assertJsonPath('status', 'delivered');
         app(MarketplaceShipping::class)->sync($order->id);
         $this->assertSame(1, Http::recorded(fn (Request $r) => str_ends_with($r->url(), '/domestic'))->count());
         $this->assertSame(1, Http::recorded(fn (Request $r) => $r->method() === 'POST' && str_ends_with($r->url(), '/shipping_fulfillment')

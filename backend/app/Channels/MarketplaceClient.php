@@ -39,7 +39,8 @@ class MarketplaceClient
             return null;
         }
 
-        return hash('sha256', implode('|', [$channel, $settings['seller'], $settings['client_id'], $settings['service'], $settings['carrier_code']]));
+        return hash('sha256', implode('|', [$channel, $settings['seller'], $settings['client_id'], $settings['service'], $settings['carrier_code'],
+            trim((string) config('services.shipping.carriers.dpd.key'))]));
     }
 
     private function request(Order $order): PendingRequest

@@ -6,7 +6,9 @@ use App\Inventory\InventoryReservations;
 use App\Models\MarketplaceDispatch;
 use App\Models\Order;
 use App\Shipping\BookingNotCreated;
+use App\Shipping\DpdGateway;
 use App\Shipping\ShippingManager;
+use Carbon\CarbonInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -54,17 +56,17 @@ final class MarketplaceShipping
 
     private function sameAccount(Order $order, MarketplaceDispatch $dispatch): void
     {
-        DispatchBlocked::unless($dispatch->account_key === $this->parcel->account($order)
-            && $dispatch->channel === $order->order_channel && $dispatch->external_ref === $order->external_order_ref
-            && $dispatch->simulated === $this->parcel->simulated($order),
+        DispatchBlocked::unless($this->parcel->matches($order, $dispatch),
             'The order or seller account has changed. Check the seller portal.');
     }
 
-    private function validLabel(MarketplaceDispatch $dispatch, array $local): void
+    private function validLabel(MarketplaceDispatch $dispatch, array $local, bool $collected = false): void
     {
         $snapshot = collect($dispatch->lines)->keyBy('sku')->map(fn ($line) => collect($line)->except('id')->all())->all();
         DispatchBlocked::unless($dispatch->state === 'labelled' && $dispatch->parcel_hash === $local['hash']
-            && $dispatch->label_expires_at?->isFuture() && filled($dispatch->tracking)
+            && ($collected || ($dispatch->label_expires_at?->isFuture() && filled($dispatch->getRawOriginal('label'))))
+            && filled($dispatch->tracking) && filled($dispatch->shipment_id)
+            && ($dispatch->simulated || ! preg_match('/^(TEST|MOCK)/i', $dispatch->tracking))
             && $snapshot == $local['lines'], 'Check the existing booking. The parcel has changed or the label has expired.');
     }
 
@@ -142,38 +144,136 @@ final class MarketplaceShipping
         return $dispatch;
     }
 
-    public function handover(Order $order, int $actor, string $tracking): void
+    /** A local check for the order screen and the shared collection transaction. */
+    public function pickupSummary(Order $order, bool $includePractice, ?CarbonInterface $closes = null): ?array
     {
-        Cache::lock('carrier-booking:'.$order->id, 300)->block(1, function () use ($order, $actor, $tracking) {
-            $order->refresh();
-            $dispatch = $this->download($order);
-            DispatchBlocked::unless($dispatch->tracking === $tracking, 'Refresh the order and verify the parcel number.');
+        if ($order->status !== 'processing' || $order->fulfilment_owner !== 'seller') {
+            return null;
+        }
+        $dispatch = MarketplaceDispatch::find($order->id);
+        if (! $dispatch || $dispatch->state !== 'labelled' || ($dispatch->simulated && ! $includePractice)) {
+            return null;
+        }
+        try {
+            $this->sameAccount($order, $dispatch);
             $local = $this->parcel->local($order, true);
-            $verified = $this->parcel->verify($order, $local, true);
-            DispatchBlocked::unless($dispatch->lines == $verified['lines'] && $dispatch->destination_hash === $verified['destination'],
-                'The marketplace order or delivery address changed. Check the seller portal.');
-            DB::transaction(function () use ($order, $actor, $tracking) {
+            $this->validLabel($dispatch, $local);
+            if ($closes && ($order->ship_by->lt($closes) || $dispatch->label_expires_at->lt($closes))) {
+                return null;
+            }
+
+            return ['parcel_count' => 1, 'weight_kg' => $local['plan']['parcels'][0]['weight']];
+        } catch (DispatchBlocked) {
+            return null;
+        }
+    }
+
+    /** Recheck upstream instructions outside the collection transaction. */
+    public function verifyPickup(Order $order): void
+    {
+        $record = MarketplaceDispatch::findOrFail($order->id);
+        $this->sameAccount($order, $record);
+        DispatchBlocked::unless(filled($record->label), 'This label is no longer available.');
+        $this->verifyRecipient($order, $record, false);
+    }
+
+    private function verifyRecipient(Order $order, MarketplaceDispatch $record, bool $collected): void
+    {
+        $local = $this->parcel->local($order, true, $collected);
+        $this->validLabel($record, $local, $collected);
+        $verified = $this->parcel->verify($order, $local, true, $collected);
+        DispatchBlocked::unless($record->lines == $verified['lines'] && $record->destination_hash === $verified['destination'],
+            'The marketplace order or delivery address changed. Check the seller portal.');
+    }
+
+    /** Tracking is always read from the carrier using the privately booked number. */
+    public function refresh(Order $order): void
+    {
+        Cache::lock('carrier-booking:'.$order->id, 300)->block(1, function () use ($order) {
+            $order->refresh();
+            $dispatch = MarketplaceDispatch::find($order->id);
+            DispatchBlocked::unless($dispatch && filled($dispatch->tracking) && filled($dispatch->shipment_id)
+                && ($dispatch->state === 'labelled' || $dispatch->handed_over_at), 'Create a DPD label before checking tracking.');
+            $this->sameAccount($order, $dispatch);
+            if ($order->status === 'delivered') {
+                return;
+            }
+            DispatchBlocked::unless($order->status === ($dispatch->handed_over_at ? 'shipped' : 'processing'),
+                'The order status has changed. Check the seller portal.');
+            if ($dispatch->simulated) {
+                $status = $this->practiceStatus($order);
+            } else {
+                DispatchBlocked::unless(! preg_match('/^(TEST|MOCK)/i', $dispatch->tracking), 'Check the DPD tracking number.');
+                // Use the same matched parcel and scan interpretation as website tracking.
+                // Keep buyer data and the website shipment fields out of this request.
+                $parcel = new Order(['shipping_metadata' => ['shipments' => [[
+                    'provider' => 'dpd', 'service' => 'DPD', 'tracking_number' => $dispatch->tracking,
+                    'shipment_id' => $dispatch->shipment_id, 'status' => 'pre_transit',
+                ]]]]);
+                $status = app(DpdGateway::class)->track($parcel)['shipping_status'];
+            }
+            if (! in_array($status, ['in_transit', 'out_for_delivery', 'delivered'], true)) {
+                return;
+            }
+            if ($dispatch->handed_over_at) {
+                if ($status === 'delivered') {
+                    DB::table('orders')->where(['id' => $order->id, 'status' => 'shipped', 'order_channel' => $dispatch->channel,
+                        'external_order_ref' => $dispatch->external_ref, 'fulfilment_owner' => 'seller'])
+                        ->update(['status' => 'delivered', 'updated_at' => now()]);
+                }
+
+                return;
+            }
+            $this->verifyRecipient($order, $dispatch, true);
+            DB::transaction(function () use ($order, $dispatch, $status) {
                 $locked = Order::lockForUpdate()->findOrFail($order->id);
                 $record = MarketplaceDispatch::lockForUpdate()->findOrFail($order->id);
                 $this->sameAccount($locked, $record);
-                $this->validLabel($record, $this->parcel->local($locked, true));
-                DispatchBlocked::unless($record->tracking === $tracking, 'This parcel has changed.');
+                $this->validLabel($record, $this->parcel->local($locked, true, true), true);
+                DispatchBlocked::unless($record->tracking === $dispatch->tracking && $record->destination_hash === $dispatch->destination_hash
+                    && $record->lines === $dispatch->lines, 'This parcel has changed.');
+                $entry = $locked->dpdPickupOrder()->lockForUpdate()->first();
+                if ($record->simulated) {
+                    DispatchBlocked::unless($entry?->status === 'practice_booked' && ! $entry->dpd_pickup_id
+                        && $entry->updated_at->lte(now()->subMinute()), 'Refresh the practice pickup.');
+                } elseif ($entry?->status === 'ready') {
+                    // A parcel collected early must not join a later pickup.
+                    $entry->update(['status' => 'cancelled']);
+                }
                 $record->update([
-                    'state' => 'queued', 'handed_over_at' => now(), 'dispatched_by' => $actor,
-                    'label' => null, 'destination_hash' => null,
+                    'state' => 'queued', 'handed_over_at' => now(), 'label' => null, 'destination_hash' => null,
                 ]);
-                // The private ledger is the audit trail. Avoid website model events,
-                // customer notifications and carrier tracking workers.
+                $locked->status = $status === 'delivered' ? 'delivered' : 'shipped';
+                // Bypass website mail, payments and tracking workers.
                 DB::table('orders')->where('id', $locked->id)->update([
-                    'status' => 'shipped', 'tracking_acknowledgement' => 'pending', 'updated_at' => now(),
+                    'status' => $locked->status, 'tracking_acknowledgement' => 'pending', 'updated_at' => now(),
                 ]);
                 if (! $record->simulated) {
-                    $locked->status = 'shipped';
                     app(InventoryReservations::class)->finishOrder($locked);
                 }
-            });
+            }, 3);
+            $this->sync($order->id);
         });
-        $this->sync($order->id);
+    }
+
+    private function practiceStatus(Order $order): string
+    {
+        // These states can never be selected by DpdPickupService::bookReady().
+        // Preserve the mark time across refreshes so a delayed poll catches up.
+        $entry = $order->dpdPickupOrder()->whereNull('dpd_pickup_id')->whereIn('status', ['practice_ready', 'practice_booked'])->first();
+        if (! $entry || $entry->updated_at->gt(now()->subSeconds(30))) {
+            return 'pre_transit';
+        }
+        if ($entry->status === 'practice_ready') {
+            DB::table('dpd_pickup_orders')->where('id', $entry->id)->where('status', 'practice_ready')
+                ->where('updated_at', $entry->updated_at)->update(['status' => 'practice_booked']);
+        }
+
+        return match (true) {
+            $entry->updated_at->lte(now()->subMinutes(2)) => 'delivered',
+            $entry->updated_at->lte(now()->subMinute()) => 'in_transit',
+            default => 'pre_transit',
+        };
     }
 
     /** Claim once. A crash after claiming can only be reconciled by reading. */
@@ -187,7 +287,7 @@ final class MarketplaceShipping
         $receipt = null;
         try {
             $this->sameAccount($order, $record);
-            if ($order->status === 'shipped' && $order->payment_status === 'paid' && ! $order->channel_exception
+            if (in_array($order->status, ['shipped', 'delivered'], true) && $order->payment_status === 'paid' && ! $order->channel_exception
                 && $order->refunded_amount !== null && (float) $order->refunded_amount === 0.0
                 && $record->handed_over_at?->gt(now()->subMinutes(5))
                 && $record->tracking && $order->tracking_acknowledgement === 'pending') {
@@ -225,7 +325,7 @@ final class MarketplaceShipping
     public function maintain(): void
     {
         MarketplaceDispatch::whereNotNull('label')->where('label_expires_at', '<=', now())
-            ->update(['label' => null, 'destination_hash' => null]);
+            ->update(['label' => null]);
         MarketplaceDispatch::where('state', 'queued')->oldest()->limit(10)->pluck('order_id')
             ->each(fn ($id) => $this->sync($id));
         foreach (MarketplaceDispatch::where('state', 'sending')->where('updated_at', '<', now()->subMinutes(3))->limit(10)->get() as $record) {
@@ -233,6 +333,37 @@ final class MarketplaceShipping
                 $this->reconcile(Order::findOrFail($record->order_id));
             } catch (Throwable) {
                 $this->outcome($record, null);
+            }
+        }
+        $this->pollTracking();
+    }
+
+    private function pollTracking(): void
+    {
+        $practice = app()->environment('qa', 'local', 'testing');
+        if (! $practice && ! config('services.shipping.tracking_poll_enabled')) {
+            return;
+        }
+        $cursor = 'marketplace:tracking:cursor';
+        $batch = MarketplaceDispatch::join('orders', 'orders.id', '=', 'marketplace_dispatches.order_id')
+            ->where('simulated', $practice)->where('orders.id', '>', Cache::get($cursor, 0))
+            ->where(function ($query) {
+                $query->where(fn ($q) => $q->where('state', 'labelled')->where('orders.status', 'processing'))
+                    ->orWhere(fn ($q) => $q->whereNotNull('handed_over_at')->where('orders.status', 'shipped'));
+            })
+            ->when($practice, fn ($q) => $q->whereIn('orders.id', DB::table('dpd_pickup_orders')
+                ->whereIn('status', ['practice_ready', 'practice_booked'])->select('order_id')))
+            ->orderBy('orders.id')->limit(10)->pluck('orders.id');
+        Cache::put($cursor, $batch->count() === 10 ? $batch->last() : 0, now()->addDay());
+        foreach ($batch as $id) {
+            if (! $practice && ! Cache::add('marketplace:tracking:'.$id, true, now()->addMinutes(5))) {
+                continue;
+            }
+            try {
+                $this->refresh(Order::findOrFail($id));
+            } catch (Throwable) {
+                // Never log carrier responses, credentials or recipient details.
+                logger()->warning('Marketplace tracking check failed.', ['order_id' => $id]);
             }
         }
     }

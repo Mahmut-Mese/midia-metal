@@ -4,12 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch, getResolvedApiUrl } from "@/lib/api";
 import { channels, channelNames, orderParams, safeId, type Channel, type AdminRoute } from "@/lib/adminChannels";
 import { toast } from "sonner";
-import { Download, Eye, MapPin, PackageCheck, RefreshCcw, RotateCcw, Tag, Truck, X, XCircle } from "lucide-react";
+import { Download, Eye, MapPin, RefreshCcw, RotateCcw, Tag, Truck, X, XCircle } from "lucide-react";
 import { SortableTableHeader, sortRows, useTableSort } from "@/components/admin/SortableTableHeader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import CarrierShipments, { carrierDisplayName, shippingStatusLabel } from "@/components/admin/CarrierShipments";
-import DpdPickupControls, { dpdPickupStatus } from "@/components/admin/DpdPickupControls";
+import DpdPickupControls, { dpdPickupStatus, MarkReadyForPickup } from "@/components/admin/DpdPickupControls";
 import PalletwaysDraftPanel, { PalletwaysPacking, type DraftAction, type PalletwaysDraft } from "@/components/admin/PalletwaysDraftPanel";
 import PalletwaysFuelReview from "@/components/admin/PalletwaysFuelReview";
 import TuffnellsBookingPanel, { type TuffnellsBooking } from "@/components/admin/TuffnellsBookingPanel";
@@ -343,6 +343,12 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
     setViewingOrder(current => current?.id === order.id ? { ...current, ...order } : current);
   };
 
+  const handleDispatchUpdate = useCallback((updated: AdminOrder) => {
+    setPickupNeedsRefresh(previous => previous === updated.id ? null : previous);
+    setViewingOrder(current => current?.id === updated.id ? { ...current, ...updated } : current);
+    void loadOrders();
+  }, [loadOrders]);
+
   const handlePickup = async (action: "ready" | "cancel") => {
     if (!viewingOrder || shippingBusy) return;
     if (action === "ready" && (!viewingOrder.can_mark_dpd_ready || viewingOrder.dpd_ready_warning)) {
@@ -354,7 +360,8 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
       const scope = pickup.order_count === 1 ? "this order" : pickup.order_count ? `all ${pickup.order_count} orders` : "all orders in this pickup";
       const reference = pickup.reference ? ` ${pickup.reference}` : "";
       const requeue = pickup.order_count === 1 ? "" : " Other eligible orders will return to the pickup queue.";
-      if (!window.confirm(`Cancel DPD pickup${reference} for ${scope}?${requeue}`)) return;
+      const description = viewingOrder.dispatch?.simulated ? "test pickup" : "DPD pickup";
+      if (!window.confirm(`Cancel ${description}${reference} for ${scope}?${requeue}`)) return;
     }
 
     const refreshDetails = async () => {
@@ -718,7 +725,7 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
   const canMarkPickupReady = !canRetrieveDpdTestLabels && Boolean(viewingOrder?.can_mark_dpd_ready && !viewingOrder.dpd_ready_warning);
   const showReadyAction = viewingOrder && pickupNeedsRefresh !== viewingOrder.id
     && (canMarkPickupReady || (!dpdTestShipment && viewingOrder.dpd_ready_warning));
-  const pickupPaymentConfirmationRequired = showReadyAction && canMarkPickupReady && viewingOrder?.dpd_pickup_payment_confirmation_required === true;
+  const pickupPaymentConfirmationRequired = !marketplace && showReadyAction && canMarkPickupReady && viewingOrder?.dpd_pickup_payment_confirmation_required === true;
   const readyWithPendingTransfer = viewingOrder?.dpd_pickup?.status === "ready" && pickupNeedsRefresh !== viewingOrder.id
     && viewingOrder.payment_status === "pending" && isBankTransferPayment(viewingOrder.payment_method);
   const readyDescription = [
@@ -928,10 +935,9 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
               </section>
               {viewingOrder.fulfilment_owner === "seller" && viewingOrder.dispatch &&
                 <MarketplaceShipping key={viewingOrder.id} id={viewingOrder.id} dispatch={viewingOrder.dispatch}
-                  onUpdate={updated => {
-                    setViewingOrder(current => current?.id === updated.id ? { ...current, ...updated } : current);
-                    void loadOrders();
-                  }} />}
+                  orderStatus={viewingOrder.status} pickup={viewingOrder.dpd_pickup} canMarkReady={canMarkPickupReady}
+                  pickupBusy={shippingDisabled} needsRefresh={pickupNeedsRefresh === viewingOrder.id}
+                  onPickup={handlePickup} onUpdate={handleDispatchUpdate} />}
               </> : <>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 <div>
@@ -1216,17 +1222,13 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
                         </Button>
                       )}
                       {showReadyAction && (
-                        <Button
-                          type="button"
+                        <MarkReadyForPickup
                           onClick={() => handlePickup("ready")}
                           variant={canMarkPickupReady ? "default" : "outline"}
                           disabled={shippingBusy !== null || (canMarkPickupReady && trackingSync === "updating")}
                           aria-describedby={readyDescription || undefined}
                           className={canMarkPickupReady ? primaryShippingButton : secondaryShippingButton}
-                        >
-                          <PackageCheck aria-hidden="true" />
-                          Mark ready for pickup
-                        </Button>
+                        />
                       )}
                     </div>
                   </div>

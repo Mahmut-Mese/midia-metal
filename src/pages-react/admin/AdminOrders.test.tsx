@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api';
@@ -11,7 +11,10 @@ const order = (id: number, name: string) => ({ id, order_number: `ORDER-${id}`, 
 
 describe('order sales channels', () => {
   beforeEach(() => fetchMock.mockReset());
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
 
   it.each([
     [undefined, undefined, 'Website', null],
@@ -35,35 +38,111 @@ describe('order sales channels', () => {
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/admin/orders?page=1', '/admin/orders/1']);
   });
 
-  it('books and confirms a seller parcel separately inside the normal order detail', async () => {
+  it('uses website pickup controls for a seller parcel and refreshes the dispatch after a scan', async () => {
     const dispatch = { state: 'ready', simulated: true, parcel: { length: 51.5, width: 51.5, height: 6.7, weight: 1.65 } };
-    const record = { ...order(1, 'Seller'), order_channel: 'amazon-uk', fulfilment_owner: 'seller', status: 'processing', dispatch };
-    const booked = { ...record, dispatch: { ...dispatch, state: 'labelled', tracking: 'TEST-123' } };
-    const shipped = { ...booked, status: 'shipped', dispatch: { ...booked.dispatch, state: 'confirmed' } };
-    const list = { data: [record], total: 1, last_page: 1 };
-    fetchMock.mockResolvedValueOnce(list).mockResolvedValueOnce(record)
-      .mockResolvedValueOnce(booked).mockResolvedValueOnce(list).mockResolvedValueOnce(shipped).mockResolvedValueOnce(list);
+    const record = { ...order(1, 'Seller'), order_channel: 'amazon-uk', fulfilment_owner: 'seller', status: 'processing', payment_status: 'paid', dispatch };
+    const labelled = { ...record, dispatch: { ...dispatch, state: 'labelled', tracking: 'TEST-123' }, can_mark_dpd_ready: true, dpd_pickup: null };
+    const ready = { ...labelled, can_mark_dpd_ready: false, dpd_pickup: { status: 'ready' } };
+    const shipped = { ...ready, status: 'shipped', dispatch: { ...ready.dispatch, state: 'confirmed' }, dpd_pickup: { status: 'booked' } };
+    const list = (row: typeof record) => ({ data: [row], total: 1, last_page: 1 });
+    fetchMock.mockResolvedValueOnce(list(record)).mockResolvedValueOnce(record)
+      .mockResolvedValueOnce(labelled).mockResolvedValueOnce(list(labelled))
+      .mockResolvedValueOnce({ order: ready }).mockResolvedValueOnce(list(ready))
+      .mockResolvedValueOnce({ order: labelled }).mockResolvedValueOnce(list(labelled))
+      .mockResolvedValueOnce({ order: ready }).mockResolvedValueOnce(list(ready))
+      .mockResolvedValueOnce(shipped).mockResolvedValueOnce(list(shipped));
     render(<AdminOrders />);
     fireEvent.click(await screen.findByRole('button', { name: 'ORDER-1' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Order #ORDER-1' }));
     expect(dialog.getByText('Simulation only.')).toBeVisible();
     expect(dialog.queryByText('Customer Details')).toBeNull();
+    expect(dialog.queryByRole('button', { name: /refund/i })).toBeNull();
     const book = dialog.getByRole('button', { name: 'Create test label' });
     expect(book).toBeDisabled();
     fireEvent.click(dialog.getByRole('checkbox'));
     fireEvent.click(book);
     expect(await dialog.findByRole('link', { name: 'Download test label' })).toHaveAttribute('href', '/api/admin/orders/1/channel-label');
-    const handover = dialog.getByRole('button', { name: 'Simulate handover' });
-    expect(handover).toBeDisabled();
-    fireEvent.click(dialog.getByRole('checkbox'));
-    fireEvent.click(handover);
-    expect(await dialog.findByText('Test complete')).toBeVisible();
+    expect(dialog.queryByRole('checkbox')).toBeNull();
+    expect(dialog.queryByText(/handover|submitted to DPD/i)).toBeNull();
+    expect(dialog.getByText(/30 seconds.*1 minute.*2 minutes/)).toBeVisible();
+    fireEvent.click(dialog.getByRole('button', { name: 'Mark ready for pickup' }));
+    expect(dialog.getByRole('button', { name: 'Refresh tracking' })).toBeDisabled();
+    await screen.findByText('DPD pickup · Ready for booking');
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel pickup' }));
+    await screen.findByText('DPD pickup · Awaiting readiness');
+    fireEvent.click(dialog.getByRole('button', { name: 'Mark ready for pickup' }));
+    await screen.findByText('DPD pickup · Ready for booking');
+    fireEvent.click(dialog.getByRole('button', { name: 'Refresh tracking' }));
+    expect(await dialog.findByText('Shipped')).toBeVisible();
+    expect(dialog.queryByRole('button', { name: 'Cancel pickup' })).toBeNull();
     expect(dialog.queryByRole('link', { name: 'Download test label' })).toBeNull();
     const posts = fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST');
-    expect(posts.map(([url, options]) => [url, JSON.parse(String(options?.body))])).toEqual([
+    expect(posts.map(([url, options]) => [url, options?.body && JSON.parse(String(options.body))])).toEqual([
       ['/admin/orders/1/channel-dispatch', { action: 'book', confirmed: true }],
-      ['/admin/orders/1/channel-dispatch', { action: 'handover', confirmed: true, tracking: 'TEST-123' }],
+      ['/admin/orders/1/shipping/pickup/ready', undefined],
+      ['/admin/orders/1/shipping/pickup/cancel', { expected_status: 'ready', reference: null }],
+      ['/admin/orders/1/shipping/pickup/ready', undefined],
+      ['/admin/orders/1/channel-dispatch', { action: 'refresh' }],
     ]);
+  });
+
+  it('polls only visible simulated pickups through delivery and stops once delivered', async () => {
+    const ready = { ...order(2, 'Seller'), order_channel: 'ebay-uk', fulfilment_owner: 'seller', status: 'processing', payment_status: 'paid',
+      dispatch: { state: 'labelled', simulated: true, tracking: 'TEST-123' }, can_mark_dpd_ready: false, dpd_pickup: { status: 'ready' } };
+    const booked = { ...ready, dpd_pickup: { status: 'booked' } };
+    const shipped = { ...booked, status: 'shipped', dispatch: { ...booked.dispatch, state: 'confirmed' } };
+    const delivered = { ...shipped, status: 'delivered' };
+    const list = { data: [ready], total: 1, last_page: 1 };
+    fetchMock.mockResolvedValueOnce(list).mockResolvedValueOnce(ready)
+      .mockResolvedValueOnce(booked).mockResolvedValueOnce(list)
+      .mockResolvedValueOnce(shipped).mockResolvedValueOnce(list)
+      .mockResolvedValueOnce(delivered).mockResolvedValueOnce(list);
+    render(<AdminOrders />);
+    const open = await screen.findByRole('button', { name: 'ORDER-2' });
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(open); });
+    const dialog = within(screen.getByRole('dialog', { name: 'Order #ORDER-2' }));
+    const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    try {
+      await tick();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      hidden.mockRestore();
+    }
+    await tick();
+    expect(dialog.getByText('Booked')).toBeVisible();
+    await tick();
+    expect(dialog.getByText('Shipped')).toBeVisible();
+    expect(dialog.queryByRole('button', { name: 'Cancel pickup' })).toBeNull();
+    await tick();
+    expect(dialog.getByText('Delivered')).toBeVisible();
+    expect(dialog.queryByRole('button', { name: 'Refresh tracking' })).toBeNull();
+    await tick();
+    expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toEqual(
+      Array(3).fill(['/admin/orders/2/channel-dispatch', expect.objectContaining({ body: JSON.stringify({ action: 'refresh' }) })])
+    );
+  });
+
+  it('never polls real seller orders and lets staff refresh DPD tracking manually', async () => {
+    const booked = { ...order(3, 'Seller'), order_channel: 'ebay-uk', fulfilment_owner: 'seller', status: 'processing', payment_status: 'paid',
+      dispatch: { state: 'labelled', simulated: false, tracking: '123456' }, dpd_pickup: { status: 'booked' }, tracking_number: '123456' };
+    const list = { data: [booked], total: 1, last_page: 1 };
+    fetchMock.mockResolvedValueOnce(list).mockResolvedValueOnce(booked)
+      .mockResolvedValueOnce({ ...booked, status: 'shipped', dispatch: { ...booked.dispatch, state: 'queued' } }).mockResolvedValueOnce(list);
+    render(<AdminOrders />);
+    const open = await screen.findByRole('button', { name: 'ORDER-3' });
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(open); });
+    const dialog = within(screen.getByRole('dialog', { name: 'Order #ORDER-3' }));
+    expect(dialog.getByText(/scans the parcel/)).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await act(async () => { fireEvent.click(dialog.getByRole('button', { name: 'Refresh tracking' })); });
+    expect(dialog.getByText('Tracking queued')).toBeVisible();
+    expect(dialog.queryByRole('button', { name: 'Cancel pickup' })).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it('keeps externally fulfilled orders read-only even if a shipping action is present', async () => {

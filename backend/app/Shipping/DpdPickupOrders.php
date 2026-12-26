@@ -2,12 +2,17 @@
 
 namespace App\Shipping;
 
+use App\Channels\DispatchBlocked;
+use App\Channels\MarketplaceParcel;
+use App\Channels\MarketplaceShipping;
 use App\Models\DpdPickupOrder;
 use App\Models\Order;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
+use Throwable;
 
 class DpdPickupOrders
 {
@@ -29,14 +34,17 @@ class DpdPickupOrders
     }
 
     /** @return array{parcel_count: int, weight_kg: float}|null */
-    public static function parcelSummary(Order $order): ?array
+    public static function parcelSummary(Order $order, ?CarbonInterface $closes = null): ?array
     {
-        return self::readiness($order)['summary'];
+        return self::readiness($order, false, $closes)['summary'];
     }
 
     /** @return array{summary: array{parcel_count: int, weight_kg: float}|null, warning: string|null} */
-    public static function readiness(Order $order): array
+    public static function readiness(Order $order, bool $includePractice = false, ?CarbonInterface $closes = null): array
     {
+        if (($order->order_channel ?? 'website') !== 'website') {
+            return ['summary' => app(MarketplaceShipping::class)->pickupSummary($order, $includePractice, $closes), 'warning' => null];
+        }
         $metadata = $order->shipping_metadata ?? [];
         $option = $metadata['selected_delivery_option'] ?? [];
         $mock = ($metadata['mode'] ?? $option['mode'] ?? '') === 'mock';
@@ -133,17 +141,31 @@ class DpdPickupOrders
 
     public function markReady(Order $order, ?int $paymentConfirmedBy = null): void
     {
-        DB::transaction(function () use ($order, $paymentConfirmedBy) {
+        $marketplace = ($order->order_channel ?? 'website') !== 'website';
+        if ($marketplace) {
+            try {
+                app(MarketplaceShipping::class)->verifyPickup($order);
+            } catch (DispatchBlocked $e) {
+                throw $e;
+            } catch (Throwable) {
+                throw new DispatchBlocked('Unable to check the marketplace order. Refresh and try again.');
+            }
+        }
+        DB::transaction(function () use ($order, $paymentConfirmedBy, $marketplace) {
             $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+            if (($order->order_channel ?? 'website') !== $locked->order_channel || $order->external_order_ref !== $locked->external_order_ref) {
+                throw new ConflictHttpException('This order changed. Refresh before marking ready.');
+            }
+            $ready = $marketplace && app(MarketplaceParcel::class)->simulated($locked) ? 'practice_ready' : 'ready';
             $entry = $locked->dpdPickupOrder()->lockForUpdate()->first();
-            if ($entry && ! in_array($entry->status, ['ready', 'failed', 'cancelled'], true)) {
+            if ($entry && ! in_array($entry->status, [$ready, 'failed', 'cancelled'], true)) {
                 throw new ConflictHttpException('This order already belongs to a DPD collection. Refresh the order to see its current status.');
             }
-            $readiness = self::readiness($locked);
+            $readiness = self::readiness($locked, $marketplace);
             if ($readiness['summary'] === null) {
                 throw new RuntimeException($readiness['warning'] ?? 'Pickup requires an active delivery order with payment confirmed or a pending bank transfer, saved DPD labels and confirmed parcel weights.');
             }
-            if ($entry?->status === 'ready') {
+            if ($entry?->status === $ready) {
                 return;
             }
             $pendingTransfer = self::requiresPaymentConfirmation($locked);
@@ -153,7 +175,7 @@ class DpdPickupOrders
             $entry ??= new DpdPickupOrder(['order_id' => $locked->id]);
             // This confirmation releases only the current pickup. It never settles the bank transfer.
             $entry->fill([
-                'status' => 'ready', 'dpd_pickup_id' => null,
+                'status' => $ready, 'dpd_pickup_id' => null,
                 'payment_confirmed_by' => $pendingTransfer ? $paymentConfirmedBy : null,
                 'payment_confirmed_at' => $pendingTransfer ? now() : null,
             ])->save();

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Channels\DispatchBlocked;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\AdminOrderResource;
 use App\Models\Order;
@@ -21,13 +22,14 @@ class OrderShippingController extends Controller
 
     public function markDpdReady(Request $request, Order $order, DpdPickupOrders $pickupOrders)
     {
-        $request->validate(['payment_received' => 'sometimes|boolean']);
+        $request->validate(['payment_received' => $order->order_channel === 'website' ? 'sometimes|boolean' : 'missing']);
         try {
             $pickupOrders->markReady($order, $request->boolean('payment_received') ? (int) $request->user()->id : null);
-        } catch (ConflictHttpException $e) {
+        } catch (ConflictHttpException|DispatchBlocked $e) {
             return response()->json(['message' => $e->getMessage()], 409);
         } catch (RuntimeException $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
+            return response()->json(['message' => $order->order_channel === 'website' ? $e->getMessage()
+                : 'Unable to mark ready. Refresh the order and check the marketplace shipment.'], 422);
         }
 
         return response()->json(['order' => new AdminOrderResource($order->fresh(['items', 'customerRequests']))]);
@@ -41,10 +43,11 @@ class OrderShippingController extends Controller
         ]);
         try {
             $service->cancel($order, $input['expected_status'], $input['reference'] ?? null);
-        } catch (LockTimeoutException|ConflictHttpException $e) {
+        } catch (LockTimeoutException|ConflictHttpException|DispatchBlocked $e) {
             return response()->json(['message' => $e instanceof LockTimeoutException ? 'A collection update is in progress. Refresh the order and try again.' : $e->getMessage()], 409);
         } catch (RuntimeException $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
+            return response()->json(['message' => $order->order_channel === 'website' ? $e->getMessage()
+                : 'Cancellation could not be confirmed. Refresh the order and check the collection in MyDPD.'], 422);
         }
 
         return response()->json(['order' => new AdminOrderResource($order->fresh(['items', 'customerRequests']))]);

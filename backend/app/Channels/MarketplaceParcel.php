@@ -3,6 +3,7 @@
 namespace App\Channels;
 
 use App\Models\CatalogItem;
+use App\Models\MarketplaceDispatch;
 use App\Models\Order;
 use App\Shipping\ParcelBuilder;
 use App\Shipping\ShippingManager;
@@ -42,8 +43,14 @@ final class MarketplaceParcel
         return $this->client->accountKey($order);
     }
 
+    public function matches(Order $order, MarketplaceDispatch $record): bool
+    {
+        return $record->channel === $order->order_channel && $record->external_ref === $order->external_order_ref
+            && $record->simulated === $this->simulated($order) && $record->account_key === $this->account($order);
+    }
+
     /** No network calls. The product, physical size and stock holds must agree. */
-    public function local(Order $order, bool $booked = false): array
+    public function local(Order $order, bool $booked = false, bool $collected = false): array
     {
         DispatchBlocked::unless(in_array($order->order_channel, ChannelDrafts::MARKETPLACES, true)
             && $order->fulfilment_owner === 'seller', 'The marketplace manages delivery. No Midia shipment is required.');
@@ -52,7 +59,7 @@ final class MarketplaceParcel
             && (float) $order->refunded_amount === 0.0 && ! $order->stripe_payment_intent_id && ! $order->customer_id
             && ! $order->bank_transfer_details && ! $order->channel_exception && ! $order->isClickAndCollect(),
             'Check payment, cancellation requests and fulfilment holds in the seller portal.');
-        DispatchBlocked::unless($order->ship_by?->isFuture() === true, 'Check the dispatch deadline in the seller portal.');
+        DispatchBlocked::unless($collected || $order->ship_by?->isFuture() === true, 'Check the dispatch deadline in the seller portal.');
         DispatchBlocked::unless(! $order->tracking_acknowledgement && ! $order->shipping_provider && ! $order->shipping_shipment_id
             && ! $order->tracking_number && ! $order->shipping_status && ! $order->shipping_label_url
             && ! array_intersect(['shipments', 'booking_attempts', 'dpd_booking', 'selected_delivery_option', 'label_path'], array_keys($order->shipping_metadata ?? [])),
@@ -104,7 +111,7 @@ final class MarketplaceParcel
     }
 
     /** Resolve provider line IDs and ephemeral recipient fields only on an authorised action. */
-    public function verify(Order $order, array $local, bool $recipient): array
+    public function verify(Order $order, array $local, bool $recipient, bool $collected = false): array
     {
         if ($local['simulated']) {
             $lines = array_map(fn ($line) => $line + ['id' => $line['item']], $local['lines']);
@@ -120,7 +127,9 @@ final class MarketplaceParcel
                 && empty($data['programs']) && empty($data['packages']) && empty($data['associatedOrders'])
                 && empty($data['recipient']['deliveryPreference']),
                 'Check Amazon fulfilment, delivery instructions and existing shipments in Seller Central.');
-            $this->deadline(data_get($data, 'fulfillment.shipByWindow.latestDateTime'));
+            if (! $collected) {
+                $this->deadline(data_get($data, 'fulfillment.shipByWindow.latestDateTime'));
+            }
             $remote = $data['orderItems'] ?? [];
         } else {
             $instructions = $data['fulfillmentStartInstructions'] ?? [];
@@ -143,7 +152,9 @@ final class MarketplaceParcel
                 DispatchBlocked::unless(($row['purchaseMarketplaceId'] ?? null) === 'EBAY_GB'
                     && ($row['lineItemFulfillmentStatus'] ?? null) === 'NOT_STARTED' && empty($row['refunds'])
                     && empty($row['lineItemFulfillmentInstructions']['guaranteedDelivery']), 'Check the eBay delivery service and remaining quantities.');
-                $this->deadline(data_get($row, 'lineItemFulfillmentInstructions.shipByDate'));
+                if (! $collected) {
+                    $this->deadline(data_get($row, 'lineItemFulfillmentInstructions.shipByDate'));
+                }
             }
             $sku = $amazon ? data_get($row, 'product.sellerSku') : ($row['sku'] ?? null);
             $id = $row[$amazon ? 'orderItemId' : 'lineItemId'] ?? null;

@@ -20,15 +20,14 @@ final class MarketplaceShippingController extends Controller
     {
         $this->authoriseOrder($order);
         $input = $request->validate([
-            'action' => 'required|in:book,handover,check',
-            'confirmed' => 'required_if:action,book,handover|accepted_if:action,book,handover',
-            'tracking' => 'required_if:action,handover|string|max:96',
+            'action' => 'required|in:book,refresh,check',
+            'confirmed' => 'required_if:action,book|accepted_if:action,book',
         ]);
         $actor = (int) $request->user()->id;
         try {
             match ($input['action']) {
                 'book' => $this->shipping->book($order, $actor),
-                'handover' => $this->shipping->handover($order, $actor, $input['tracking']),
+                'refresh' => $this->shipping->refresh($order),
                 'check' => $this->shipping->reconcile($order),
             };
         } catch (DispatchBlocked $e) {

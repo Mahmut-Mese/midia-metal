@@ -1,5 +1,5 @@
-import { XCircle } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { PackageCheck, XCircle } from "lucide-react";
+import { Button, type ButtonProps } from "@/components/ui/button";
 import type { DpdPickup } from "@/types/order";
 
 const statuses: Record<DpdPickup["status"], string> = {
@@ -17,16 +17,26 @@ export function dpdPickupStatus(pickup?: DpdPickup | null, labelWarning?: string
   return pickup ? statuses[pickup.status] : "Awaiting readiness";
 }
 
+export function MarkReadyForPickup(props: ButtonProps) {
+  return (
+    <Button type="button" {...props}>
+      <PackageCheck aria-hidden="true" />
+      Mark ready for pickup
+    </Button>
+  );
+}
+
 interface Props {
   pickup?: DpdPickup | null;
   canMarkReady?: boolean;
   labelWarning?: string | null;
   busy: boolean;
   needsRefresh: boolean;
+  simulated?: boolean;
   onCancel: () => void;
 }
 
-export default function DpdPickupControls({ pickup, canMarkReady, labelWarning, busy, needsRefresh, onCancel }: Props) {
+export default function DpdPickupControls({ pickup, canMarkReady, labelWarning, busy, needsRefresh, simulated, onCancel }: Props) {
   if (!pickup && !canMarkReady && !needsRefresh && !labelWarning) return null;
   const status = pickup?.status;
   const queued = status === "ready" || status === "failed";
@@ -54,14 +64,14 @@ export default function DpdPickupControls({ pickup, canMarkReady, labelWarning, 
         {pickup?.parcel_count != null && <li>{pickup.parcel_count} {pickup.parcel_count === 1 ? "parcel" : "parcels"}</li>}
         {pickup?.order_count != null && <li>{pickup.order_count} {pickup.order_count === 1 ? "order" : "orders"}</li>}
       </ul>
-      {!labelWarning && (canMarkReady || queued) && (
+      {!simulated && !labelWarning && (canMarkReady || queued) && (
         <p className="text-xs leading-5 text-slate-600">
           Ready orders are submitted to DPD daily at 1:55 pm UK time.
           {queued && <> <span>Cancelling now removes this order from the pickup queue.</span></>}
         </p>
       )}
       {pickup?.error && <p className="break-words text-sm text-amber-800">{pickup.error}</p>}
-      {status === "needs_review" && <p className="text-sm text-amber-800">Check the pickup in your DPD account before making another request.</p>}
+      {!simulated && status === "needs_review" && <p className="text-sm text-amber-800">Check the pickup in your DPD account before making another request.</p>}
       {needsRefresh && <p role="alert" className="text-sm text-amber-800">Close and reopen this order to check its latest pickup status.</p>}
     </section>
   );

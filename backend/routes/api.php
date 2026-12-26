@@ -155,8 +155,10 @@ Route::prefix('admin')->group(function () {
         Route::get('/orders/{order}/channel-label', [Admin\MarketplaceShippingController::class, 'download'])
             ->name('admin.channel-label');
         Route::post('/orders/{order}/shipping/label', [Admin\OrderShippingController::class, 'createLabel']);
-        Route::post('/orders/{order}/shipping/pickup/ready', [Admin\OrderShippingController::class, 'markDpdReady']);
-        Route::post('/orders/{order}/shipping/pickup/cancel', [Admin\OrderShippingController::class, 'cancelDpdPickup']);
+        Route::post('/orders/{order}/shipping/pickup/ready', [Admin\OrderShippingController::class, 'markDpdReady'])
+            ->name('admin.dpd-pickup-ready');
+        Route::post('/orders/{order}/shipping/pickup/cancel', [Admin\OrderShippingController::class, 'cancelDpdPickup'])
+            ->name('admin.dpd-pickup-cancel');
         Route::post('/orders/{order}/shipping/track', [Admin\OrderShippingController::class, 'refreshTracking']);
         Route::post('/orders/{order}/shipping/tuffnells/confirm', [Admin\OrderShippingController::class, 'confirmTuffnells']);
         Route::post('/orders/{order}/shipping/void', [Admin\OrderShippingController::class, 'voidShipment']);

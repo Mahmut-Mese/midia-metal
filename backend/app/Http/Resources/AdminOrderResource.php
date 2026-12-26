@@ -39,21 +39,14 @@ class AdminOrderResource extends JsonResource
                 $source['dispatch'] = app(MarketplaceShipping::class)->summary($order);
             }
 
-            return $source + $order->only(['id', 'order_number', 'status', 'payment_status', 'total', 'created_at',
-                'external_order_ref', 'ship_by', 'tracking_acknowledgement', 'channel_exception']) + [
-                    'items' => $order->items->map->only(['product_name', 'product_price', 'quantity', 'sku']),
-                ];
+            return $source + $this->pickupDetails($order, true) + $order->only([
+                'id', 'order_number', 'status', 'payment_status', 'total', 'created_at',
+                'external_order_ref', 'ship_by', 'tracking_acknowledgement',
+            ]) + [
+                'channel_exception' => $order->channel_exception ? 'Check the order in the seller portal before dispatch.' : null,
+                'items' => $order->items->map->only(['product_name', 'product_price', 'quantity', 'sku']),
+            ];
         }
-        $order->loadMissing(self::pickupRelations());
-        $entry = $order->dpdPickupOrder;
-        $pickup = $entry?->pickup;
-        // Clearing a ready mark before booking leaves the order without a collection.
-        if ($entry?->status === 'cancelled' && $pickup === null) {
-            $entry = null;
-        }
-        $readiness = DpdPickupOrders::readiness($order);
-        $summary = $readiness['summary'];
-        $canQueue = ! $entry || in_array($entry->status, ['failed', 'cancelled'], true);
         $palletways = config('services.shipping.carriers.palletways');
         $meta = $order->shipping_metadata ?? [];
         $hasPalletways = data_get($meta, 'selected_delivery_option.carrier_options.palletways') !== null;
@@ -87,21 +80,46 @@ class AdminOrderResource extends JsonResource
             } : null,
             'can_book_palletways' => $hasPalletways && PalletwaysGateway::canBook($order),
             'can_confirm_bank_payment' => $order->canConfirmBankPayment(),
-            'can_mark_dpd_ready' => $summary !== null && $canQueue,
-            'dpd_pickup_payment_confirmation_required' => $summary !== null && $canQueue
-                && DpdPickupOrders::requiresPaymentConfirmation($order),
             'can_retrieve_dpd_test_labels' => DpdSandboxLabels::canRetrieve($meta),
-            'dpd_ready_warning' => $canQueue || $entry->status === 'ready' ? $readiness['warning'] : null,
+        ], $this->pickupDetails($order, false));
+    }
+
+    private function pickupDetails(Order $order, bool $marketplace): array
+    {
+        $order->loadMissing(self::pickupRelations());
+        $entry = $order->dpdPickupOrder;
+        [$status, $pickup] = match ($entry?->status) {
+            'practice_ready' => ['ready', null],
+            'practice_booked' => ['booked', null],
+            default => [$entry?->status, $entry?->pickup],
+        };
+        // Clearing a ready mark before booking leaves the order without a collection.
+        if (($status === 'cancelled' && $pickup === null) || ($marketplace && $order->status !== 'processing')) {
+            $entry = null;
+        }
+        $readiness = DpdPickupOrders::readiness($order, $marketplace);
+        $summary = $readiness['summary'];
+        $error = $pickup?->error;
+        if ($marketplace && ($error || $status === 'failed')) {
+            $error = 'Check the dispatch deadline, label and pickup availability in MyDPD before trying again.';
+        }
+        $canQueue = ! $entry || in_array($status, ['failed', 'cancelled'], true);
+
+        return [
+            'can_mark_dpd_ready' => $summary !== null && $canQueue,
+            'dpd_pickup_payment_confirmation_required' => ! $marketplace && $summary !== null && $canQueue
+                && DpdPickupOrders::requiresPaymentConfirmation($order),
+            'dpd_ready_warning' => $canQueue || $status === 'ready' ? $readiness['warning'] : null,
             'dpd_pickup' => $entry ? [
                 'id' => $entry->id,
-                'status' => $entry->status,
+                'status' => $status,
                 'reference' => $pickup?->reference ?: $pickup?->collection_code,
                 'collection_date' => $pickup?->collection_date?->toDateString(),
-                'parcel_count' => $entry->status === 'cancelled' ? null : ($pickup?->parcel_count ?? $summary['parcel_count'] ?? null),
-                'order_count' => $entry->status === 'cancelled' ? null : ($pickup?->orders_count ?? 1),
-                'error' => $pickup?->error,
+                'parcel_count' => $status === 'cancelled' ? null : ($pickup?->parcel_count ?? $summary['parcel_count'] ?? null),
+                'order_count' => $status === 'cancelled' ? null : ($pickup?->orders_count ?? 1),
+                'error' => $error,
                 'updated_at' => $entry->updated_at?->toIso8601String(),
             ] : null,
-        ]);
+        ];
     }
 }

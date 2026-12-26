@@ -2,8 +2,10 @@
 
 namespace App\Shipping;
 
+use App\Channels\MarketplaceParcel;
 use App\Models\DpdPickup;
 use App\Models\DpdPickupOrder;
+use App\Models\MarketplaceDispatch;
 use App\Models\Order;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
@@ -46,10 +48,11 @@ class DpdPickupService
                 $eligibleIds = [];
                 $count = 0;
                 $grams = 0;
+                $closes = $window ? CarbonImmutable::parse($window['date'].' '.$window['close'], 'Europe/London') : null;
                 foreach ($marked as $entry) {
-                    $summary = DpdPickupOrders::parcelSummary($entry->order);
+                    $summary = DpdPickupOrders::parcelSummary($entry->order, $closes);
                     if ($summary === null || ! DpdPickupOrders::paymentAllowsCollection($entry)) {
-                        $entry->update(['status' => 'cancelled', 'dpd_pickup_id' => null]);
+                        $entry->update(['status' => $entry->order->order_channel === 'website' ? 'cancelled' : 'failed', 'dpd_pickup_id' => null]);
 
                         continue;
                     }
@@ -127,9 +130,28 @@ class DpdPickupService
     public function cancel(Order $order, string $expectedStatus, ?string $reference): void
     {
         $pickup = DB::transaction(function () use ($order, $expectedStatus, $reference) {
+            $locked = Order::lockForUpdate()->findOrFail($order->id);
             $entry = DpdPickupOrder::where('order_id', $order->id)->lockForUpdate()->first();
             if (! $entry || $entry->status === 'cancelled') {
                 return null;
+            }
+            if ($locked->order_channel !== ($order->order_channel ?? 'website')) {
+                throw new ConflictHttpException('Order changed. Refresh to see its current status.');
+            }
+            if ($locked->order_channel !== 'website') {
+                $record = MarketplaceDispatch::lockForUpdate()->find($locked->id);
+                if ($locked->status !== 'processing' || $record?->state !== 'labelled' || $record->handed_over_at
+                    || ! app(MarketplaceParcel::class)->matches($locked, $record)) {
+                    throw new ConflictHttpException('This parcel has changed. Refresh to see its current status.');
+                }
+                if ($record->simulated) {
+                    if ($entry->dpd_pickup_id || $reference || $entry->status !== 'practice_'.$expectedStatus) {
+                        throw new ConflictHttpException('Practice pickup changed. Refresh the order.');
+                    }
+                    $entry->update(['status' => 'cancelled']);
+
+                    return null;
+                }
             }
             $pickup = $entry->pickup()->lockForUpdate()->first();
             if ($entry->status !== $expectedStatus || ($pickup?->reference ?: $pickup?->collection_code) !== $reference) {
@@ -142,6 +164,9 @@ class DpdPickupService
             }
             if ($entry->status !== 'booked' || $pickup?->status !== 'booked' || ! $pickup->collection_code) {
                 throw new ConflictHttpException('This pickup is being processed or needs checking in MyDPD.');
+            }
+            if ($pickup->orders()->whereHas('order', fn ($query) => $query->whereIn('status', ['shipped', 'delivered']))->exists()) {
+                throw new ConflictHttpException('DPD has already collected a parcel from this booking. Check the collection in MyDPD.');
             }
             $this->setState($pickup, 'cancelling');
 
