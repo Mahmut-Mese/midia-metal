@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Admin;
 
+use App\Channels\ChannelDrafts;
 use App\Inventory\ProductCodes;
 use App\Models\Product;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
 /**
@@ -103,6 +105,12 @@ class SaveProductRequest extends FormRequest
             'order' => 'integer',
             'track_stock' => 'boolean',
             'inventory_version' => 'sometimes|integer|min:0',
+            'channel_changes' => $product ? 'sometimes|array|list|max:600' : 'prohibited',
+            'channel_changes.*' => 'required|array:item_id,channel,selected,price_override_pence',
+            'channel_changes.*.item_id' => 'required|uuid',
+            'channel_changes.*.channel' => ['required', Rule::in(ChannelDrafts::DESTINATIONS)],
+            'channel_changes.*.selected' => 'required|boolean',
+            'channel_changes.*.price_override_pence' => 'nullable|integer|min:1|max:99999999',
             'stock_quantity' => ($requireCount ? 'required' : 'nullable').'|integer|min:0|max:2147483647',
             'sku' => 'nullable|string|max:40',
             'item_id' => 'nullable|uuid',

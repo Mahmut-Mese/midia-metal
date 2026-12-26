@@ -1,5 +1,6 @@
 <?php
 
+use App\Channels\ChannelDrafts;
 use App\Inventory\CardHolds;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -19,6 +20,13 @@ Artisan::command('inventory:expire-holds', function (CardHolds $holds) {
 
 Schedule::call(fn () => app(CardHolds::class)->expire())
     ->name('inventory:expire-holds')->everyFiveMinutes()->withoutOverlapping(15);
+
+Artisan::command('channels:check-drafts', function (ChannelDrafts $drafts) {
+    $this->info('Local drafts checked: '.$drafts->checkPending());
+})->purpose('Review changed channel drafts locally without contacting sellers');
+
+Schedule::call(fn () => app(ChannelDrafts::class)->checkPending())
+    ->name('channels:check-drafts')->everyMinute()->withoutOverlapping(2);
 
 // Run in-process on hosts where PHP cannot start a subprocess.
 Schedule::call(static function (): bool {

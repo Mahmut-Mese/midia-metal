@@ -117,6 +117,10 @@
     "database/migrations/2026_12_26_000000_add_catalog_inventory.php": {
       "sha256": "168828d8246cd06be498091f0b8242b79f6449409e742d9566ba4d94b9f36b15",
       "rationale": "New inventory tables start empty. Existing products default to version zero with legacy stock behaviour, and both order item fields are nullable. Enrol only after successful activation. Keep stock tracking off for the catalogue refresh."
+    },
+    "database/migrations/2026_12_26_010000_add_sales_channels.php": {
+      "sha256": "37a39f30b8017740f21cc7f158d3ff79dcc9774c97095e09af7e29146b54d735",
+      "rationale": "Adds private empty draft and audit tables. Existing orders default to website and seller fulfilment. Other new fields are nullable. Previous code can read and write existing records without these fields, and rollback retains drafts. No connector or automatic publication is enabled."
     }
   }
 }

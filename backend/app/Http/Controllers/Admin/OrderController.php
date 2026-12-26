@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Channels\ChannelOrders;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\AdminOrderResource;
 use App\Models\Order;
@@ -27,26 +28,29 @@ class OrderController extends Controller
         private CustomerOrderStatusNotificationService $orderStatusNotifications,
     ) {}
 
-    public function index(Request $request)
+    public function index(Request $request, ChannelOrders $channels)
     {
         $query = Order::with(['items', ...AdminOrderResource::pickupRelations()])->withCount([
             'customerRequests',
             'customerRequests as unread_customer_requests_count' => fn ($customerRequestsQuery) => $customerRequestsQuery->where('read', false),
         ]);
 
+        $channels->apply($query, $channels->filters($request));
         $search = trim((string) $request->search);
         if ($search !== '') {
             $query->where(function ($matches) use ($search) {
                 $matches->where('order_number', 'like', "%{$search}%")
-                    ->orWhere('customer_name', 'like', "%{$search}%")
-                    ->orWhere('customer_email', 'like', "%{$search}%");
+                    ->orWhere('external_order_ref', 'like', "%{$search}%")
+                    ->orWhere(fn ($web) => $web->where('order_channel', 'website')
+                        ->where(fn ($buyer) => $buyer->where('customer_name', 'like', "%{$search}%")
+                            ->orWhere('customer_email', 'like', "%{$search}%")));
             });
         }
         if ($request->status) {
             $query->where('status', $request->status);
         }
 
-        $orders = $query->latest()->orderByDesc('id')->paginate(15);
+        $orders = $query->paginate(15);
 
         return response()->json($orders->through(fn ($order) => new AdminOrderResource($order)));
     }

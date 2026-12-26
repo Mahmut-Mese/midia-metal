@@ -372,6 +372,17 @@ class CheckoutCalculator
         return count($resolved) > 0 ? $resolved : null;
     }
 
+    /** Price for one specific stock item, using the same rules as checkout. */
+    public function itemPricePence(Product $product, array $selection): int
+    {
+        $details = [];
+        foreach ($selection as $option => $value) {
+            $details[$option] = ['option' => $option, 'value' => $value];
+        }
+
+        return (int) round(100 * $this->resolveUnitPrice($product, $details, 1));
+    }
+
     private function resolveUnitPrice(Product $product, ?array $variantDetails, int $quantity): float
     {
         // Each matching tier sets the unit price for the entire basket line.

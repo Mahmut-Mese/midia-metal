@@ -13,6 +13,8 @@ import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
 import VariantColumnManager from "@/components/admin/VariantColumnManager";
 import DimensionInput from "@/components/admin/DimensionInput";
 import ProductCodeField from "@/components/admin/ProductCodeField";
+import ProductChannels, { channelChanges, type Changes } from "@/components/admin/ProductChannels";
+import { safeId, type AdminRoute } from "@/lib/adminChannels";
 import ProductInventory from "@/components/admin/ProductInventory";
 import QuantityPricingEditor, { quantityPriceTiersForStorage, toQuantityPriceTierDrafts, validateQuantityPriceTiers } from "@/components/admin/QuantityPricingEditor";
 import { DIMENSION_UNITS, DIMENSION_FIELD_LABELS, getDimensionUnit, dimensionColumnLabel } from "@/lib/dimensions";
@@ -101,7 +103,10 @@ function CombinationAttributeInput({
     );
 }
 
-export default function AdminProducts() {
+export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
+    const editId = route?.params.get("edit");
+    const focusItem = route?.params.get("item");
+    const [draftChanges, setDraftChanges] = useState<Changes>({});
     const settings = useSiteSettings();
     const [products, setProducts] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
@@ -186,6 +191,7 @@ export default function AdminProducts() {
     };
 
     const openEdit = (product: any = null) => {
+        setDraftChanges({});
         const prod = product ? (() => {
             const rawVariantMode = getVariantModeForProduct(product);
             const combinationOptions = normalizeVariantOptionList(product.variant_options);
@@ -316,6 +322,36 @@ export default function AdminProducts() {
         setIsEditing(true);
     };
 
+    const openLinkedProduct = useRef(openEdit);
+    openLinkedProduct.current = openEdit;
+    useEffect(() => {
+        setIsEditing(false);
+        if (editId == null && focusItem == null) return undefined;
+        const controller = new AbortController();
+        const load = async () => {
+            try {
+                if (!safeId(editId)) throw new Error();
+                const product = await apiFetch<any>("/admin/products/" + editId, { signal: controller.signal });
+                if (controller.signal.aborted) return;
+                if (String(product?.id) !== editId || (focusItem != null &&
+                    !product.channel_items?.some((row: {item_id: string}) => row.item_id === focusItem))) throw new Error();
+                openLinkedProduct.current(product);
+            } catch {
+                if (!controller.signal.aborted) {
+                    toast.error("This product or size is unavailable. Open it again from the current list.");
+                    route?.close();
+                }
+            }
+        };
+        void load();
+        return () => controller.abort();
+    }, [editId, focusItem, route]);
+
+    const closeProduct = () => {
+        setIsEditing(false);
+        if (editId != null) route?.close();
+    };
+
     const setPhotoAlt = (url: string, alt: string) => setCurrentProduct((product: any) => ({
         ...product, image_alt_texts: { ...product.image_alt_texts, [url]: alt },
     }));
@@ -351,6 +387,8 @@ export default function AdminProducts() {
             finalProduct.tags = tagsInput.split(",").map((tag) => tag.trim()).filter(Boolean);
             finalProduct.product_code = String(finalProduct.product_code ?? "").trim().toUpperCase();
             delete finalProduct.sku;
+            delete finalProduct.channel_items;
+            if (Object.keys(draftChanges).length) finalProduct.channel_changes = channelChanges(draftChanges);
 
             if (!finalProduct.price_on_request && !String(finalProduct.price ?? "").trim()) {
                 const firstVariantPrice = (finalProduct.variants || []).find((variant: any) => String(variant?.price ?? "").trim())?.price;
@@ -432,8 +470,8 @@ export default function AdminProducts() {
                 });
                 toast.success("Product created");
             }
-            setIsEditing(false);
-            loadProducts();
+            closeProduct();
+            if (!route?.fromSales) loadProducts();
         } catch (err: any) {
             if (err.status === 409) void loadProducts();
             toast.error(err.message || "Failed to save product");
@@ -1536,11 +1574,11 @@ export default function AdminProducts() {
             {/* Editing Modal */}
             {
                 isEditing && (
-                    <AdminDialog onClose={() => setIsEditing(false)}>
+                    <AdminDialog onClose={closeProduct}>
                         <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90dvh] overflow-y-auto">
                             <div className="flex items-center justify-between p-6 border-b border-gray-100 sticky top-0 bg-white z-10">
                                 <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold font-sans text-[#10275c]">{currentProduct.id ? "Edit Product" : "New Product"}</AdminDialogTitle>
-                                <button aria-label="Close product editor" type="button" onClick={() => setIsEditing(false)} className="text-gray-400 hover:text-gray-500">
+                                <button aria-label="Close product editor" type="button" onClick={closeProduct} className="text-gray-400 hover:text-gray-500">
                                     <X className="h-6 w-6" />
                                 </button>
                             </div>
@@ -1845,6 +1883,8 @@ export default function AdminProducts() {
                                             <span className="ml-2 text-sm text-gray-600">Track Stock</span>
                                         </label>
                                     </div>
+                                    <ProductChannels product={currentProduct} focusItem={focusItem ?? undefined}
+                                        changes={draftChanges} onChange={setDraftChanges} />
                                     {currentProduct.inventory_review && !currentProduct.price_on_request && (
                                         <p className="col-span-2 rounded-md bg-amber-50 p-3 text-sm text-amber-900" role="status">
                                             {currentProduct.inventory_review}
@@ -2393,7 +2433,7 @@ export default function AdminProducts() {
                                 <div className="pt-4 border-t flex justify-end gap-3 sticky bottom-0 bg-white shadow-[0_-5px_15px_-5px_rgba(0,0,0,0.05)] pb-4">
                                     <button
                                         type="button"
-                                        onClick={() => setIsEditing(false)}
+                                        onClick={closeProduct}
                                         className="rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none"
                                     >
                                         Cancel

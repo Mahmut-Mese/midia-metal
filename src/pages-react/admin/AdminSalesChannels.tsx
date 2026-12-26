@@ -1,0 +1,235 @@
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, CircleAlert, Loader2, Pencil, Search, Store } from "lucide-react";
+import ProductImage from "@/components/ProductImage";
+import { apiFetch } from "@/lib/api";
+import { channels, channelNames, money, type Channel } from "@/lib/adminChannels";
+
+type ChannelItem = {
+    product_id: number; item_id: string | null; sku: string | null; name: string; size: string; image: string;
+    status: string; price_pence: number | null; issues: string[]; checked_at: string | null;
+};
+type Summary = {
+    total: number; sales_pence: number; awaiting_dispatch: number; unreconciled: number;
+    recent: { id: number; number: string; date: string; status: string; total_pence: number }[];
+    filters: Record<string, string>;
+};
+type Result = {
+    view: Channel; connected: boolean; as_of: string; product_count: number; item_count: number;
+    live_count: number; page: number; last_page: number; total: number; items: ChannelItem[]; orders: Summary;
+};
+
+const dateLabel = (date: string) => new Date(date + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Europe/London" });
+const timeLabel = (date: string) => new Date(date).toLocaleString("en-GB", { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" });
+const linkStyle = "inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-700 hover:underline underline-offset-2";
+const button = "inline-flex items-center justify-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-40";
+const panel = "rounded-lg border border-gray-200 bg-white shadow-sm";
+const origin = { origin: "sales-channels" };
+
+function SummaryPanel({ result, update }: {result: Result; update: (patch: Record<string, string>) => void}) {
+    const { orders, view } = result;
+    const [params] = useSearchParams();
+    const { from, through } = orders.filters;
+    const url = "/admin/orders?" + new URLSearchParams(orders.filters);
+    const [editing, setEditing] = useState(false);
+    const shopping = view === "google-shopping";
+    const stats = [
+        [shopping ? "Website orders" : "Orders", orders.total],
+        ["Sales", money(orders.sales_pence)],
+        ["Awaiting dispatch", orders.awaiting_dispatch],
+    ];
+    return <section aria-label={channelNames[view] + " order summary"} className={panel}>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-4 py-3 sm:px-6">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <h2 className="text-lg font-semibold text-[#10275c]">Order summary</h2>
+                <button type="button" onClick={() => setEditing(!editing)} aria-expanded={editing}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 hover:text-indigo-700">
+                    <CalendarDays size={15} />{!params.has("from") && "Last 7 days · "}{dateLabel(from)} – {dateLabel(through)}
+                </button>
+            </div>
+            <Link id="view-orders" to={url} state={origin} className={linkStyle}>View orders <ArrowRight size={16} /></Link>
+        </div>
+        {editing && <form className="flex flex-wrap items-end gap-3 border-b border-gray-100 bg-gray-50 px-4 py-3 text-sm sm:px-6"
+            onSubmit={event => {
+                event.preventDefault();
+                const dates = new FormData(event.currentTarget);
+                update({ from: String(dates.get("from")), through: String(dates.get("through")) });
+                setEditing(false);
+            }}>
+            <label>From<input type="date" name="from" required defaultValue={from} className="mt-1 block rounded border p-2" /></label>
+            <label>Through<input type="date" name="through" required defaultValue={through} className="mt-1 block rounded border p-2" /></label>
+            <button className={button}>Apply dates</button>
+            <button className={button} type="button" onClick={() => { update({ from: "", through: "" }); setEditing(false); }}>Last 7 days</button>
+        </form>}
+        <dl className="grid grid-cols-3 divide-x divide-gray-200 py-5">
+            {stats.map(([title, value]) => <div key={title} className="px-3 sm:px-6">
+                <dt className="text-xs text-gray-600 sm:text-sm">{title}</dt>
+                <dd className="mt-1 break-words text-lg font-semibold tabular-nums text-[#10275c] sm:text-2xl">{value}</dd>
+            </div>)}
+        </dl>
+        {orders.unreconciled > 0 && <p className="px-4 pb-3 text-xs text-amber-800 sm:px-6">Sales exclude {orders.unreconciled} orders awaiting refund reconciliation.</p>}
+        {shopping && <p className="px-4 pb-3 text-xs text-gray-600 sm:px-6">Shopping purchases are included in Website sales. Only verified Shopping referrals appear here.</p>}
+        {orders.recent.length > 0 && <div className="border-t border-gray-100">
+            <h3 className="px-4 pt-3 text-xs font-semibold uppercase tracking-wide text-gray-500 sm:px-6">Recent orders</h3>
+            {orders.recent.map(order => <Link key={order.id} id={"order-" + order.id} state={origin} to={url + "&order=" + order.id}
+                className="grid grid-cols-2 items-center gap-1 px-4 py-3 text-sm hover:bg-gray-50 sm:grid-cols-5 sm:gap-3 sm:px-6">
+                <span className="break-words font-semibold text-[#10275c]">{order.number}</span>
+                <span className="text-right text-gray-600 sm:text-left">{dateLabel(order.date)}</span>
+                <span className="capitalize text-gray-600">{order.status.replace(/_/g, " ")}</span>
+                <span className="text-right tabular-nums">{money(order.total_pence)}</span>
+                <span className={linkStyle + " hidden justify-self-end sm:inline-flex"}>View <ChevronRight size={15} /></span>
+            </Link>)}
+        </div>}
+    </section>;
+}
+
+function ListingRow({ item }: {item: ChannelItem}) {
+    const params = new URLSearchParams({ edit: String(item.product_id) });
+    if (item.item_id) params.set("item", item.item_id);
+    const target = { to: "/admin/products?" + params, state: origin };
+    const id = "product-" + (item.item_id ?? item.product_id);
+    const badge = item.status === "On website" ? "bg-green-50 text-green-800" :
+        item.status === "Draft" ? "bg-indigo-50 text-indigo-800" :
+            item.status === "Enquiry" ? "bg-gray-100 text-gray-700" : "bg-amber-50 text-amber-900";
+    return <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-4 hover:bg-gray-50 sm:px-6 md:grid-cols-[minmax(0,1fr)_6rem_minmax(9rem,25%)_4rem] md:gap-x-5">
+        <div className="col-span-2 flex min-w-0 items-center gap-3 md:col-span-1">
+            <Link {...target} id={id+"-image"} aria-label={"Open image for " + (item.sku || item.name)} className="shrink-0">
+                <ProductImage src={item.image} alt="" className="h-14 w-14 overflow-hidden rounded-md border border-gray-200" background="#fff" />
+            </Link>
+            <div className="min-w-0 break-words">
+                <Link {...target} id={id} className="text-sm font-semibold leading-5 text-[#10275c] hover:underline">{item.name}</Link>
+                {item.size && <p className="mt-0.5 text-xs text-gray-600">{item.size}</p>}
+                {item.sku && <Link {...target} id={id+"-sku"} className="mt-1 block w-fit font-mono text-xs text-indigo-700 hover:underline">{item.sku}</Link>}
+            </div>
+        </div>
+        <div className="text-sm font-medium tabular-nums text-gray-900 md:text-right">
+            {item.price_pence == null ? (item.status === "Enquiry" ? "On request" : "—") : money(item.price_pence)}
+        </div>
+        <div className="col-start-1 row-start-3 text-xs text-gray-600 md:col-start-auto md:row-start-auto">
+            <span className={"inline-block rounded-full px-2.5 py-1 font-medium " + badge}>{item.status}</span>
+            {item.issues.length > 0 && <p className="mt-1.5 leading-5 text-amber-900">{item.issues.join(" ")}</p>}
+            {item.status === "Draft" && <p className="mt-1">{item.checked_at ? "Checked locally " + timeLabel(item.checked_at) : "Local check pending"}</p>}
+        </div>
+        <Link {...target} id={id+"-edit"} aria-label={"Edit " + (item.sku || item.name)} className={linkStyle + " col-start-2 row-start-2 justify-self-end md:col-start-auto md:row-start-auto"}>
+            <Pencil size={14} /> Edit
+        </Link>
+    </li>;
+}
+
+export default function AdminSalesChannels() {
+    const [params, setParams] = useSearchParams();
+    const { key } = useLocation();
+    const view = channels.find(channel => channel === params.get("view")) ?? "website";
+    const [data, setData] = useState<Result>();
+    const [error, setError] = useState("");
+    const [retry, setRetry] = useState(0);
+    const [pending, setPending] = useState(true);
+    const root = useRef<HTMLDivElement>(null);
+    const focusKey = "sales-position-" + key;
+    const query = new URLSearchParams();
+    for (const name of ["from", "through", "page", "search"]) if (params.get(name)) query.set(name, params.get(name)!);
+    const path = "/admin/sales-channels/" + view + "?" + query;
+
+    function update(patch: Record<string, string>) {
+        const next = new URLSearchParams(query);
+        next.set("view", view);
+        for (const [name, value] of Object.entries(patch)) {
+            if (value) next.set(name, value);
+            else next.delete(name);
+        }
+        setParams(next);
+    }
+    useEffect(() => {
+        const controller = new AbortController();
+        setError("");
+        setPending(true);
+        apiFetch<Result>(path, { signal: controller.signal })
+            .then(result => { if (!controller.signal.aborted) setData(result); })
+            .catch(error => { if (!controller.signal.aborted) setError(error.message || "Unable to load sales channels."); })
+            .finally(() => { if (!controller.signal.aborted) setPending(false); });
+        return () => controller.abort();
+    }, [path, retry]);
+
+    useEffect(() => {
+        if (pending || !data || data.view !== view) return;
+        const saved = sessionStorage.getItem(focusKey);
+        if (!saved) return;
+        sessionStorage.removeItem(focusKey);
+        const [id, offset] = saved.split(":");
+        const main = root.current?.closest("main");
+        if (main) main.scrollTop = Number(offset) || 0;
+        const row = document.getElementById(id);
+        if (row && root.current?.contains(row)) row.focus({ preventScroll: true });
+    }, [data, pending, focusKey, view]);
+
+    const result = data?.view === view ? data : undefined;
+    return <div ref={root} className="mx-auto w-full max-w-7xl space-y-5" onClickCapture={event => {
+        const link = (event.target as HTMLElement).closest("a");
+        if (link?.id) sessionStorage.setItem(focusKey, link.id + ":" + (link.closest("main")?.scrollTop ?? 0));
+    }}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="text-3xl font-bold text-[#10275c]">Sales Channels</h1>
+            {result && <p className="text-xs text-gray-500">Local data · {timeLabel(result.as_of)} UK</p>}
+        </div>
+        <nav aria-label="Sales channels" className="grid grid-cols-2 overflow-hidden rounded-lg border border-gray-200 bg-white sm:grid-cols-4">
+            {channels.map(channel => <Link key={channel} to={"?view=" + channel + (params.get("from") && params.get("through") ?
+                "&" + new URLSearchParams({ from: params.get("from")!, through: params.get("through")! }) : "")}
+                aria-current={view === channel ? "page" : undefined}
+                className={"border-b-[3px] px-2 py-3.5 text-center text-sm font-semibold " + (view === channel ?
+                    "border-[#22a3e6] bg-sky-50 text-[#10275c]" : "border-transparent text-gray-600 hover:bg-gray-50")}>
+                {channelNames[channel]}
+            </Link>)}
+        </nav>
+        {error ? <div role="alert" className={panel + " space-y-3 p-6"}>
+            <p>{error}</p><button className={button} onClick={() => setRetry(retry + 1)}>Try again</button>{" "}
+            <button className={button} onClick={() => setParams({view})}>Reset filters</button>
+        </div> : !result ? <div className="flex justify-center py-16" role="status"><Loader2 className="mr-2 animate-spin" />Loading channel…</div> :
+            <div aria-busy={pending} className="space-y-5">
+                {!result.connected && <div className="flex items-start gap-2 rounded-md border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950">
+                    <CircleAlert size={17} className="mt-0.5 shrink-0" />
+                    <p><strong>{channelNames[view]} is not connected.</strong> Drafts stay in Midia. {view === "google-shopping" ?
+                        "Free listing eligibility is unknown. Midia hasn’t enabled paid ads." : "Orders from this account have not been imported."}</p>
+                </div>}
+                <SummaryPanel key={view} result={result} update={update} />
+                <section className={panel} aria-label="Channel products">
+                    <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:px-6">
+                        <div><h2 className="text-lg font-semibold text-[#10275c]">Products</h2>
+                            <p className="mt-0.5 text-xs text-gray-600">{result.product_count} {result.product_count === 1 ? "product" : "products"} · {result.item_count} {result.item_count === 1 ? "item" : "items"} · {result.live_count} {result.connected ? "on website" : "published by Midia"}</p>
+                        </div>
+                        <form key={params.get("search") ?? ""} role="search" className="flex w-full gap-2 sm:w-auto"
+                            onSubmit={event => {
+                                event.preventDefault();
+                                update({ search: String(new FormData(event.currentTarget).get("search") ?? "").trim(), page: "" });
+                            }}>
+                            <div className="flex min-w-0 flex-1 rounded-md border border-gray-300 focus-within:ring-2 focus-within:ring-indigo-500">
+                                <input type="search" name="search" aria-label="Search channel products" placeholder="Search name or SKU" maxLength={100} defaultValue={params.get("search") || ""}
+                                    className="min-w-0 flex-1 rounded-l-md px-3 py-2 text-sm outline-none sm:w-56" />
+                                <button aria-label="Search products" className="px-3 text-gray-600 hover:text-indigo-700"><Search size={17} /></button>
+                            </div>
+                            {params.has("search") && <button type="button" className={button} onClick={() => update({search:"", page:""})}>Clear</button>}
+                        </form>
+                    </div>
+                    {result.items.length > 0 ? <>
+                        <div className="hidden grid-cols-[minmax(0,1fr)_6rem_minmax(9rem,25%)_4rem] gap-x-5 border-y bg-gray-50 px-6 py-2.5 text-xs font-semibold uppercase tracking-wide text-gray-500 md:grid">
+                            <span>Product and size</span><span className="text-right">Price</span><span>Status</span><span className="text-right">Action</span>
+                        </div>
+                        <ul className="divide-y divide-gray-100">{result.items.map(item => <ListingRow key={item.item_id || item.product_id} item={item} />)}</ul>
+                    </> : <div className="space-y-2 border-t border-gray-100 p-8 text-center">
+                        <Store className="mx-auto text-gray-400" size={25} />
+                        {params.has("search") || view === "website" || result.page > 1 ? <p>No matching items.</p> : <>
+                            <h3 className="font-semibold text-[#10275c]">No {channelNames[view]} drafts yet</h3>
+                            <p className="text-sm text-gray-600">Edit a product, open Sales channels, select a size and choose {view === "google-shopping" ? "Google Merchant Center" : channelNames[view]}.</p>
+                            <Link to="/admin/products" className={linkStyle}>Open products <ArrowRight size={16} /></Link>
+                        </>}
+                    </div>}
+                    {(result.last_page > 1 || result.page > 1) && <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 sm:px-6">
+                        <p className="text-sm text-gray-600">Page {result.page} of {result.last_page} · {result.total} items</p>
+                        <div className="flex gap-2">
+                            <button className={button} disabled={pending || result.page <= 1} onClick={() => update({ page: String(Math.min(result.last_page, result.page - 1)) })}><ChevronLeft size={15} />Previous</button>
+                            <button className={button} disabled={pending || result.page >= result.last_page} onClick={() => update({ page: String(result.page + 1) })}>Next<ChevronRight size={15} /></button>
+                        </div>
+                    </div>}
+                </section>
+            </div>}
+    </div>;
+}

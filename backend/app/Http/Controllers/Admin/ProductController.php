@@ -28,7 +28,7 @@ class ProductController extends Controller
 
     public function index(Request $request)
     {
-        $query = Product::with(['category', 'catalogItems']);
+        $query = Product::with(['category', 'catalogItems.channelDrafts']);
         $perPage = max(1, min((int) $request->integer('per_page', 15), 500));
 
         if ($request->search) {

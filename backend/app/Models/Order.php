@@ -63,12 +63,16 @@ class Order extends Model
     ];
 
     protected $casts = [
+        'placed_at' => 'datetime',
+        'ship_by' => 'datetime',
         'refunded_amount' => 'decimal:2',
         'shipping_metadata' => 'array',
         'bank_transfer_details' => 'array',
     ];
 
-    protected $hidden = ['dpdPickupOrder', 'bank_transfer_attempt_hash', 'bank_transfer_request_hash'];
+    protected $hidden = ['dpdPickupOrder', 'bank_transfer_attempt_hash', 'bank_transfer_request_hash',
+        'order_channel', 'order_attribution', 'external_order_ref', 'fulfilment_owner',
+        'placed_at', 'ship_by', 'channel_exception', 'tracking_acknowledgement'];
 
     public function attributesToArray(): array
     {

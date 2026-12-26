@@ -11,6 +11,13 @@ class CatalogItem extends Model
 {
     use HasUuids;
 
+    protected $hidden = ['channelDrafts'];
+
+    public function channelDrafts()
+    {
+        return $this->hasMany(ChannelListing::class, 'item_id');
+    }
+
     protected $casts = [
         'selection' => 'array',
         'on_hand' => 'integer',

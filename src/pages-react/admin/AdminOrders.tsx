@@ -1,6 +1,7 @@
 import AdminDialog, { AdminDialogTitle } from "@/components/admin/AdminDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch, getResolvedApiUrl } from "@/lib/api";
+import { channels, channelNames, orderParams, safeId, type Channel, type AdminRoute } from "@/lib/adminChannels";
 import { toast } from "sonner";
 import { Download, Eye, MapPin, PackageCheck, RefreshCcw, RotateCcw, Tag, Truck, X, XCircle } from "lucide-react";
 import { SortableTableHeader, sortRows, useTableSort } from "@/components/admin/SortableTableHeader";
@@ -116,14 +117,19 @@ const getOrderStatusLabel = (status?: string) => ({
   cancelled: "Cancelled",
 }[status || ""] || status || "Pending");
 
-export default function AdminOrders() {
+export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
+  const linkedId = route?.params.get("order");
+  const [localView, setLocalView] = useState("");
+  const channel = route ? (route.params.get("attribution") === "google_shopping" ? "google-shopping" : route.params.get("channel") || "") : localView;
+  const from = route?.params.get("from");
+  const through = route?.params.get("through");
   const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [viewingOrder, setViewingOrder] = useState<AdminOrder | null>(null);
   const [savingCollectionStatus, setSavingCollectionStatus] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [page, setPage] = useState(1);
+  const [statusFilter, setStatusFilter] = useState(route?.params.get("status") || "all");
+  const [page, setPage] = useState(() => safeId(route?.params.get("page")) ? Number(route.params.get("page")) : 1);
   const [pagination, setPagination] = useState({ last_page: 1, total: 0 });
   const [loadError, setLoadError] = useState(false);
   const requestSequence = useRef(0);
@@ -139,11 +145,27 @@ export default function AdminOrders() {
   const [bankRefundAcknowledged, setBankRefundAcknowledged] = useState(false);
   const [reviewingRequest, setReviewingRequest] = useState(false);
 
+  const changeScope = (next: string, clearDates = false) => {
+    setPage(1);
+    setLocalView(next);
+    if (!route) return;
+    const params = new URLSearchParams();
+    if (next) Object.entries(orderParams(next as Channel)).forEach(([key, value]) => params.set(key, value));
+    if (!clearDates && from && through) {
+      params.set("from", from);
+      params.set("through", through);
+    }
+    route.navigate({ search: params.toString() }, { replace: true });
+  };
+
   const loadOrders = useCallback(async () => {
     const request = ++requestSequence.current;
     // Keep the triggering row mounted during modal refreshes so focus can return to it.
     setLoadError(false);
     const params = new URLSearchParams({ page: String(page) });
+    if (channel) Object.entries(orderParams(channel as Channel)).forEach(([key, value]) => params.set(key, value));
+    if (from) params.set("from", from);
+    if (through) params.set("through", through);
     if (searchTerm.trim()) params.set("search", searchTerm.trim());
     if (statusFilter !== "all") params.set("status", statusFilter);
     try {
@@ -157,7 +179,7 @@ export default function AdminOrders() {
     } finally {
       if (request === requestSequence.current) setLoading(false);
     }
-  }, [page, searchTerm, statusFilter]);
+  }, [page, searchTerm, statusFilter, channel, from, through]);
 
   useEffect(() => {
     setLoading(true);
@@ -174,7 +196,7 @@ export default function AdminOrders() {
     return request;
   };
 
-  const syncOrderModal = async (orderId: number, open: boolean) => {
+  const syncOrderModal = async (orderId: number, open: boolean, readOnlyVisit = false) => {
     const visit = ++modalVisit.current;
     const listRequest = requestSequence.current;
     setTrackingSync(null);
@@ -184,9 +206,15 @@ export default function AdminOrders() {
     try {
       const order = await apiFetch<AdminOrder>(`/admin/orders/${orderId}`);
       if (open && modalVisit.current !== visit) return;
+      if (order?.id !== orderId) throw new Error("Unavailable order");
+      if (open && readOnlyVisit && channel && (
+        order.order_channel !== orderParams(channel as Channel).channel ||
+        (channel === "google-shopping" && !["google_free", "google_ads_shopping"].includes(order.order_attribution))
+      )) throw new Error("Order does not match this channel");
       const draft = order.palletways_draft;
-      const checkDraft = draft && needsDraftCheck(draft);
-      const track = !checkDraft && hasTrackableShipment(order);
+      const canRefresh = !readOnlyVisit && (!order.order_channel || order.order_channel === "website");
+      const checkDraft = canRefresh && draft && needsDraftCheck(draft);
+      const track = canRefresh && !checkDraft && hasTrackableShipment(order);
       if (open) {
         setViewingOrder(order);
         setTrackingSync(checkDraft ? "checkingDraft" : track ? "updating" : null);
@@ -214,11 +242,50 @@ export default function AdminOrders() {
         setOrders(rows => rows.map(row => row.id === orderId ? { ...row, ...latest } : row));
       }
     } catch {
-      if (open && modalVisit.current === visit) toast.error("Failed to load order details");
+      if (open && modalVisit.current === visit) {
+        toast.error("Failed to load order details");
+        if (linkedId) route?.close();
+      }
     } finally {
       if (!open && listRequest === requestSequence.current) await loadOrders();
     }
   };
+
+  const openOrder = (id: number) => {
+    if (!route) return void syncOrderModal(id, true);
+    const params = new URLSearchParams(route.params);
+    params.set("order", String(id));
+    if (page > 1) params.set("page", String(page)); else params.delete("page");
+    if (statusFilter !== "all") params.set("status", statusFilter); else params.delete("status");
+    route.navigate({ search: params.toString() }, { state: { origin: "order-list" } });
+  };
+
+  const closeOrder = () => {
+    if (!viewingOrder) return;
+    if (channel || from || route?.fromSales || (viewingOrder.order_channel && viewingOrder.order_channel !== "website")) {
+      modalVisit.current++;
+      setViewingOrder(null);
+    } else {
+      void syncOrderModal(viewingOrder.id, false);
+    }
+    if (linkedId != null) route?.close();
+  };
+  const linkedOrder = useRef(syncOrderModal);
+  linkedOrder.current = syncOrderModal;
+  useEffect(() => {
+    if (linkedId == null) return undefined;
+    if (!safeId(linkedId)) {
+      toast.error("Invalid order link");
+      route?.close();
+      return undefined;
+    }
+    void linkedOrder.current(Number(linkedId), true, Boolean(channel || from || route?.fromSales));
+    const cancelVisit = () => {
+      modalVisit.current++;
+      setViewingOrder(null);
+    };
+    return cancelVisit;
+  }, [linkedId, channel, from, route]);
 
   const applyOrderResponse = async (updated: AdminOrder) => {
     let order = updated;
@@ -534,7 +601,8 @@ export default function AdminOrders() {
     }
   };
 
-  const filteredOrders = sortRows(orders, sort.key, sort.direction);
+  const filteredOrders = sortRows(orders.map(order => order.placed_at ? { ...order, created_at: order.placed_at } : order), sort.key, sort.direction);
+  const marketplace = viewingOrder?.order_channel && viewingOrder.order_channel !== "website";
 
   const currentFulfilmentMethod = getFulfilmentMethod(viewingOrder);
   const isClickCollectOrder = currentFulfilmentMethod === "click_collect";
@@ -639,7 +707,11 @@ export default function AdminOrders() {
         <h1 className="text-3xl font-bold font-sans text-[#10275c]">Orders</h1>
       </div>
 
-      <div className="flex flex-col lg:flex-row gap-4 mb-4">
+      {from && through && <div className="flex flex-wrap items-center gap-3 text-sm text-gray-700">
+        <span>{from} – {through} · UK dates</span>
+        <button type="button" className="font-medium text-indigo-700 hover:underline" onClick={() => changeScope(channel, true)}>Clear dates</button>
+      </div>}
+      <div className="flex flex-col flex-wrap lg:flex-row gap-4 mb-4">
         <input
           type="text"
           placeholder="Search by ID, name or email..."
@@ -663,6 +735,11 @@ export default function AdminOrders() {
             <option value="ready_for_collection">Ready for Collection</option>
             <option value="collected">Collected</option>
             <option value="cancelled">Cancelled</option>
+          </select>
+          <select aria-label="Sales channel" value={channel} onChange={e => changeScope(e.target.value)}
+            className="h-10 rounded-md border border-gray-300 bg-white px-4 text-sm focus:outline-none focus:ring-2 focus:ring-primary">
+            <option value="">All channels</option>
+            {channels.map(key => <option key={key} value={key}>{channelNames[key]}</option>)}
           </select>
         </div>
       </div>
@@ -693,9 +770,14 @@ export default function AdminOrders() {
               </tr>
             ) : (
               filteredOrders.map((order) => (
-                <tr key={order.id}>
+                <tr key={order.id} className="cursor-pointer hover:bg-gray-50" onClick={() => openOrder(order.id)}>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm font-medium text-gray-900">{order.order_number}</div>
+                    <button type="button" className="block text-sm font-medium text-gray-900 hover:underline">{order.order_number}</button>
+                    <span className="mt-1 inline-flex rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                      {channelNames[order.order_channel || "website"]}
+                      {["google_free", "google_ads_shopping"].includes(order.order_attribution) && " · Google Shopping"}
+                    </span>
+                    {order.external_order_ref && <p className="mt-1 text-xs text-gray-600">{order.external_order_ref}</p>}
                     <div className="mt-1">
                       {getFulfilmentMethod(order) === "click_collect" ? (
                         <span className="inline-flex items-center rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-indigo-700">
@@ -721,7 +803,7 @@ export default function AdminOrders() {
                     )}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm font-medium text-gray-900">{order.customer_name}</div>
+                    <div className="text-sm font-medium text-gray-900">{order.customer_name || "—"}</div>
                     <div className="text-sm text-gray-500">{order.customer_email}</div>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
@@ -747,7 +829,7 @@ export default function AdminOrders() {
                     </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                    <button aria-label={`View order ${order.order_number}`} onClick={() => syncOrderModal(order.id, true)} className="text-indigo-600 hover:text-indigo-900 mr-4">
+                    <button aria-label={`View order ${order.order_number}`} className="text-indigo-600 hover:text-indigo-900 mr-4">
                       <Eye className="h-4 w-4" />
                     </button>
                   </td>
@@ -767,16 +849,24 @@ export default function AdminOrders() {
       </nav>
 
       {viewingOrder && (
-        <AdminDialog onClose={() => syncOrderModal(viewingOrder.id, false)}>
+        <AdminDialog onClose={closeOrder}>
           <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90dvh] overflow-y-auto flex flex-col">
             <div className="flex items-center justify-between p-6 border-b border-gray-100 sticky top-0 bg-white z-10 flex-shrink-0">
               <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold font-sans text-[#10275c]">Order #{viewingOrder.order_number}</AdminDialogTitle>
-              <button type="button" aria-label="Close order" onClick={() => syncOrderModal(viewingOrder.id, false)} className="text-gray-400 hover:text-gray-500">
+              <button type="button" aria-label="Close order" onClick={closeOrder} className="text-gray-400 hover:text-gray-500">
                 <X className="h-6 w-6" />
               </button>
             </div>
 
             <div className="p-4 sm:p-6 space-y-8 [overflow-wrap:anywhere]">
+              {marketplace ? <section className="space-y-3 rounded-lg border border-gray-200 p-4 text-sm text-gray-700">
+                <h3 className="text-lg font-semibold text-[#10275c]">{channelNames[viewingOrder.order_channel]} · {viewingOrder.external_order_ref}</h3>
+                <p>Manage payments and dispatch in the seller portal.</p>
+                <p>Fulfilment by {viewingOrder.fulfilment_owner} · {getOrderStatusLabel(viewingOrder.status)} · {getPaymentStatusLabel(viewingOrder.payment_status)}</p>
+                <p>Ship by {viewingOrder.ship_by ? new Date(viewingOrder.ship_by).toLocaleString("en-GB", { timeZone: "Europe/London" }) + " UK" : "—"}</p>
+                <p>Tracking acknowledgement · {viewingOrder.tracking_acknowledgement || "Unavailable"}</p>
+                {viewingOrder.channel_exception && <p className="text-amber-800">{viewingOrder.channel_exception}</p>}
+              </section> : <>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 <div>
                   <h3 className="text-lg font-medium leading-6 text-gray-900 mb-4">Customer Details</h3>
@@ -1193,6 +1283,7 @@ export default function AdminOrders() {
                 </section>
               )}
 
+              </>}
               <div>
                 <h3 className="text-lg font-medium leading-6 text-gray-900 mb-4">Order Items</h3>
                 <div className="rounded-lg bg-gray-50 p-6 border">

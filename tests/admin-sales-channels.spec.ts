@@ -1,0 +1,108 @@
+import { test, expect, API_BASE, seededAdmin } from './support/fixtures';
+
+const admin = API_BASE.replace(/\/v1$/, '/admin');
+
+test('a size goes through the original product editor, saves only a draft and returns to the originating view', async ({ page }) => {
+  expect((await page.request.post(admin + '/login', { data: seededAdmin })).ok()).toBeTruthy();
+  const created = await page.request.post(admin + '/products', { data: {
+    name: 'Example extraction filter', product_code: 'CHANNEL-BF', price: '£16.00', active: true,
+    image: '/images/baffle-filter.jpg', variant_mode: 'legacy',
+    variants: [{option: 'Size', value: '495 mm', price: '£17.00'}, {option: 'Size', value: '445 mm', price: '£16.00'}],
+  }});
+  expect(created.status(), await created.text()).toBe(201);
+  const product = await created.json();
+  const item = product.variants[0];
+  await page.goto('/admin/sales-channels?view=website');
+  await expect(page.getByRole('heading', { name: 'Sales Channels' })).toBeVisible();
+  await page.getByLabel('Search channel products').fill(item.sku);
+  await page.getByRole('button', { name: 'Search products', exact: true }).click();
+  const sku = page.getByRole('link', { name: item.sku, exact: true });
+  await expect(page).toHaveURL(/search=CHANNEL-BF/);
+  await expect(page.getByRole('region', {name: 'Channel products'}).getByRole('listitem')).toHaveCount(1);
+  await expect(sku).toBeVisible();
+  await sku.click();
+  await expect(page).toHaveURL(new RegExp('/admin/products\\?edit=' + product.id + '&item=' + item.item_id));
+  const editor = page.getByRole('dialog', { name: 'Edit Product' });
+  const picker = editor.getByRole('combobox', { name: 'Product or size' });
+  await expect(picker).toHaveValue(item.item_id);
+  await expect(picker).toBeFocused();
+  await editor.getByRole('checkbox', {name: 'Amazon UK'}).check();
+  await editor.getByLabel('Amazon UK price in pounds').fill('22.80');
+  await editor.getByRole('checkbox', {name: 'Google Merchant Center'}).check();
+  await expect(editor.getByText('Free listings · £17.00')).toBeVisible();
+  await picker.selectOption(product.variants[1].item_id);
+  await expect(editor.getByRole('checkbox', { name: 'Amazon UK' })).not.toBeChecked();
+  await picker.selectOption(item.item_id);
+  await expect(editor.getByLabel('Amazon UK price in pounds')).toHaveValue('22.80');
+  const saving = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/admin/products/' + product.id));
+  await editor.getByRole('button', { name: 'Save Product', exact: true }).click();
+  const response = await saving;
+  expect(response.status(), await response.text()).toBe(200);
+  await expect(page).toHaveURL(/sales-channels.*search=CHANNEL-BF/);
+  await expect(sku).toBeFocused();
+  const tab = (name: string) => page.getByRole('navigation', { name: 'Sales channels' }).getByRole('link', { name });
+  await tab('Amazon UK').click();
+  await expect(page.getByText('Draft', {exact:true})).toBeVisible();
+  await expect(page.getByText('£22.80', {exact:true})).toBeVisible();
+  await expect(page.getByText(/Count stock/)).toBeVisible();
+  for (const name of [product.name, 'Edit ' + item.sku, 'Open image for ' + item.sku]) {
+    await page.getByRole('link', {name, exact:true}).click();
+    await expect(picker).toHaveValue(item.item_id);
+    if (name === product.name) {
+      await page.reload();
+      await expect(picker).toHaveValue(item.item_id);
+      await page.goBack();
+    } else await editor.getByLabel('Close product editor').click();
+    await expect(page).toHaveURL(/view=amazon-uk/);
+  }
+  await tab('Google Shopping').click();
+  await expect(page.getByText('£17.00', {exact:true})).toBeVisible();
+  await tab('eBay UK').click();
+  await expect(page.getByText('No eBay UK drafts yet')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await tab('Amazon UK').click();
+  await expect(sku).toBeVisible();
+  expect(await page.locator('main').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await page.goto('/admin/products?edit=' + product.id + '&item=missing&return=https://invalid.example');
+  await expect(page.getByText(/This product or size is unavailable/)).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page).toHaveURL(/^http:\/\/127.0.0.1:4323\/admin\/products/);
+});
+
+test('channel orders keep their filters and open the existing order dialog without posting any actions', async ({ page }) => {
+  expect((await page.request.post(admin + '/login', { data: seededAdmin })).ok()).toBeTruthy();
+  const filters = {channel: 'website', attribution: 'google_shopping', from: '2026-03-23', through: '2026-03-29'};
+  const order = { id: 701, order_channel: 'website', order_attribution: 'google_free', order_number: 'ORDER-701',
+    status: 'processing', payment_status: 'paid', total: '17.00', items: [], created_at: '2026-03-28',
+    shipping_provider: 'dpd', tracking_number: 'TRACK', shipping_shipment_id: 'TEST', shipping_status: 'pre_transit' };
+  const writes: string[] = [];
+  await page.route('**/api/admin/sales-channels/google-shopping*', r => r.fulfill({json: {
+    view: 'google-shopping', as_of: '2026-03-29T12:00:00Z', connected: false, items: [], total: 0, page: 1, last_page: 1,
+    item_count: 0, product_count: 0, live_count: 0, orders: { total: 1, sales_pence: 1700, awaiting_dispatch: 1,
+      unreconciled: 0, filters, recent: [{ id: 701, number: 'ORDER-701', date: '2026-03-28', total_pence: 1700, status: 'processing' }] },
+  }}));
+  await page.route('**/api/admin/orders**', r => {
+    const url = new URL(r.request().url());
+    if (r.request().method() !== 'GET') writes.push(url.pathname);
+    if (url.pathname.endsWith('/orders')) {
+      for (const [key, value] of Object.entries(filters)) expect(url.searchParams.get(key)).toBe(value);
+      return r.fulfill({ json: { data: [order], total: 1, last_page: 1 } });
+    }
+    return r.fulfill({json: order});
+  });
+  await page.goto('/admin/sales-channels?view=google-shopping');
+  await page.getByRole('link', { name: /ORDER-701/ }).click();
+  const dialog = page.getByRole('dialog', {name:'Order #ORDER-701'});
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('Close order').click();
+  await page.getByRole('link', {name: 'View orders'}).click();
+  await expect(page.getByLabel('Sales channel', {exact:true})).toHaveValue('google-shopping');
+  await page.getByRole('button', {name:'ORDER-701', exact:true}).click();
+  await expect(dialog).toBeVisible();
+  await page.reload();
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('Close order').click();
+  await expect(page).not.toHaveURL(/order=701/);
+  await expect(page.getByLabel('Sales channel', {exact:true})).toHaveValue('google-shopping');
+  expect(writes).toEqual([]);
+});

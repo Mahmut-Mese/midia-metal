@@ -3,6 +3,7 @@ import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
     LayoutDashboard,
     Package,
+    Store,
     FileText,
     Image,
     Briefcase,
@@ -25,6 +26,7 @@ import { useModalFocus } from "@/hooks/use-modal-focus";
 const navigation = [
     { name: "Dashboard", href: "/admin", icon: LayoutDashboard },
     { name: "Products", href: "/admin/products", icon: Package },
+    { name: "Sales Channels", href: "/admin/sales-channels", icon: Store },
     { name: "Product Categories", href: "/admin/product-categories", icon: FileText },
     { name: "Services", href: "/admin/services", icon: Briefcase },
     { name: "Portfolio", href: "/admin/portfolio", icon: Image },

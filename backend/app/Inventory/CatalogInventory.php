@@ -2,6 +2,7 @@
 
 namespace App\Inventory;
 
+use App\Channels\ChannelDrafts;
 use App\Models\CatalogItem;
 use App\Models\Product;
 use App\Support\ProductVariantResolver;
@@ -20,7 +21,7 @@ class CatalogInventory
 {
     private const INPUTS = ['item_id', 'sku', 'safety_stock'];
 
-    public function __construct(private ProductCodes $codes) {}
+    public function __construct(private ProductCodes $codes, private ChannelDrafts $drafts) {}
 
     public function adminPayload(Product $product): array
     {
@@ -33,6 +34,8 @@ class CatalogInventory
                 $payload['inventory_review'] = $error->getMessage();
             }
         }
+        $product->loadMissing('catalogItems.channelDrafts');
+        $payload['channel_items'] = $this->drafts->forEditor($product);
         $items = $product->catalogItems->keyBy('id');
         $attributes = static function (array $row, CatalogItem $item): array {
             $row['item_id'] = $item->id;
@@ -70,8 +73,12 @@ class CatalogInventory
                         throw new ConflictHttpException('This product or its stock changed. Reopen the product before saving.');
                     }
                 }
+                $changes = $fields['channel_changes'] ?? [];
+                if ($changes && (! $product->inventory_version || ! isset($fields['inventory_version']))) {
+                    throw ValidationException::withMessages(['channel_changes' => 'Save and reopen a product with complete stock items before selecting channels.']);
+                }
                 $previouslyTracked = $product->track_stock;
-                $product->fill(Arr::except($fields, [...self::INPUTS, 'inventory_version']));
+                $product->fill(Arr::except($fields, [...self::INPUTS, 'inventory_version', 'channel_changes']));
                 if ($product->isDirty('product_code') && ! $this->codes->available($product->product_code, $product->id, true)) {
                     throw ValidationException::withMessages(['product_code' => 'This code belongs to another product or a reserved SKU. Choose a different code.']);
                 }
@@ -95,6 +102,7 @@ class CatalogInventory
                 }
 
                 $this->synchronise($product, $fields, $actor, (bool) $previouslyTracked);
+                $this->drafts->save($product, $changes, $actor);
 
                 return $product;
             }, 3);
@@ -314,6 +322,9 @@ class CatalogInventory
 
     private function retire(CatalogItem $item, string $key, ?int $actor): void
     {
+        if ($item->channelDrafts()->exists()) {
+            throw ValidationException::withMessages(['channel_changes' => "Remove and save the sales channel drafts for {$item->sku} before removing this item."]);
+        }
         if ($item->held || $item->allocated() || $item->on_hand > 0 || $this->hasOpenOrder($item)) {
             throw ValidationException::withMessages(['stock' => "Clear stock, open orders and outstanding reservations for {$item->sku} before removal."]);
         }

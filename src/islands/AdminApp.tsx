@@ -17,6 +17,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { Loader2 } from "lucide-react";
+import { useAdminRoute } from "@/lib/adminChannels";
 
 const queryClient = new QueryClient();
 
@@ -26,6 +27,7 @@ const AdminResetPasswordPage = lazy(() => import("@/pages-react/admin/AdminReset
 const AdminLayout = lazy(() => import("@/pages-react/admin/AdminLayout"));
 const AdminDashboard = lazy(() => import("@/pages-react/admin/AdminDashboard"));
 const AdminProducts = lazy(() => import("@/pages-react/admin/AdminProducts"));
+const AdminSalesChannels = lazy(() => import("@/pages-react/admin/AdminSalesChannels"));
 const AdminBlog = lazy(() => import("@/pages-react/admin/AdminBlog"));
 const AdminOrders = lazy(() => import("@/pages-react/admin/AdminOrders"));
 const AdminServices = lazy(() => import("@/pages-react/admin/AdminServices"));
@@ -46,6 +48,16 @@ const RouteLoader = () => (
   </div>
 );
 
+function ProductsRoute() {
+  const route = useAdminRoute();
+  return <AdminProducts route={route} />;
+}
+
+function OrdersRoute() {
+  const route = useAdminRoute();
+  return <AdminOrders route={route} />;
+}
+
 export default function AdminApp() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -60,12 +72,13 @@ export default function AdminApp() {
               <Route path="/admin" element={<AdminLayout />}>
                 <Route index element={<AdminDashboard />} />
                 <Route path="dashboard" element={<AdminDashboard />} />
-                <Route path="products" element={<AdminProducts />} />
+                <Route path="products" element={<ProductsRoute />} />
+                <Route path="sales-channels" element={<AdminSalesChannels />} />
                 <Route path="product-categories" element={<AdminProductCategories />} />
                 <Route path="blog" element={<AdminBlog />} />
                 <Route path="portfolio" element={<AdminPortfolio />} />
                 <Route path="portfolio-categories" element={<AdminPortfolioCategories />} />
-                <Route path="orders" element={<AdminOrders />} />
+                <Route path="orders" element={<OrdersRoute />} />
                 <Route path="quotes" element={<AdminQuotes />} />
                 <Route path="coupons" element={<AdminCoupons />} />
                 <Route path="messages" element={<AdminMessages />} />

@@ -26,6 +26,19 @@ class AdminOrderResource extends JsonResource
     public function toArray(Request $request): array
     {
         $order = $this->resource;
+        $source = [
+            'order_channel' => $order->order_channel ?? 'website',
+            'order_attribution' => $order->order_attribution,
+            'placed_at' => $order->placed_at?->toIso8601String(),
+            'fulfilment_owner' => $order->fulfilment_owner ?? 'seller',
+        ];
+        if ($source['order_channel'] !== 'website') {
+            // No website buyer, payment or carrier data in marketplace views.
+            return $source + $order->only(['id', 'order_number', 'status', 'payment_status', 'total', 'created_at',
+                'external_order_ref', 'ship_by', 'tracking_acknowledgement', 'channel_exception']) + [
+                    'items' => $order->items->map->only(['product_name', 'product_price', 'quantity', 'sku']),
+                ];
+        }
         $order->loadMissing(self::pickupRelations());
         $entry = $order->dpdPickupOrder;
         $pickup = $entry?->pickup;
@@ -42,7 +55,7 @@ class AdminOrderResource extends JsonResource
         $lastEvent = last($meta['palletways_history'] ?? []);
         $cancellation = PalletwaysCancellation::forOrder($order);
 
-        $data = $order->toArray();
+        $data = $order->toArray() + $source;
         if ($order->relationLoaded('items')) {
             foreach ($order->items as $index => $item) {
                 if ($item->sku !== null) {
