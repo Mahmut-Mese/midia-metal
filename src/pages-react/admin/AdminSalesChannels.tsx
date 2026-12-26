@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
-import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, CircleAlert, Loader2, Pencil, Search, Store } from "lucide-react";
+import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Loader2, Pencil, Search, Store } from "lucide-react";
 import ProductImage from "@/components/ProductImage";
 import { apiFetch } from "@/lib/api";
 import { channels, channelNames, money, type Channel } from "@/lib/adminChannels";
@@ -14,8 +14,13 @@ type Summary = {
     recent: { id: number; number: string; date: string; status: string; total_pence: number }[];
     filters: Record<string, string>;
 };
+type Connection = {
+    status: "missing" | "disabled" | "unchecked" | "verified" | "failed" | "stale";
+    checked_at: string | null;
+};
 type Result = {
     view: Channel; connected: boolean; as_of: string; product_count: number; item_count: number;
+    connection?: Connection;
     live_count: number; page: number; last_page: number; total: number; items: ChannelItem[]; orders: Summary;
     ads?: { spend_pence: number | null; roas: number | null };
 };
@@ -33,6 +38,74 @@ const linkStyle = "inline-flex items-center gap-1.5 text-sm font-semibold text-i
 const button = "inline-flex items-center justify-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-40";
 const panel = "rounded-lg border border-gray-200 bg-white shadow-sm";
 const origin = { origin: "sales-channels" };
+
+const connectionLabel = {
+    missing: "needs server credentials",
+    disabled: "access is disabled in this environment",
+    unchecked: "is ready for a connection check",
+    verified: "account access verified",
+    failed: "connection check failed",
+    stale: "needs a fresh connection check",
+} as const;
+
+function ConnectionBanner({ result, pending, onCheck }: { result: Result; pending: boolean; onCheck: (connection: Connection) => void }) {
+    const { view, connection } = result;
+    const [checking, setChecking] = useState(false);
+    const [error, setError] = useState(false);
+    const request = useRef<AbortController | null>(null);
+    useEffect(() => () => request.current?.abort(), []);
+    const status = connection?.status;
+    const canCheck = status === "verified" || status === "unchecked" || status === "failed" || status === "stale";
+    const name = view === "google-shopping" ? "Google Merchant Center" : channelNames[view];
+    const verified = status === "verified" && !error;
+    const Icon = verified ? CircleCheck : CircleAlert;
+
+    async function check() {
+        if (!canCheck || pending || request.current) return;
+        const controller = new AbortController();
+        request.current = controller;
+        setChecking(true);
+        setError(false);
+        try {
+            const reply = await apiFetch<Pick<Result, "view" | "connected" | "connection">>(
+                `/admin/sales-channels/${view}/check-connection`,
+                { method: "POST", body: "{}", signal: controller.signal },
+            );
+            if (controller.signal.aborted) return;
+            if (reply.view !== view || !reply.connection || !Object.keys(connectionLabel).includes(reply.connection.status)
+                || reply.connected !== (reply.connection.status === "verified")) {
+                setError(true);
+                return;
+            }
+            onCheck(reply.connection);
+        } catch {
+            if (!controller.signal.aborted) setError(true);
+        } finally {
+            request.current = null;
+            if (!controller.signal.aborted) setChecking(false);
+        }
+    }
+
+    if (!status && result.connected) return null;
+    return <div className={"flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm " +
+        (verified ? "border-green-200 bg-green-50 text-green-950" : "border-sky-200 bg-sky-50 text-sky-950")}>
+        <div className="flex flex-1 basis-64 items-start gap-2" role="status">
+            <Icon size={17} className="mt-0.5 shrink-0" />
+            <div>
+                <p><strong>{name} {error ? "could not be checked" : status ? connectionLabel[status] : "is not connected"}.</strong>{" "}
+                    {view === "google-ads" ? "Selecting a product saves a paid Shopping draft. It won’t start a campaign or spend money."
+                        : view === "google-shopping" ? "Free listing drafts stay in Midia. Nothing is published."
+                            : "Drafts stay in Midia. Orders from this account have not been imported."}</p>
+                {connection?.checked_at && Number.isFinite(Date.parse(connection.checked_at)) &&
+                    <p className="mt-1 text-xs">Last checked {timeLabel(connection.checked_at)} UK</p>}
+            </div>
+        </div>
+        {canCheck && <button type="button" className={button} disabled={pending || checking} onClick={check}>
+            {checking && <Loader2 size={15} className="animate-spin" />}
+            {checking ? "Checking…" : status === "unchecked" ? "Check connection" : "Recheck"}
+        </button>}
+    </div>;
+}
 
 function SummaryPanel({ result, update }: {result: Result; update: (patch: Record<string, string>) => void}) {
     const { orders, view } = result;
@@ -216,18 +289,14 @@ export default function AdminSalesChannels() {
             <button className={button} onClick={() => setParams({view})}>Reset filters</button>
         </div> : !result ? <div className="flex justify-center py-16" role="status"><Loader2 className="mr-2 animate-spin" />Loading channel…</div> :
             <div aria-busy={pending} className="space-y-5">
-                {!result.connected && <div className="flex items-start gap-2 rounded-md border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950">
-                    <CircleAlert size={17} className="mt-0.5 shrink-0" />
-                    <p><strong>{view === "google-shopping" ? "Google Merchant Center" : channelNames[view]} is not connected.</strong>{" "}
-                        {view === "google-ads" ? "Selecting a product saves a paid Shopping draft. It won’t start a campaign or spend money."
-                            : view === "google-shopping" ? "Free listing drafts stay in Midia until you connect and approve them."
-                                : "Drafts stay in Midia. Orders from this account have not been imported."}</p>
-                </div>}
+                {view !== "website" && <ConnectionBanner key={key} result={result} pending={pending}
+                    onCheck={connection => setData(current => current === result
+                        ? { ...current, connected: connection.status === "verified", connection } : current)} />}
                 <SummaryPanel key={view} result={result} update={update} />
                 <section className={panel} aria-label="Channel products">
                     <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:px-6">
                         <div><h2 className="text-lg font-semibold text-[#10275c]">Products</h2>
-                            <p className="mt-0.5 text-xs text-gray-600">{result.product_count} {result.product_count === 1 ? "product" : "products"} · {result.item_count} {result.item_count === 1 ? "item" : "items"} · {result.live_count} {result.connected ? "on website" : "published by Midia"}</p>
+                            <p className="mt-0.5 text-xs text-gray-600">{result.product_count} {result.product_count === 1 ? "product" : "products"} · {result.item_count} {result.item_count === 1 ? "item" : "items"} · {result.live_count} {view === "website" ? "on website" : "published by Midia"}</p>
                         </div>
                         <form key={params.get("search") ?? ""} role="search" className="flex w-full gap-2 sm:w-auto"
                             onSubmit={event => {

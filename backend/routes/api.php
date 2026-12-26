@@ -125,6 +125,8 @@ Route::prefix('admin')->group(function () {
 
         // Products
         Route::get('/sales-channels/{view}', Admin\SalesChannelController::class);
+        Route::post('/sales-channels/{view}/check-connection', [Admin\SalesChannelController::class, 'checkConnection'])
+            ->middleware('throttle:6,1,channel-access:');
         Route::get('/product-code-recommendation', [Admin\ProductController::class, 'recommendCode']);
         Route::post('/products/{product}/duplicate', [Admin\ProductController::class, 'duplicate']);
         Route::apiResource('/products', Admin\ProductController::class);

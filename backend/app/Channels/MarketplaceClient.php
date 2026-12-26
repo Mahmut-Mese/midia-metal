@@ -11,7 +11,7 @@ use RuntimeException;
 /** UK seller APIs only. No redirects, automatic POST retries or raw error logs. */
 class MarketplaceClient
 {
-    private const AMAZON = 'https://sellingpartnerapi-eu.amazon.com';
+    public const AMAZON = 'https://sellingpartnerapi-eu.amazon.com';
 
     private const EBAY = 'https://api.ebay.com/sell/fulfillment/v1/order/';
 
@@ -48,8 +48,15 @@ class MarketplaceClient
         if (! $this->accountKey($order)) {
             throw new DispatchBlocked('Seller shipping is disabled for this order.');
         }
-        $amazon = $order->order_channel === 'amazon-uk';
-        $settings = config('marketplaces.'.$order->order_channel);
+
+        return self::authorisedRequest($order->order_channel, config('marketplaces.'.$order->order_channel));
+    }
+
+    /** @internal Share only the OAuth exchange. Dispatch still requires accountKey() above. */
+    public static function authorisedRequest(string $channel, #[\SensitiveParameter] array $settings, bool $probe = false): PendingRequest
+    {
+        DispatchBlocked::unless(in_array($channel, ChannelDrafts::MARKETPLACES, true), 'Unsupported marketplace.');
+        $amazon = $channel === 'amazon-uk';
         $http = Http::acceptJson()->withoutRedirecting()->connectTimeout(4)->timeout(12);
         $auth = (clone $http)->asForm();
         $body = ['grant_type' => 'refresh_token', 'refresh_token' => $settings['refresh_token']];
@@ -58,6 +65,9 @@ class MarketplaceClient
                 'client_id' => $settings['client_id'], 'client_secret' => $settings['client_secret'],
             ]);
         } else {
+            if ($probe) {
+                $body['scope'] = 'https://api.ebay.com/oauth/api_scope/commerce.identity.readonly https://api.ebay.com/oauth/api_scope/sell.account.readonly';
+            }
             $response = $auth->withBasicAuth($settings['client_id'], $settings['client_secret'])
                 ->post('https://api.ebay.com/identity/v1/oauth2/token', $body);
         }

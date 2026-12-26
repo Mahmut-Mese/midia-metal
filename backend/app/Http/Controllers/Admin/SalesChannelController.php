@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Channels\ChannelConnections;
 use App\Channels\ChannelDrafts;
 use App\Channels\ChannelOrders;
 use App\Http\Controllers\Controller;
@@ -12,6 +13,18 @@ use Illuminate\Support\Facades\DB;
 
 class SalesChannelController extends Controller
 {
+    public function __construct(private ChannelConnections $connections) {}
+
+    public function checkConnection(string $view)
+    {
+        abort_unless(in_array($view, ChannelDrafts::DESTINATIONS, true), 404);
+        $connection = $this->connections->check($view);
+
+        return response()->json([
+            'view' => $view, 'connected' => $connection['status'] === 'verified', 'connection' => $connection,
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
     public function __invoke(Request $request, string $view, ChannelOrders $orders, ChannelDrafts $drafts, CheckoutCalculator $pricing)
     {
         abort_unless(in_array($view, ['website', ...ChannelDrafts::DESTINATIONS], true), 404);
@@ -61,8 +74,11 @@ class SalesChannelController extends Controller
             ];
         })->filter()->values();
 
+        $connection = $website ? null : $this->connections->status($view);
+
         return response()->json([
-            'view' => $view, 'connected' => $website, 'as_of' => now()->toIso8601String(),
+            'view' => $view, 'connected' => $website || $connection['status'] === 'verified',
+            'connection' => $connection, 'as_of' => now()->toIso8601String(),
             'ads' => $view === 'google-ads' ? ['spend_pence' => null, 'roas' => null] : null,
             'product_count' => $productCount, 'item_count' => $itemCount, 'live_count' => $website ? $itemCount : 0,
             'orders' => $orders->summary($filters), 'items' => $rows, 'total' => $page->total(),

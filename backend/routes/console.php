@@ -1,5 +1,6 @@
 <?php
 
+use App\Channels\ChannelConnections;
 use App\Channels\ChannelDrafts;
 use App\Channels\MarketplaceShipping;
 use App\Inventory\CardHolds;
@@ -31,6 +32,11 @@ Schedule::call(fn () => app(ChannelDrafts::class)->checkPending())
 
 Schedule::call(fn () => app(MarketplaceShipping::class)->maintain())
     ->name('channels:dispatch')->everyMinute()->withoutOverlapping(10);
+
+// Keep account reads away from the 13:55 UK pickup window.
+Schedule::call(fn () => app(ChannelConnections::class)->checkNext())
+    ->name('channels:check-accounts')->cron('2,12,22,32,42,52 * * * *')->withoutOverlapping(5)
+    ->when(fn () => app(ChannelConnections::class)->enabled());
 
 // Run in-process on hosts where PHP cannot start a subprocess.
 Schedule::call(static function (): bool {
