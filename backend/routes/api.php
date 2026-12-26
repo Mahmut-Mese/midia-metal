@@ -154,6 +154,8 @@ Route::prefix('admin')->group(function () {
             ->middleware('throttle:20,1,dispatch:')->name('admin.channel-dispatch');
         Route::get('/orders/{order}/channel-label', [Admin\MarketplaceShippingController::class, 'download'])
             ->name('admin.channel-label');
+        Route::get('/orders/{order}/channel-customer', [Admin\OrderController::class, 'marketplaceCustomer'])
+            ->middleware('throttle:20,1,channel-customer:');
         Route::post('/orders/{order}/shipping/label', [Admin\OrderShippingController::class, 'createLabel']);
         Route::post('/orders/{order}/shipping/pickup/ready', [Admin\OrderShippingController::class, 'markDpdReady'])
             ->name('admin.dpd-pickup-ready');

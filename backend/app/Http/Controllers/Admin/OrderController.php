@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Channels\ChannelOrders;
+use App\Channels\MarketplaceCustomer;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\AdminOrderResource;
 use App\Models\Order;
@@ -55,9 +56,29 @@ class OrderController extends Controller
         return response()->json($orders->through(fn ($order) => new AdminOrderResource($order)));
     }
 
-    public function show(Order $order)
+    public function show(Order $order, MarketplaceCustomer $customers)
     {
-        return new AdminOrderResource($order->load(['items', 'customerRequests']));
+        $resource = new AdminOrderResource($order->load(['items', 'customerRequests']));
+        if ($order->order_channel === 'website') {
+            return $resource;
+        }
+
+        return response()->json($resource->resolve() + $customers->detail($order))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function marketplaceCustomer(Order $order, MarketplaceCustomer $customers)
+    {
+        abort_unless($customers->canLoad($order), 403);
+        try {
+            $details = $customers->fetch($order);
+        } catch (\Throwable) {
+            // Provider errors can include contact information. Keep the rest of the order usable.
+            return response()->json(['message' => 'Customer details are unavailable.'], 503)
+                ->header('Cache-Control', 'private, no-store');
+        }
+
+        return response()->json(['marketplace_customer' => $details])->header('Cache-Control', 'private, no-store');
     }
 
     public function update(Request $request, Order $order)

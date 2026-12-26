@@ -7,6 +7,7 @@ use App\Channels\MarketplaceShipping;
 use App\Inventory\CatalogInventory;
 use App\Inventory\InventoryReservations;
 use App\Models\AdminUser;
+use App\Models\Customer;
 use App\Models\DpdPickup;
 use App\Models\Order;
 use App\Models\Product;
@@ -83,6 +84,136 @@ class MarketplaceShippingTest extends TestCase
     private function scan(string $tracking, string $status): void
     {
         $this->scans = [['parcelNumber' => $tracking, 'deliveryStatus' => $status]];
+    }
+
+    public function test_practice_customer_details_are_limited_to_the_individual_order_dialog(): void
+    {
+        foreach (['amazon-uk', 'ebay-uk'] as $channel) {
+            $order = $this->seller($channel);
+            $order->update(['customer_name' => 'Practice Recipient', 'customer_phone' => '020 7946 0123',
+                'shipping_address' => 'Test warehouse', 'notes' => 'Practice only', 'billing_address' => 'Private billing']);
+            $path = "/api/admin/orders/$order->id";
+            $this->getJson($path)->assertOk()->assertJsonPath('can_load_marketplace_customer', false)
+                ->assertJsonPath('marketplace_customer.name', 'Practice Recipient')
+                ->assertJsonPath('marketplace_customer.email', 'test@example.invalid')
+                ->assertJsonPath('marketplace_customer.phone', '020 7946 0123')
+                ->assertJsonPath('marketplace_customer.shipping_address', 'Test warehouse')
+                ->assertJsonPath('marketplace_customer.notes', 'Practice only')
+                ->assertJsonMissingPath('customer_email')->assertJsonMissingPath('shipping_address')
+                ->assertJsonMissingPath('shipping_metadata')->assertDontSee('Private billing');
+            $this->getJson($path.'/channel-customer')->assertForbidden();
+            $this->act($order)->assertOk()->assertJsonMissingPath('marketplace_customer')->assertDontSee('Practice Recipient');
+            $this->ready($order)->assertOk()->assertJsonMissingPath('order.marketplace_customer')->assertDontSee('Practice Recipient');
+        }
+        $fba = $this->seller();
+        $fba->forceFill(['fulfilment_owner' => 'marketplace'])->save();
+        $this->getJson("/api/admin/orders/$fba->id")->assertOk()->assertJsonPath('can_load_marketplace_customer', false)
+            ->assertJsonPath('marketplace_customer.email', 'test@example.invalid');
+        $this->getJson("/api/admin/orders/$fba->id/channel-customer")->assertForbidden();
+        $this->getJson('/api/admin/orders')->assertOk()->assertJsonCount(3, 'data')
+            ->assertDontSee('marketplace_customer')->assertDontSee('Practice Recipient')->assertDontSee('test@example.invalid');
+        $website = Order::factory()->create();
+        $this->getJson("/api/admin/orders/$website->id")->assertOk()->assertJsonMissingPath('marketplace_customer')
+            ->assertJsonPath('customer_email', $website->customer_email);
+        $this->getJson("/api/admin/orders/$website->id/channel-customer")->assertForbidden();
+        Http::assertNothingSent();
+    }
+
+    public function test_older_practice_orders_show_details_without_enabling_shipping_or_production_access(): void
+    {
+        $order = $this->seller();
+        $order->forceFill(['shipping_metadata' => null])->save();
+        $path = "/api/admin/orders/$order->id";
+        $this->getJson($path)->assertOk()->assertJsonPath('marketplace_customer.email', 'test@example.invalid')
+            ->assertJsonPath('dispatch.state', 'blocked')->assertJsonPath('can_load_marketplace_customer', false);
+        $this->app['env'] = 'production';
+        $this->getJson($path)->assertOk()->assertJsonPath('marketplace_customer', null)->assertDontSee('test@example.invalid');
+        $this->getJson($path.'/channel-customer')->assertForbidden();
+        Http::assertNothingSent();
+    }
+
+    public function test_amazon_customer_lookup_is_private_read_only_and_uses_the_verified_seller_order(): void
+    {
+        $order = $this->seller('amazon-uk', true);
+        $remote = [];
+        $this->provider($order, $remote);
+        $remote['buyer'] = ['buyerEmail' => 'relay@example.test', 'buyerName' => 'Private Buyer', 'buyerId' => 'Secret identifier'];
+        $remote['recipient']['deliveryAddress']['phone'] = '020 7946 0123';
+        $path = "/api/admin/orders/$order->id";
+        $this->getJson($path)->assertOk()->assertJsonPath('can_load_marketplace_customer', true)
+            ->assertJsonPath('marketplace_customer', null)->assertDontSee('test@example.invalid');
+        Http::assertNothingSent();
+
+        $result = $this->getJson($path.'/channel-customer')->assertOk()
+            ->assertJsonPath('marketplace_customer.name', 'Private Buyer')
+            ->assertJsonPath('marketplace_customer.email', 'relay@example.test')
+            ->assertJsonPath('marketplace_customer.phone', '020 7946 0123')
+            ->assertJsonPath('marketplace_customer.notes', null)->assertDontSee('Secret identifier');
+        $this->assertStringContainsString('Private Street', $result->json('marketplace_customer.shipping_address'));
+        $this->assertStringContainsString('Private Recipient', $result->json('marketplace_customer.shipping_address'));
+        $this->assertStringContainsString('IG6 3UG', $result->json('marketplace_customer.shipping_address'));
+        $this->assertTrue($result->headers->hasCacheControlDirective('private'));
+        $this->assertTrue($result->headers->hasCacheControlDirective('no-store'));
+        Http::assertSent(fn (Request $r) => $r->method() === 'GET' && str_contains($r->url(), $order->external_order_ref)
+            && str_contains($r->url(), 'BUYER') && str_contains($r->url(), 'RECIPIENT'));
+        Http::assertSentCount(2); // Token and order read only.
+        $this->assertDatabaseEmpty('marketplace_dispatches');
+        $this->assertSame('test@example.invalid', $order->refresh()->customer_email);
+        $this->assertStringNotContainsString('Private Buyer', json_encode(DB::table('audit_logs')->get()));
+        $this->getJson('/api/admin/orders')->assertOk()->assertDontSee('Private Buyer')->assertDontSee('relay@example.test');
+
+        unset($remote['buyer'], $remote['recipient']['deliveryAddress']['phone']);
+        $this->getJson($path.'/channel-customer')->assertOk()->assertJsonPath('marketplace_customer.email', null)
+            ->assertJsonPath('marketplace_customer.name', 'Private Recipient')
+            ->assertJsonPath('marketplace_customer.phone', null)->assertDontSee('test@example.invalid');
+        $remote['fulfillment']['fulfilledBy'] = 'AMAZON';
+        $this->getJson($path.'/channel-customer')->assertStatus(503)->assertDontSee('Private Recipient');
+        $remote['fulfillment']['fulfilledBy'] = 'MERCHANT';
+        $remote['orderId'] = 'different-order';
+        $this->getJson($path.'/channel-customer')->assertStatus(503)->assertDontSee('Private Recipient')->assertDontSee('Private Street');
+    }
+
+    public function test_ebay_customer_lookup_uses_the_shipping_contact_and_never_exposes_the_raw_buyer_record(): void
+    {
+        $order = $this->seller('ebay-uk', true);
+        $remote = [];
+        $this->provider($order, $remote);
+        $remote['fulfillmentStartInstructions'][0]['shippingStep']['shipTo'] += [
+            'email' => 'contact@example.test', 'primaryPhone' => ['phoneNumber' => '020 7946 0123'],
+        ];
+        $remote['buyerCheckoutNotes'] = 'Use the side entrance';
+        $remote['buyer'] = ['username' => 'Private username'];
+        $path = "/api/admin/orders/$order->id/channel-customer";
+        $result = $this->getJson($path)->assertOk()->assertJsonPath('marketplace_customer.name', 'Private Recipient')
+            ->assertJsonPath('marketplace_customer.email', 'contact@example.test')
+            ->assertJsonPath('marketplace_customer.phone', '020 7946 0123')
+            ->assertJsonPath('marketplace_customer.notes', 'Use the side entrance')
+            ->assertDontSee('Private username')->assertDontSee('test@example.invalid');
+        $this->assertStringContainsString('Ilford', $result->json('marketplace_customer.shipping_address'));
+        $remote['cancelStatus']['cancelState'] = 'CANCEL_PENDING';
+        $this->getJson($path)->assertStatus(503)->assertDontSee('contact@example.test');
+        $remote['cancelStatus']['cancelState'] = 'NONE_REQUESTED';
+        $remote['sellerId'] = 'another-seller';
+        $this->getJson($path)->assertStatus(503)->assertDontSee('Private Recipient')->assertDontSee('contact@example.test');
+    }
+
+    public function test_ineligible_orders_and_non_admins_cannot_trigger_a_customer_lookup(): void
+    {
+        $order = $this->seller('amazon-uk', true);
+        $remote = [];
+        $this->provider($order, $remote);
+        $path = "/api/admin/orders/$order->id";
+        foreach (['fulfilment_owner' => 'marketplace', 'payment_status' => 'pending',
+            'channel_exception' => 'Cancellation', 'status' => 'cancelled'] as $field => $value) {
+            DB::table('orders')->where('id', $order->id)->update([$field => $value]);
+            $this->getJson($path)->assertOk()->assertJsonPath('can_load_marketplace_customer', false)
+                ->assertJsonPath('marketplace_customer', null)->assertDontSee('test@example.invalid');
+            $this->getJson($path.'/channel-customer')->assertForbidden();
+            DB::table('orders')->where('id', $order->id)->update([$field => $order->$field]);
+        }
+        $this->actingAs(Customer::factory()->create(), 'sanctum');
+        $this->getJson($path.'/channel-customer')->assertForbidden();
+        Http::assertNothingSent();
     }
 
     public function test_simulated_collection_uses_the_ready_button_and_clock_without_any_external_calls(): void

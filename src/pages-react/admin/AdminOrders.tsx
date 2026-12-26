@@ -15,7 +15,17 @@ import PalletwaysFuelReview from "@/components/admin/PalletwaysFuelReview";
 import TuffnellsBookingPanel, { type TuffnellsBooking } from "@/components/admin/TuffnellsBookingPanel";
 import type { CarrierShipment, DpdPickup, PalletwaysCancellation } from "@/types/order";
 
+type MarketplaceCustomer = {
+  name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  shipping_address?: string | null;
+  notes?: string | null;
+};
+
 type AdminOrder = Record<string, any> & {
+  marketplace_customer?: MarketplaceCustomer | null;
+  can_load_marketplace_customer?: boolean;
   dispatch?: DispatchSummary;
   dpd_pickup?: DpdPickup | null;
   dpd_pickup_payment_confirmation_required?: boolean;
@@ -76,6 +86,79 @@ function OrderSource({ order }: { order: AdminOrder }) {
       {referral && <p className="mt-1 font-medium text-indigo-700">via {referral}</p>}
     </div>
   );
+}
+
+function useMarketplaceCustomer(order: AdminOrder | null) {
+  const id = order?.can_load_marketplace_customer === true && order.fulfilment_owner === "seller"
+    && order.status === "processing" && ["amazon-uk", "ebay-uk"].includes(order.order_channel)
+    ? order.id : null;
+  const [recipient, setRecipient] = useState<{ id: number; customer: MarketplaceCustomer | null } | null>(null);
+
+  // Keep the recipient scoped to this visit. Shipping and pickup updates never trigger another lookup.
+  useEffect(() => {
+    setRecipient(null);
+    if (!id) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void apiFetch<{ marketplace_customer: MarketplaceCustomer | null }>(`/admin/orders/${id}/channel-customer`, { signal, cache: "no-store" })
+      .then(result => {
+        if (!signal.aborted) setRecipient({ id, customer: result.marketplace_customer ?? null });
+      })
+      .catch(() => {
+        if (!signal.aborted) setRecipient({ id, customer: null });
+      });
+    return () => controller.abort();
+  }, [id]);
+
+  const details = id ? (recipient?.id === id ? recipient.customer : undefined) : order?.marketplace_customer ?? null;
+  return (field: keyof MarketplaceCustomer) => details === undefined ? "Loading…" : details?.[field]?.trim() || "Unavailable";
+}
+
+function ukOrderDate(value?: string | null) {
+  if (!value || !Number.isFinite(Date.parse(value))) return "Unavailable";
+  return new Date(value).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/London" }) + " UK";
+}
+
+function marketplaceTracking(order: AdminOrder) {
+  const acknowledgement = {
+    confirmed: "Confirmed by marketplace", action_required: "Action required", pending: "Awaiting confirmation", simulated: "Simulated",
+  }[order.tracking_acknowledgement];
+  if (acknowledgement) return acknowledgement;
+  if (order.fulfilment_owner !== "seller") return "Managed by marketplace";
+  switch (order.dispatch?.state) {
+    case "ready": return "Awaiting label";
+    case "labelled": return "Awaiting collection";
+    case "queued": case "sending": return "Awaiting confirmation";
+    case "confirmed": return order.dispatch.simulated ? "Simulated" : "Confirmed by marketplace";
+    case "review": case "booking_review": return "Action required";
+    default: return "Unavailable";
+  }
+}
+
+function MarketplaceOrderDetails({ order }: { order: AdminOrder }) {
+  const seller = order.fulfilment_owner === "seller";
+  const fields = [
+    ["Marketplace order number", order.external_order_ref || "Unavailable"],
+    ["Fulfilment by", seller ? "Midia" : "Marketplace"],
+    ["Order date", ukOrderDate(order.placed_at || order.created_at)],
+    ["Ship by", ukOrderDate(order.ship_by)],
+    ["Tracking status", marketplaceTracking(order)],
+  ];
+  return <>
+    <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
+      {fields.map(([label, value]) => (
+        <div key={label}>
+          <dt className="font-medium text-gray-500">{label}</dt>
+          <dd className="mt-1 text-gray-900">{value}</dd>
+        </div>
+      ))}
+    </dl>
+    <div className="space-y-1 text-sm text-gray-600">
+      <p>Manage payments, refunds and cancellations in the seller portal.</p>
+      {!seller && <p>The marketplace handles delivery. No Midia label is needed.</p>}
+      {order.channel_exception && <p className="text-amber-800">{order.channel_exception}</p>}
+    </div>
+  </>;
 }
 
 function tuffnellsNotice(booking?: TuffnellsBooking | null) {
@@ -280,7 +363,8 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
           }
         }
       }
-      if (open && modalVisit.current === visit && listRequest === requestSequence.current) {
+      // Keep marketplace detail fields out of list state after the dialog closes.
+      if (open && modalVisit.current === visit && listRequest === requestSequence.current && (!order.order_channel || order.order_channel === "website")) {
         setOrders(rows => rows.map(row => row.id === orderId ? { ...row, ...latest } : row));
       }
     } catch {
@@ -651,10 +735,9 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
   };
 
   const filteredOrders = sortRows(orders.map(order => order.placed_at ? { ...order, created_at: order.placed_at } : order), sort.key, sort.direction);
-  const marketplace = viewingOrder?.order_channel && viewingOrder.order_channel !== "website";
-
-  const currentFulfilmentMethod = getFulfilmentMethod(viewingOrder);
-  const isClickCollectOrder = currentFulfilmentMethod === "click_collect";
+  const marketplace = Boolean(viewingOrder?.order_channel && viewingOrder.order_channel !== "website");
+  const customerDetail = useMarketplaceCustomer(viewingOrder);
+  const isClickCollectOrder = !marketplace && getFulfilmentMethod(viewingOrder) === "click_collect";
   const shippingMetadata = viewingOrder?.shipping_metadata;
   const tuffnells = viewingOrder?.tuffnells_booking;
   const storedShipments: CarrierShipment[] = shippingMetadata?.shipments ?? [];
@@ -923,41 +1006,31 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
             </div>
 
             <div className="p-4 sm:p-6 space-y-8 [overflow-wrap:anywhere]">
-              {marketplace ? <>
-              <section className="space-y-3 rounded-lg border border-gray-200 p-4 text-sm text-gray-700">
-                <h3 className="text-lg font-semibold text-[#10275c]">Marketplace order{viewingOrder.external_order_ref && " · " + viewingOrder.external_order_ref}</h3>
-                <p>Fulfilment by {viewingOrder.fulfilment_owner === "seller" ? "Midia" : "marketplace"} · {getOrderStatusLabel(viewingOrder.status)} · {getPaymentStatusLabel(viewingOrder.payment_status)}</p>
-                {viewingOrder.ship_by && <p>Ship by {new Date(viewingOrder.ship_by).toLocaleString("en-GB", { timeZone: "Europe/London" })} UK</p>}
-                <p>Manage payments, refunds and cancellations in the seller portal.</p>
-                {viewingOrder.fulfilment_owner !== "seller" && <p>The marketplace handles delivery. No Midia label is needed.</p>}
-                {viewingOrder.tracking_acknowledgement && !viewingOrder.dispatch?.tracking && <p>Tracking acknowledgement · {viewingOrder.tracking_acknowledgement}</p>}
-                {viewingOrder.channel_exception && <p className="text-amber-800">{viewingOrder.channel_exception}</p>}
-              </section>
-              {viewingOrder.fulfilment_owner === "seller" && viewingOrder.dispatch &&
-                <MarketplaceShipping key={viewingOrder.id} id={viewingOrder.id} dispatch={viewingOrder.dispatch}
-                  orderStatus={viewingOrder.status} pickup={viewingOrder.dpd_pickup} canMarkReady={canMarkPickupReady}
-                  pickupBusy={shippingDisabled} needsRefresh={pickupNeedsRefresh === viewingOrder.id}
-                  onPickup={handlePickup} onUpdate={handleDispatchUpdate} />}
-              </> : <>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                <div>
-                  <h3 className="text-lg font-medium leading-6 text-gray-900 mb-4">Customer Details</h3>
+                <section aria-labelledby="order-customer-heading">
+                  <h3 id="order-customer-heading" className="text-lg font-medium leading-6 text-gray-900 mb-4">Customer Details</h3>
                   <dl className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">
                     <div className="sm:col-span-1">
                       <dt className="text-sm font-medium text-gray-500">Name</dt>
-                      <dd className="mt-1 text-sm text-gray-900">{viewingOrder.customer_name}</dd>
+                      <dd className="mt-1 text-sm text-gray-900">{marketplace ? customerDetail("name") : viewingOrder.customer_name}</dd>
                     </div>
                     <div className="sm:col-span-1">
                       <dt className="text-sm font-medium text-gray-500">Email</dt>
-                      <dd className="mt-1 text-sm text-gray-900">{viewingOrder.customer_email}</dd>
+                      <dd className="mt-1 text-sm text-gray-900">{marketplace ? customerDetail("email") : viewingOrder.customer_email}</dd>
                     </div>
+                    {marketplace && (
+                      <div className="sm:col-span-2">
+                        <dt className="text-sm font-medium text-gray-500">Phone</dt>
+                        <dd className="mt-1 text-sm text-gray-900">{customerDetail("phone")}</dd>
+                      </div>
+                    )}
                     <div className="sm:col-span-2">
                       <dt className="text-sm font-medium text-gray-500">
                         {isClickCollectOrder ? "Customer Address (Billing/Contact)" : "Shipping Address"}
                       </dt>
                       <dd className="mt-1 break-words text-sm text-gray-900">
-                        {!isClickCollectOrder && viewingOrder.company_name && <span className="block">{viewingOrder.company_name}</span>}
-                        {viewingOrder.shipping_address}
+                        {!marketplace && !isClickCollectOrder && viewingOrder.company_name && <span className="block">{viewingOrder.company_name}</span>}
+                        {marketplace ? <span className="whitespace-pre-line">{customerDetail("shipping_address")}</span> : viewingOrder.shipping_address}
                       </dd>
                     </div>
                     <div className="sm:col-span-2">
@@ -975,7 +1048,7 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
                           </span>
                         )}
                       </dd>
-                      {viewingOrder.shipping_metadata?.selected_delivery_option && (
+                      {!marketplace && viewingOrder.shipping_metadata?.selected_delivery_option && (
                         <div className="mt-2 text-sm text-[#10275c] space-y-1">
                           <p>
                             Service: <strong>{viewingOrder.shipping_metadata.selected_delivery_option.service || "-"}</strong>
@@ -998,20 +1071,20 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
                         </div>
                       )}
                     </div>
-                    {viewingOrder.billing_address && (
+                    {!marketplace && viewingOrder.billing_address && (
                       <div className="sm:col-span-2">
                         <dt className="text-sm font-medium text-gray-500">Billing Address</dt>
                         <dd className="mt-1 text-sm text-gray-900">{viewingOrder.billing_address}</dd>
                       </div>
                     )}
-                    {viewingOrder.notes && (
+                    {(marketplace || viewingOrder.notes) && (
                       <div className="sm:col-span-2">
                         <dt className="text-sm font-medium text-gray-500">Notes</dt>
-                        <dd className="mt-1 text-sm text-gray-900">{viewingOrder.notes}</dd>
+                        <dd className="mt-1 text-sm text-gray-900">{marketplace ? customerDetail("notes") : viewingOrder.notes}</dd>
                       </div>
                     )}
                   </dl>
-                </div>
+                </section>
 
                 <section aria-labelledby="order-payment-heading" className="space-y-4">
                   <h3 id="order-payment-heading" className="text-lg font-medium leading-6 text-gray-900">Order &amp; payment</h3>
@@ -1046,6 +1119,7 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
                       </dd>
                     </div>
                   </dl>
+                  {marketplace ? <MarketplaceOrderDetails order={viewingOrder} /> : <>
                   {viewingOrder.can_confirm_bank_payment && (
                     <Button type="button" variant="outline" onClick={confirmBankPayment} disabled={shippingDisabled}>
                       Confirm bank payment received
@@ -1078,9 +1152,17 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
                       <Eye className="w-4 h-4" />View Stripe Receipt
                     </a>
                   )}
+                  </>}
                 </section>
               </div>
 
+              {marketplace ? (
+                viewingOrder.fulfilment_owner === "seller" && viewingOrder.dispatch &&
+                <MarketplaceShipping key={viewingOrder.id} id={viewingOrder.id} dispatch={viewingOrder.dispatch}
+                  orderStatus={viewingOrder.status} pickup={viewingOrder.dpd_pickup} canMarkReady={canMarkPickupReady}
+                  pickupBusy={shippingDisabled} needsRefresh={pickupNeedsRefresh === viewingOrder.id}
+                  onPickup={handlePickup} onUpdate={handleDispatchUpdate} />
+              ) : <>
               {viewingOrder.bank_transfer_details && (
                 <section className="rounded-xl border border-[#fed7aa] bg-[#fff7ed] p-6">
                   <h3 className="text-lg font-semibold text-[#10275c] mb-3">Bank transfer details</h3>

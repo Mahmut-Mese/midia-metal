@@ -38,6 +38,90 @@ describe('order sales channels', () => {
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/admin/orders?page=1', '/admin/orders/1']);
   });
 
+  it.each(['amazon-uk', 'ebay-uk'])('shows the website detail layout with only permitted fields for %s', async channel => {
+    const record = {
+      ...order(1, 'Private account'), order_channel: channel, fulfilment_owner: 'seller',
+      external_order_ref: 'TEST-REF-1234', ship_by: '2026-07-07T14:30:00Z', placed_at: '2026-07-05T10:00:00Z',
+      status: 'delivered', payment_status: 'partially_refunded', tracking_acknowledgement: 'confirmed',
+      marketplace_customer: { name: 'Example recipient', email: 'relay@example.invalid', phone: 'Test phone',
+        shipping_address: 'Workshop 1, Example Road', notes: 'Side entrance' },
+      customer_phone: 'Private telephone', company_name: 'Private company', notes: 'Private note',
+      shipping_address: 'Private destination', billing_address: 'Private billing',
+      shipping_metadata: { fulfilment_method: 'click_collect', selected_delivery_option: { service: 'Private service' } },
+      bank_transfer_details: { account_name: 'Private banking' }, can_confirm_bank_payment: true,
+      customer_requests: [{ id: 1 }], stripe_receipt_url: '/private', stripe_payment_intent_id: 'secret',
+    };
+    fetchMock.mockResolvedValueOnce({ data: [record], total: 1, last_page: 1 }).mockResolvedValueOnce(record);
+    render(<AdminOrders />);
+    const row = await screen.findByRole('row', { name: /ORDER-1/ });
+    fireEvent.click(within(row).getByRole('button', { name: 'ORDER-1' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Order #ORDER-1' }));
+    const customer = within(dialog.getByRole('region', { name: 'Customer Details' }));
+    for (const value of [...Object.values(record.marketplace_customer), 'Delivery']) {
+      expect(customer.getByText(value)).toBeVisible();
+    }
+    const payment = within(dialog.getByRole('region', { name: 'Order & payment' }));
+    expect(payment.getByText('Delivered')).toHaveClass('bg-green-100');
+    expect(payment.getByText('Partially Refunded')).toHaveClass('bg-yellow-100');
+    for (const value of ['TEST-REF-1234', 'Midia', '5 Jul 2026, 11:00 UK', '7 Jul 2026, 15:30 UK', 'Confirmed by marketplace']) {
+      expect(payment.getByText(value)).toBeVisible();
+    }
+    expect(payment.getByText(/in the seller portal/)).toBeVisible();
+    expect(dialog.queryByText(/Private|qa@example.com|Stripe|Bank transfer|Refund Requests|Click & Collect/i)).toBeNull();
+    expect(dialog.queryByRole('combobox')).toBeNull();
+    expect(dialog.queryByRole('button', { name: /refund|bank payment/i })).toBeNull();
+    expect(within(row).queryByText('Example recipient')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('loads the authorised recipient only while processing and removes it after dispatch', async () => {
+    const record = { ...order(1, 'Private buyer'), order_channel: 'amazon-uk', fulfilment_owner: 'seller', status: 'processing',
+      can_load_marketplace_customer: true, dispatch: { state: 'labelled', simulated: false, tracking: '12345678' } };
+    const list = { data: [record], total: 1, last_page: 1 };
+    fetchMock.mockResolvedValueOnce(list).mockResolvedValueOnce(record)
+      .mockResolvedValueOnce({ marketplace_customer: { name: 'Live recipient', email: ' ', shipping_address: 'Delivery address' } })
+      .mockResolvedValueOnce(record).mockResolvedValueOnce(list)
+      .mockResolvedValueOnce({ ...record, status: 'shipped', dispatch: { ...record.dispatch, state: 'confirmed' } }).mockResolvedValueOnce(list);
+    render(<AdminOrders />);
+    const row = await screen.findByRole('row', { name: /ORDER-1/ });
+    fireEvent.click(within(row).getByRole('button', { name: 'ORDER-1' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Order #ORDER-1' }));
+    const customer = within(dialog.getByRole('region', { name: 'Customer Details' }));
+    expect(await customer.findByText('Live recipient')).toBeVisible();
+    expect(customer.getByText('Delivery address')).toBeVisible();
+    expect(customer.getAllByText('Unavailable')).toHaveLength(3);
+    expect(fetchMock).toHaveBeenCalledWith('/admin/orders/1/channel-customer', expect.objectContaining({ cache: 'no-store' }));
+    await act(async () => { fireEvent.click(dialog.getByRole('button', { name: 'Refresh tracking' })); });
+    expect(customer.getByText('Live recipient')).toBeVisible();
+    await act(async () => { fireEvent.click(dialog.getByRole('button', { name: 'Refresh tracking' })); });
+    expect(customer.getAllByText('Unavailable')).toHaveLength(5);
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('channel-customer'))).toHaveLength(1);
+  });
+
+  it('discards a late response after closing and safely handles a failed customer lookup', async () => {
+    const record = { ...order(1, 'Private buyer'), order_channel: 'ebay-uk', fulfilment_owner: 'seller', status: 'processing',
+      can_load_marketplace_customer: true };
+    let resolveFirst!: (value: unknown) => void;
+    const first = new Promise(resolve => { resolveFirst = resolve; });
+    fetchMock.mockResolvedValueOnce({ data: [record], total: 1, last_page: 1 }).mockResolvedValueOnce(record)
+      .mockReturnValueOnce(first).mockResolvedValueOnce(record).mockRejectedValueOnce(new Error('Private provider response'));
+    render(<AdminOrders />);
+    const open = await screen.findByRole('button', { name: 'ORDER-1' });
+    fireEvent.click(open);
+    const dialog = within(await screen.findByRole('dialog', { name: 'Order #ORDER-1' }));
+    expect(dialog.getAllByText('Loading…')).toHaveLength(5);
+    const signal = fetchMock.mock.calls[2][1]?.signal;
+    fireEvent.click(dialog.getByRole('button', { name: 'Close order' }));
+    expect(signal?.aborted).toBe(true);
+    fireEvent.click(open);
+    const reopened = within(await screen.findByRole('dialog', { name: 'Order #ORDER-1' }));
+    await act(async () => { resolveFirst({ marketplace_customer: { name: 'Stale buyer' } }); });
+    const customer = within(reopened.getByRole('region', { name: 'Customer Details' }));
+    expect(customer.getAllByText('Unavailable')).toHaveLength(5);
+    expect(reopened.queryByText(/Private|Stale|qa@example.com/)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
   it('uses website pickup controls for a seller parcel and refreshes the dispatch after a scan', async () => {
     const dispatch = { state: 'ready', simulated: true, parcel: { length: 51.5, width: 51.5, height: 6.7, weight: 1.65 } };
     const record = { ...order(1, 'Seller'), order_channel: 'amazon-uk', fulfilment_owner: 'seller', status: 'processing', payment_status: 'paid', dispatch };
@@ -45,7 +129,7 @@ describe('order sales channels', () => {
     const ready = { ...labelled, can_mark_dpd_ready: false, dpd_pickup: { status: 'ready' } };
     const shipped = { ...ready, status: 'shipped', dispatch: { ...ready.dispatch, state: 'confirmed' }, dpd_pickup: { status: 'booked' } };
     const list = (row: typeof record) => ({ data: [row], total: 1, last_page: 1 });
-    fetchMock.mockResolvedValueOnce(list(record)).mockResolvedValueOnce(record)
+    fetchMock.mockResolvedValueOnce(list(record)).mockResolvedValueOnce({ ...record, marketplace_customer: { name: 'Practice recipient' } })
       .mockResolvedValueOnce(labelled).mockResolvedValueOnce(list(labelled))
       .mockResolvedValueOnce({ order: ready }).mockResolvedValueOnce(list(ready))
       .mockResolvedValueOnce({ order: labelled }).mockResolvedValueOnce(list(labelled))
@@ -55,7 +139,7 @@ describe('order sales channels', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'ORDER-1' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Order #ORDER-1' }));
     expect(dialog.getByText('Simulation only.')).toBeVisible();
-    expect(dialog.queryByText('Customer Details')).toBeNull();
+    expect(dialog.getByText('Practice recipient')).toBeVisible();
     expect(dialog.queryByRole('button', { name: /refund/i })).toBeNull();
     const book = dialog.getByRole('button', { name: 'Create test label' });
     expect(book).toBeDisabled();
@@ -73,7 +157,8 @@ describe('order sales channels', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Mark ready for pickup' }));
     await screen.findByText('DPD pickup · Ready for booking');
     fireEvent.click(dialog.getByRole('button', { name: 'Refresh tracking' }));
-    expect(await dialog.findByText('Shipped')).toBeVisible();
+    expect(await within(dialog.getByRole('region', { name: 'Order & payment' })).findByText('Shipped')).toBeVisible();
+    expect(dialog.getByText('Practice recipient')).toBeVisible();
     expect(dialog.queryByRole('button', { name: 'Cancel pickup' })).toBeNull();
     expect(dialog.queryByRole('link', { name: 'Download test label' })).toBeNull();
     const posts = fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST');
@@ -113,10 +198,10 @@ describe('order sales channels', () => {
     await tick();
     expect(dialog.getByText('Booked')).toBeVisible();
     await tick();
-    expect(dialog.getByText('Shipped')).toBeVisible();
+    expect(within(dialog.getByRole('region', { name: 'Order & payment' })).getByText('Shipped')).toBeVisible();
     expect(dialog.queryByRole('button', { name: 'Cancel pickup' })).toBeNull();
     await tick();
-    expect(dialog.getByText('Delivered')).toBeVisible();
+    expect(within(dialog.getByRole('region', { name: 'Order & payment' })).getByText('Delivered')).toBeVisible();
     expect(dialog.queryByRole('button', { name: 'Refresh tracking' })).toBeNull();
     await tick();
     expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toEqual(
@@ -146,12 +231,15 @@ describe('order sales channels', () => {
   });
 
   it('keeps externally fulfilled orders read-only even if a shipping action is present', async () => {
-    const record = { ...order(2, 'Seller'), order_channel: 'ebay-uk', fulfilment_owner: 'marketplace', dispatch: { state: 'ready' } };
+    const record = { ...order(2, 'Seller'), order_channel: 'ebay-uk', fulfilment_owner: 'marketplace', dispatch: { state: 'ready' },
+      status: 'processing', can_load_marketplace_customer: true };
     fetchMock.mockResolvedValueOnce({ data: [record], total: 1, last_page: 1 }).mockResolvedValueOnce(record);
     render(<AdminOrders />);
     fireEvent.click(await screen.findByRole('button', { name: 'ORDER-2' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Order #ORDER-2' }));
     expect(dialog.getByText(/marketplace handles delivery/)).toBeVisible();
+    expect(within(dialog.getByRole('region', { name: 'Customer Details' })).getAllByText('Unavailable')).toHaveLength(5);
+    expect(dialog.getByRole('region', { name: 'Order & payment' })).toBeVisible();
     expect(dialog.queryByRole('checkbox')).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });

@@ -71,13 +71,13 @@ class MarketplaceClient
             : $http->withToken($token)->withHeaders(['X-EBAY-C-MARKETPLACE-ID' => 'EBAY_GB']);
     }
 
-    public function read(Order $order, bool $recipient): array
+    public function read(Order $order, bool $recipient, bool $buyer = false): array
     {
         $id = rawurlencode($order->external_order_ref);
         $amazon = $order->order_channel === 'amazon-uk';
         $response = $amazon
             ? $this->request($order)->get(self::AMAZON.'/orders/2026-01-01/orders/'.$id, [
-                'includedData' => 'FULFILLMENT,CANCELLATION,PACKAGES'.($recipient ? ',RECIPIENT' : ''),
+                'includedData' => 'FULFILLMENT,CANCELLATION,PACKAGES'.($recipient ? ',RECIPIENT' : '').($buyer ? ',BUYER' : ''),
             ])
             : $this->request($order)->get(self::EBAY.$id);
         $data = $amazon ? $response->json('order') : $response->json();

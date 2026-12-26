@@ -18,8 +18,14 @@ final class MarketplaceParcel
 
     public function simulated(Order $order): bool
     {
+        return $this->practiceOrder($order) && data_get($order->shipping_metadata, 'mode') === 'marketplace_simulation';
+    }
+
+    /** Older practice orders predate the opt-in shipping simulation marker. */
+    public function practiceOrder(Order $order): bool
+    {
         return app()->environment('local', 'qa', 'testing') && $order->payment_method === 'mock'
-            && data_get($order->shipping_metadata, 'mode') === 'marketplace_simulation'
+            && in_array(data_get($order->shipping_metadata, 'mode'), [null, 'marketplace_simulation'], true)
             && str_starts_with((string) $order->order_number, 'MOCK-')
             && str_starts_with((string) $order->external_order_ref, 'MOCK-')
             && str_ends_with((string) $order->customer_email, '@example.invalid');
