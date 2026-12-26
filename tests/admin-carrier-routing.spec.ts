@@ -11,7 +11,7 @@ test('admin edits variant measurements without a product shipping panel and a mi
 
   async function createProduct(name: string, shipping: Record<string, unknown>) {
     const response = await page.request.post(`${adminApi}/products`, { data: {
-      name, price: '£10.00', active: true, image: '/images/baffle-filter.jpg',
+      name, product_code: name.toUpperCase().replaceAll(' ', '-'), price: '£10.00', active: true, image: '/images/baffle-filter.jpg',
       variant_mode: 'legacy', shipping_class: 'standard',
       shipping_weight_kg: 2, shipping_length_cm: 30, shipping_width_cm: 20, shipping_height_cm: 10,
       variants: [{ option: 'Size', value: 'Standard', price: '£10.00' }],

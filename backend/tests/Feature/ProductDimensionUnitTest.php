@@ -37,7 +37,7 @@ class ProductDimensionUnitTest extends TestCase
             : ['option' => 'Size', 'value' => 'Existing size label'];
 
         return [
-            'name' => 'Dimension unit fixture', 'price' => '£25.00', 'old_price' => '£30.00',
+            'product_code' => 'TEST-DIM', 'name' => 'Dimension unit fixture', 'price' => '£25.00', 'old_price' => '£30.00',
             'image' => '', 'active' => true, 'track_stock' => true, 'stock_quantity' => 7,
             'pdf_download_enabled' => true, 'variant_mode' => $mode,
             'variant_options' => $mode === 'combination' ? ['Finish'] : null,

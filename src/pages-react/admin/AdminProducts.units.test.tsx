@@ -18,7 +18,7 @@ const sizeValue = 'Size : H 500 x W 1000 x D 200mm (20" x 40" x 8")';
 
 function product(mode: Mode = 'legacy', id = 83) {
   return {
-    id, name: `Measurement product ${id}`, price: '£12.50', old_price: '£20.00', active: true,
+    id, product_code: `MEASURE-${id}`, name: `Measurement product ${id}`, price: '£12.50', old_price: '£20.00', active: true,
     track_stock: true, stock_quantity: 7, variant_mode: mode,
     variant_options: mode === 'combination' ? ['Finish'] : null,
     frontend_variant_layout: 'default', specifications: { Material: 'Steel' }, tags: ['metal'],
@@ -60,6 +60,7 @@ afterEach(cleanup);
 async function mountProducts(fixtures = [product()]) {
   let products = copy(fixtures);
   fetchMock.mockImplementation(async (url, options) => {
+    if (url.startsWith('/admin/product-code-recommendation?')) return { code: 'SINK-2000-RH' };
     if (url === '/v1/settings') return [];
     if (url === '/admin/product-category-list') return [];
     if (options?.method === 'PUT') {
@@ -88,6 +89,35 @@ async function saveProduct() {
 }
 
 describe('inventory in the existing product editor', () => {
+  it('offers a new product code without inserting it or replacing a manually typed code', async () => {
+    await mountProducts();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Product' }));
+    const code = screen.getByLabelText('Product Code (SKU)');
+    expect(code).toBeRequired();
+    expect(code).toHaveValue('');
+    expect(screen.queryByText('Inventory & SKUs')).toBeNull();
+    expect(screen.queryByText('Stock details')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: '2000 mm sink with right-hand drainer' } });
+    expect(await screen.findByText('SINK-2000-RH')).toBeInTheDocument();
+    expect(code).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: 'Use code' }));
+    expect(code).toHaveValue('SINK-2000-RH');
+    fireEvent.change(code, { target: { value: 'my-code' } });
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New sink name' } });
+    expect(await screen.findByText('SINK-2000-RH')).toBeInTheDocument();
+    expect(code).toHaveValue('MY-CODE');
+    expect(saves()).toHaveLength(0);
+  });
+
+  it('shows the stored code while offering the recommendation separately', async () => {
+    await mountProducts();
+    expect(await screen.findByText('SINK-2000-RH')).toBeInTheDocument();
+    expect(screen.getByLabelText('Product Code (SKU)')).toHaveValue('MEASURE-83');
+    fireEvent.click(screen.getByRole('button', { name: 'Use code' }));
+    expect((await saveProduct()).product_code).toBe('SINK-2000-RH');
+  });
+
   it.each<Mode>(['legacy', 'combination'])('saves the %s item identity and physical count separately from availability', async mode => {
     const fixture = product(mode);
     Object.assign(fixture, { inventory_version: 5 });
@@ -95,20 +125,21 @@ describe('inventory in the existing product editor', () => {
       sku: 'MM-ORIGINAL', item_id: 'item-one', safety_stock: 1, held_stock: 2, allocated_stock: 1, available_stock: 3,
     });
     await mountProducts([fixture]);
-    const summary = screen.getByText('Inventory & SKUs');
+    const summary = screen.getByText('Stock details');
     expect(summary.closest('details')).not.toHaveAttribute('open');
     fireEvent.click(summary);
     expect(screen.getByText('Available 3')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/^Safety stock for/), { target: { value: '2' } });
     expect(screen.getByText('Available 2')).toBeInTheDocument();
-    expect(screen.getByLabelText(/^SKU for/)).toHaveValue('MM-ORIGINAL');
+    expect(screen.queryByLabelText(/^SKU for/)).toBeNull();
     const saved = await saveProduct();
     expect(saved.inventory_version).toBe(5);
-    expect(saved.variants[0]).toMatchObject({ sku: 'MM-ORIGINAL', item_id: 'item-one', stock: 7, safety_stock: '2' });
+    expect(saved.variants[0]).not.toHaveProperty('sku');
+    expect(saved.variants[0]).toMatchObject({ item_id: 'item-one', stock: 7, safety_stock: '2' });
     const search = screen.getByPlaceholderText('Search products or SKUs...');
     fireEvent.change(search, { target: { value: 'no-such-sku' } });
     expect(screen.queryByRole('button', { name: 'Edit ' + fixture.name })).toBeNull();
-    fireEvent.change(search, { target: { value: 'mm-original' } });
+    fireEvent.change(search, { target: { value: 'measure-83' } });
     expect(screen.getByRole('button', { name: 'Edit ' + fixture.name })).toBeInTheDocument();
   });
 
@@ -116,11 +147,10 @@ describe('inventory in the existing product editor', () => {
     const fixture = product();
     Object.assign(fixture.variants[0], { sku: 'MM-SIZE', item_id: 'item-one', safety_stock: 1, held_stock: 2 });
     await mountProducts([fixture]);
-    fireEvent.click(screen.getByText('Inventory & SKUs'));
+    fireEvent.click(screen.getByText('Stock details'));
     fireEvent.click(screen.getByRole('button', { name: 'Clone' }));
-    const fields = screen.getAllByLabelText(/^SKU for/);
-    expect(fields[0]).toHaveValue('MM-SIZE');
-    expect(fields[1]).toHaveValue('');
+    expect(screen.queryByLabelText(/^SKU for/)).toBeNull();
+    expect(screen.getByText('Reserved 0')).toBeInTheDocument();
     expect(screen.getByText('Available 0')).toBeInTheDocument();
   });
 
@@ -130,13 +160,13 @@ describe('inventory in the existing product editor', () => {
       ...fixture.variants[0], attributes: { Finish: 'Finish ' + n }, item_id: 'item-' + n, sku: 'MM-' + n,
     }));
     await mountProducts([fixture]);
-    fireEvent.click(screen.getByText('Inventory & SKUs'));
+    fireEvent.click(screen.getByText('Stock details'));
     fireEvent.change(screen.getByLabelText('Inventory item'), { target: { value: 'item-3' } });
-    expect(screen.getByLabelText('SKU for Finish 3')).toHaveValue('MM-3');
+    expect(screen.queryByLabelText(/^SKU for/)).toBeNull();
     fireEvent.change(screen.getByLabelText('Safety stock for Finish 3'), { target: { value: '4' } });
     expect(screen.getByText('Available 3')).toBeInTheDocument();
-    const saved: { variants: Array<{ sku: string; safety_stock?: number | string }> } = await saveProduct();
-    expect(saved.variants.map(row => row.sku)).toEqual(['MM-1', 'MM-2', 'MM-3', 'MM-4']);
+    const saved: { variants: Array<{ item_id: string; safety_stock?: number | string }> } = await saveProduct();
+    expect(saved.variants.map(row => row.item_id)).toEqual(['item-1', 'item-2', 'item-3', 'item-4']);
     expect(saved.variants.map(row => Number(row.safety_stock || 0))).toEqual([0, 0, 4, 0]);
   });
 });

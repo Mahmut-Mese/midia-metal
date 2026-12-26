@@ -61,6 +61,7 @@ class RichTextFormattingSanitizationTest extends TestCase
         $this->actingAs(AdminUser::factory()->create(), 'sanctum');
         $html = '<div class="content-section"><div class="layout-block layout-block--image-left"><div class="layout-media"></div><div class="layout-copy"><h2><span style="font-weight:normal; font-style:normal;">Normal heading text</span></h2></div></div></div>';
         $product = $this->postJson('/api/admin/products', [
+            'product_code' => 'TEST-01',
             'name' => 'Formatting persistence product', 'price_on_request' => true, 'active' => false, 'variants' => [], 'description' => $html,
         ])->assertCreated()->assertJsonPath('description', $html)->json();
         $this->getJson('/api/admin/products/'.$product['id'])->assertOk()->assertJsonPath('description', $html);

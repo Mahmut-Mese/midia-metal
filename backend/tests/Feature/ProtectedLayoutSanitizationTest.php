@@ -49,6 +49,7 @@ class ProtectedLayoutSanitizationTest extends TestCase
         $html = '<div class="content-section"><div class="layout-block layout-block--images-3"><div class="layout-media"></div><div class="layout-media"><img src="/images/fan.webp" alt="Fan"></div><div class="layout-media"></div></div></div>';
         $expected = HtmlSanitizer::richText($html);
         $product = $this->postJson('/api/admin/products', [
+            'product_code' => 'TEST-01',
             'name' => 'Protected product gallery', 'price_on_request' => true, 'active' => false,
             'variants' => [], 'description' => $html,
         ])->assertCreated()->assertJsonPath('description', $expected)->json();

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\SaveProductRequest;
 use App\Inventory\CatalogInventory;
+use App\Inventory\ProductCodes;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Support\HtmlSanitizer;
@@ -16,6 +17,14 @@ use Illuminate\Validation\ValidationException;
 class ProductController extends Controller
 {
     public function __construct(private CatalogInventory $inventory) {}
+
+    public function recommendCode(Request $request, ProductCodes $codes)
+    {
+        $values = $request->validate(['name' => 'required|string|max:255', 'product_id' => 'sometimes|integer|min:1']);
+
+        return response()->json(['code' => $codes->recommend($values['name'], $request->integer('product_id') ?: null)])
+            ->header('Cache-Control', 'private, no-store');
+    }
 
     public function index(Request $request)
     {

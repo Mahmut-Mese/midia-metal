@@ -21,7 +21,7 @@ class AdminProductShippingSettingsTest extends TestCase
     private function payload(string $mode): array
     {
         return [
-            'name' => 'Shipping settings product', 'price' => '£25.00', 'active' => true,
+            'product_code' => 'SHIP-01', 'name' => 'Shipping settings product', 'price' => '£25.00', 'active' => true,
             'variant_mode' => $mode, 'variant_options' => $mode === 'combination' ? ['Finish'] : null,
             'variants' => [[
                 ...($mode === 'combination' ? ['attributes' => ['Finish' => 'Brushed']] : ['option' => 'Size', 'value' => 'Default']),

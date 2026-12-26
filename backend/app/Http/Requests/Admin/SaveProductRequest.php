@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Admin;
 
+use App\Inventory\ProductCodes;
 use App\Models\Product;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
@@ -23,10 +24,17 @@ class SaveProductRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
-        if ($this->has('product_code')) {
-            $productCode = trim((string) $this->input('product_code', ''));
-            $this->merge(['product_code' => $productCode !== '' ? $productCode : null]);
+        if (is_string($this->input('product_code'))) {
+            $this->merge(['product_code' => strtoupper(trim($this->input('product_code')))]);
         }
+    }
+
+    public function messages(): array
+    {
+        return [
+            'product_code.required' => 'Enter a product code (SKU) or choose the recommendation.',
+            'product_code.regex' => 'Start the product code with a letter or number. Use letters, numbers, dots, underscores or hyphens.',
+        ];
     }
 
     public function withValidator(Validator $validator): void
@@ -65,7 +73,7 @@ class SaveProductRequest extends FormRequest
 
         return [
             'name' => 'required|string|max:255',
-            'product_code' => 'nullable|string|max:100',
+            'product_code' => [...($product ? ['sometimes'] : []), 'required', 'string', 'max:40', 'regex:'.ProductCodes::FORMAT],
             'show_variant_in_title' => 'boolean',
             'variant_mode' => 'nullable|string|in:legacy,combination',
             'variant_options' => 'nullable|array',

@@ -124,6 +124,7 @@ Route::prefix('admin')->group(function () {
         Route::get('/dashboard', [Admin\DashboardController::class, 'index']);
 
         // Products
+        Route::get('/product-code-recommendation', [Admin\ProductController::class, 'recommendCode']);
         Route::post('/products/{product}/duplicate', [Admin\ProductController::class, 'duplicate']);
         Route::apiResource('/products', Admin\ProductController::class);
         Route::get('/product-category-list', [Admin\ProductController::class, 'categories']);

@@ -17,7 +17,7 @@ const tiers = [
     { min_quantity: 100, max_quantity: null, price: 6 },
 ];
 const fixture = {
-    id: 59, name: 'Quantity price product', price: '£10.00', active: true,
+    id: 59, product_code: 'TEST-59', name: 'Quantity price product', price: '£10.00', active: true,
     variant_mode: 'legacy', quantity_price_tiers: tiers,
     variants: [{ option: 'Size', value: 'Standard', price: '10.00' }],
 };

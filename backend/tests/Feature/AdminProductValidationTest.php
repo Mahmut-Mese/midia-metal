@@ -32,6 +32,7 @@ class AdminProductValidationTest extends TestCase
         $response = $this
             ->withoutMiddleware()
             ->postJson('/api/admin/products', [
+                'product_code' => 'TEST-01',
                 'name' => 'Validation Product',
                 'price' => '£1234.50',
                 'old_price' => '£1,499.99',
@@ -62,6 +63,7 @@ class AdminProductValidationTest extends TestCase
         $response = $this
             ->withoutMiddleware()
             ->postJson('/api/admin/products', [
+                'product_code' => 'TEST-01',
                 'name' => 'Broken Price Product',
                 'price' => 'abc',
                 'image' => 'https://example.com/product.jpg',
@@ -81,6 +83,7 @@ class AdminProductValidationTest extends TestCase
         $response = $this
             ->withoutMiddleware()
             ->postJson('/api/admin/products', [
+                'product_code' => 'TEST-01',
                 'name' => 'Broken Old Price Product',
                 'price' => '£999.99',
                 'old_price' => 'twelve hundred',
@@ -101,6 +104,7 @@ class AdminProductValidationTest extends TestCase
         $response = $this
             ->withoutMiddleware()
             ->postJson('/api/admin/products', [
+                'product_code' => 'TEST-01',
                 'name' => 'Broken Combination Product',
                 'price' => '£999.99',
                 'image' => 'https://example.com/product.jpg',
@@ -121,6 +125,7 @@ class AdminProductValidationTest extends TestCase
         $response = $this
             ->withoutMiddleware()
             ->postJson('/api/admin/products', [
+                'product_code' => 'TEST-01',
                 'name' => 'Broken Combination Rows Product',
                 'price' => '£999.99',
                 'image' => 'https://example.com/product.jpg',
@@ -141,6 +146,7 @@ class AdminProductValidationTest extends TestCase
         $response = $this
             ->withoutMiddleware()
             ->postJson('/api/admin/products', [
+                'product_code' => 'TEST-01',
                 'name' => 'Deprecated Shipping Class Product',
                 'price' => '£99.99',
                 'image' => 'https://example.com/product.jpg',
@@ -159,6 +165,7 @@ class AdminProductValidationTest extends TestCase
         $response = $this
             ->withoutMiddleware()
             ->postJson('/api/admin/products', [
+                'product_code' => 'TEST-01',
                 'name' => 'Deprecated Variant Shipping Class Product',
                 'price' => '£99.99',
                 'image' => 'https://example.com/product.jpg',

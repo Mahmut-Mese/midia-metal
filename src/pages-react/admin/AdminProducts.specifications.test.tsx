@@ -11,7 +11,7 @@ vi.mock('@/components/admin/RichTextEditor', () => ({ default: () => null }));
 
 const fetchMock = vi.mocked(apiFetch);
 const fixture = {
-  id: 59, name: 'Specification test product', price: '£10.00', active: true,
+  id: 59, product_code: 'TEST-59', name: 'Specification test product', price: '£10.00', active: true,
   variant_mode: 'legacy', specifications: { color: 'silver', material: 'steel' },
   variants: [{ option: 'Size', value: 'Standard', price: '10.00' }],
 };

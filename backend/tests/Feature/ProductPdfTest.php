@@ -16,7 +16,7 @@ class ProductPdfTest extends TestCase
 
     private function payload(): array
     {
-        return ['name' => 'PDF test fan', 'price' => '£25.00', 'active' => true,
+        return ['product_code' => 'PDF-01', 'name' => 'PDF test fan', 'price' => '£25.00', 'active' => true,
             'variants' => [['option' => 'Model', 'value' => 'Standard', 'price' => '£25.00']]];
     }
 

@@ -8,7 +8,7 @@ vi.mock('@/components/admin/ImageUpload', () => ({ default: () => null }));
 vi.mock('@/components/admin/RichTextEditor', () => ({ default: () => null }));
 const fetchMock = vi.mocked(apiFetch);
 const product = {
-  id: 83, name: 'QA matrix', price: '£10.00', old_price: '', active: true,
+  id: 83, product_code: 'TEST-83', name: 'QA matrix', price: '£10.00', old_price: '', active: true,
   track_stock: true, stock_quantity: 5, variant_mode: 'combination',
   variant_options: ['Finish'], frontend_variant_layout: 'default',
   variants: [

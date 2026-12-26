@@ -12,6 +12,7 @@ import ProductImage from "@/components/ProductImage";
 import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
 import VariantColumnManager from "@/components/admin/VariantColumnManager";
 import DimensionInput from "@/components/admin/DimensionInput";
+import ProductCodeField from "@/components/admin/ProductCodeField";
 import ProductInventory from "@/components/admin/ProductInventory";
 import QuantityPricingEditor, { quantityPriceTiersForStorage, toQuantityPriceTierDrafts, validateQuantityPriceTiers } from "@/components/admin/QuantityPricingEditor";
 import { DIMENSION_UNITS, DIMENSION_FIELD_LABELS, getDimensionUnit, dimensionColumnLabel } from "@/lib/dimensions";
@@ -348,7 +349,8 @@ export default function AdminProducts() {
             finalProduct.specifications = Object.fromEntries(rows.map((row) => [row.name.trim(), row.value.trim()]));
 
             finalProduct.tags = tagsInput.split(",").map((tag) => tag.trim()).filter(Boolean);
-            finalProduct.product_code = String(finalProduct.product_code ?? "").trim() || null;
+            finalProduct.product_code = String(finalProduct.product_code ?? "").trim().toUpperCase();
+            delete finalProduct.sku;
 
             if (!finalProduct.price_on_request && !String(finalProduct.price ?? "").trim()) {
                 const firstVariantPrice = (finalProduct.variants || []).find((variant: any) => String(variant?.price ?? "").trim())?.price;
@@ -416,6 +418,7 @@ export default function AdminProducts() {
                 }
             }
 
+            for (const variant of finalProduct.variants || []) delete variant.sku;
             if (finalProduct.id) {
                 await apiFetch(`/admin/products/${finalProduct.id}`, {
                     method: "PUT",
@@ -1553,17 +1556,9 @@ export default function AdminProducts() {
                                             className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2 border"
                                         />
                                     </div>
-                                    <div className="col-span-2 sm:col-span-1">
-                                        <label htmlFor="product-code" className="block text-sm font-medium text-gray-700">Product Code (Optional)</label>
-                                        <input id="product-code"
-                                            type="text"
-                                            maxLength={100}
-                                            value={currentProduct.product_code || ""}
-                                            onChange={(e) => setCurrentProduct({ ...currentProduct, product_code: e.target.value })}
-                                            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2 border"
-                                            placeholder="e.g. MM-1001"
-                                        />
-                                    </div>
+                                    <ProductCodeField name={currentProduct.name || ""} productId={currentProduct.id}
+                                        value={currentProduct.product_code || ""}
+                                        onChange={product_code => setCurrentProduct({ ...currentProduct, product_code })} />
                                     <div className="col-span-2">
                                         <label className="inline-flex items-center">
                                             <input
@@ -1855,7 +1850,7 @@ export default function AdminProducts() {
                                             {currentProduct.inventory_review}
                                         </p>
                                     )}
-                                    {!currentProduct.price_on_request && (currentProduct.variants?.length > 0 || currentProduct.item_id) && (
+                                    {currentProduct.track_stock && !currentProduct.price_on_request && (currentProduct.variants?.length > 0 || currentProduct.item_id) && (
                                         <ProductInventory product={currentProduct} search={searchTerm} editStock={editStock}
                                             sizeStockVisible={visibleSizeColumns.some(column => column.key === "stock")}
                                             onChange={(index, fields) => setCurrentProduct((prev: typeof currentProduct) =>

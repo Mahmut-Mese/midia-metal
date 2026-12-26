@@ -94,21 +94,21 @@ class CentralInventoryTest extends TestCase
     {
         $admin = AdminUser::factory()->create();
         $this->actingAs($admin, 'sanctum');
-        $draft = ['name' => 'Filter', 'price' => '£17.00', 'active' => true, 'track_stock' => true,
-            'variants' => [$this->sizeRow('Small', 6) + ['sku' => 'filter-01', 'safety_stock' => 2], $this->sizeRow('Large', 2)]];
-        $data = $this->postJson('/api/admin/products', $draft)->assertCreated()->assertJsonPath('variants.0.sku', 'FILTER-01')
+        $draft = ['name' => 'Filter', 'product_code' => 'filter', 'price' => '£17.00', 'active' => true, 'track_stock' => true,
+            'variants' => [$this->sizeRow('Small', 6) + ['safety_stock' => 2], $this->sizeRow('Large', 2)]];
+        $data = $this->postJson('/api/admin/products', $draft)->assertCreated()->assertJsonPath('variants.0.sku', 'FILTER-SMALL')
             ->assertJsonPath('variants.0.stock', 6)->assertJsonPath('variants.0.available_stock', 4)->json();
         $id = $data['id'];
         $small = $data['variants'][0]['item_id'];
         $this->getJson("/api/v1/products/$id")->assertOk()->assertJsonPath('variants.0.stock', 4)
             ->assertJsonMissingPath('inventory_version')->assertJsonMissingPath('variants.0.sku')->assertJsonMissingPath('variants.0.item_id')
             ->assertJsonMissingPath('variants.0.safety_stock');
-        $this->getJson('/api/admin/products?search=FILTER-01')->assertOk()->assertJsonPath('data.0.id', $id);
+        $this->getJson('/api/admin/products?search=FILTER-SMALL')->assertOk()->assertJsonPath('data.0.id', $id);
         $draft['inventory_version'] = $data['inventory_version'];
         $draft['variants'] = array_reverse($data['variants']);
         $draft['variants'][1]['value'] = 'Medium';
         $this->putJson("/api/admin/products/$id", $draft)->assertOk()->assertJsonPath('variants.1.item_id', $small)
-            ->assertJsonPath('variants.1.sku', 'FILTER-01')->assertJsonPath('variants.1.stock', 6);
+            ->assertJsonPath('variants.1.sku', 'FILTER-SMALL')->assertJsonPath('variants.1.stock', 6);
         $this->putJson("/api/admin/products/$id", $draft)->assertConflict();
         $this->assertDatabaseHas('inventory_movements', ['admin_id' => $admin->id, 'item_id' => $small, 'reason' => 'initialise']);
     }
@@ -120,12 +120,13 @@ class CentralInventoryTest extends TestCase
         $this->actingAs(AdminUser::factory()->create(), 'sanctum');
         $old = $p->catalogItems()->sole();
         $payload = ['name' => $p->name, 'price' => $p->price, 'inventory_version' => 1, 'variants' => $p->variants];
-        $payload['variants'][0]['sku'] = 'new-01';
+        $payload['product_code'] = 'new-01';
         $this->putJson("/api/admin/products/$p->id", $payload)->assertOk();
         $payload['inventory_version']++;
-        $payload['variants'][0]['sku'] = $old->sku;
-        $this->putJson("/api/admin/products/$p->id", $payload)->assertUnprocessable()->assertJsonValidationErrors('sku');
+        $payload['product_code'] = $old->sku;
+        $this->putJson("/api/admin/products/$p->id", $payload)->assertUnprocessable()->assertJsonValidationErrors('product_code');
         $this->assertSame('NEW-01', $old->fresh()->sku);
+        $payload['product_code'] = 'NEW-01';
         $payload['variants'][0]['item_id'] = $other->variants[0]['item_id'];
         $this->putJson("/api/admin/products/$p->id", $payload)->assertUnprocessable()->assertJsonValidationErrors('item_id');
         unset($payload['variants'][0]['item_id']);
@@ -137,7 +138,7 @@ class CentralInventoryTest extends TestCase
     public function test_tracking_requires_physical_counts_and_rejects_a_negative_available_balance(): void
     {
         $this->actingAs(AdminUser::factory()->create(), 'sanctum');
-        $payload = ['name' => 'Filter', 'price' => '£17.00', 'track_stock' => true, 'variants' => [$this->sizeRow('Small')]];
+        $payload = ['name' => 'Filter', 'product_code' => 'filter', 'price' => '£17.00', 'track_stock' => true, 'variants' => [$this->sizeRow('Small')]];
         foreach ([null, -1, 0.5] as $invalid) {
             $payload['variants'][0]['stock'] = $invalid;
             $this->postJson('/api/admin/products', $payload)->assertUnprocessable();

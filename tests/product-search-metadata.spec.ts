@@ -5,7 +5,7 @@ test('saved product search copy and photo descriptions appear before JavaScript 
   expect(login.ok()).toBeTruthy();
   const name = 'Browser test stainless steel bowl';
   const response = await page.request.post('/api/admin/products', { data: {
-    name, image: '/images/products/prep-table.webp', gallery: ['/images/workshop.jpg'],
+    name, product_code: 'BOWL-SEARCH', image: '/images/products/prep-table.webp', gallery: ['/images/workshop.jpg'],
     active: true, price_on_request: true, price: '', description: '<p>A bowl for a wash-up counter.</p>',
   } });
   expect(response.status()).toBe(201);

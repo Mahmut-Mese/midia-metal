@@ -22,7 +22,7 @@ class AdminQuantityPriceTiersTest extends TestCase
     private function payload(): array
     {
         return [
-            'name' => 'Quantity priced product', 'price' => '£12.00',
+            'product_code' => 'QTY-01', 'name' => 'Quantity priced product', 'price' => '£12.00',
             'active' => true, 'featured' => true,
             'variants' => [['option' => 'Size', 'value' => 'Standard', 'price' => '£12.00']],
         ];

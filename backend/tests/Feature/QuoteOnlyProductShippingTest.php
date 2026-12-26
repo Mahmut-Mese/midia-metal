@@ -20,6 +20,7 @@ class QuoteOnlyProductShippingTest extends TestCase
     public function test_new_quote_only_product_with_null_shipping_fields_uses_database_defaults(): void
     {
         $response = $this->postJson('/api/admin/products', [
+            'product_code' => 'TEST-01',
             'name' => 'Quote-only section template', 'price_on_request' => true, 'active' => false, 'variants' => [],
             'shipping_weight_kg' => null, 'shipping_length_cm' => null, 'shipping_width_cm' => null, 'shipping_height_cm' => null,
             'shipping_class' => null, 'description' => '<div class="content-section"><h2>Overview</h2><p>Test.</p></div>',
@@ -37,6 +38,7 @@ class QuoteOnlyProductShippingTest extends TestCase
     public function test_quote_only_product_keeps_explicit_shipping_values_and_empty_variant_edits_keep_saved_values(): void
     {
         $response = $this->postJson('/api/admin/products', [
+            'product_code' => 'TEST-01',
             'name' => 'Quote-only dimensions', 'price_on_request' => true, 'active' => false, 'variants' => [],
             'shipping_weight_kg' => 7.5, 'shipping_length_cm' => 65, 'shipping_width_cm' => 42, 'shipping_height_cm' => 28,
             'shipping_class' => 'freight', 'ships_separately' => true,

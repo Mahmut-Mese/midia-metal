@@ -20,6 +20,8 @@ class CatalogInventory
 {
     private const INPUTS = ['item_id', 'sku', 'safety_stock'];
 
+    public function __construct(private ProductCodes $codes) {}
+
     public function adminPayload(Product $product): array
     {
         $payload = $product->toArray();
@@ -70,6 +72,24 @@ class CatalogInventory
                 }
                 $previouslyTracked = $product->track_stock;
                 $product->fill(Arr::except($fields, [...self::INPUTS, 'inventory_version']));
+                if ($product->isDirty('product_code') && ! $this->codes->available($product->product_code, $product->id, true)) {
+                    throw ValidationException::withMessages(['product_code' => 'This code belongs to another product or a reserved SKU. Choose a different code.']);
+                }
+                if ($product->exists && ! $previouslyTracked && ! $product->track_stock && ! $product->inventory_version && ! $product->price_on_request) {
+                    // Products awaiting option review may still have their code edited.
+                    // Never turn ambiguous rows into separately stocked items.
+                    $options = static fn ($rows) => array_map(fn ($row) => Arr::only($row, ['attributes', 'option', 'value']), $rows ?: []);
+                    if ($options($product->getOriginal('variants')) === $options($product->variants)
+                        && ! collect($product->variants)->contains(fn ($row) => isset($row['item_id']) || isset($row['sku']))) {
+                        try {
+                            $this->checkExistingRows($product);
+                        } catch (ValidationException) {
+                            $product->save();
+
+                            return $product;
+                        }
+                    }
+                }
                 if (! $product->exists) {
                     $product->save();
                 }
@@ -82,8 +102,40 @@ class CatalogInventory
             if (! str_contains($e->getMessage(), 'sku')) {
                 throw $e;
             }
-            throw ValidationException::withMessages(['sku' => 'This SKU has already been assigned. Choose a unique SKU.']);
+            throw ValidationException::withMessages(['product_code' => 'This product or size code has already been used. Choose another product code.']);
         }
+    }
+
+    /** The caller holds product locks and has saved a reviewed, restorable plan. */
+    public function applyRecommendation(Product $product, array $plan): bool
+    {
+        $product->product_code = $plan['to'];
+        $changed = $product->isDirty('product_code');
+        foreach ($product->catalogItems()->lockForUpdate()->get() as $item) {
+            $mapping = $plan['items'][$item->id];
+            if ($item->sku !== $mapping['from']) {
+                throw new ConflictHttpException('Stock codes changed during the review.');
+            }
+            if ($mapping['to'] === $item->sku) {
+                continue;
+            }
+            if ($item->held || $item->allocated() || $this->hasOpenOrder($item)) {
+                throw new ConflictHttpException("Product #{$product->id} has a reservation, allocation or open order.");
+            }
+            $before = $item->balance();
+            $item->sku = $mapping['to'];
+            $item->record('product_code', 'product-code:'.$product->id.':'.($product->inventory_version + 1), $before, null);
+            DB::table('inventory_skus')->insert(['sku' => $item->sku, 'item_id' => $item->id]);
+            $changed = true;
+        }
+        if ($changed) {
+            if ($product->inventory_version) {
+                $product->inventory_version++;
+            }
+            Product::withoutTimestamps(fn () => $product->save());
+        }
+
+        return $changed;
     }
 
     /** Existing rows are enrolled only by an explicit command or an admin save. */
@@ -179,12 +231,18 @@ class CatalogInventory
             }
             $item = $id ? $existing[$id] : new CatalogItem;
             $before = $item->exists ? $item->balance() : [];
-            $sku = strtoupper(trim((string) ($row['sku'] ?? '')));
-            if ($sku === '') {
+            $code = (string) $product->product_code;
+            if (preg_match(ProductCodes::FORMAT, $code)) {
+                // A renamed or reordered option retains its identity. An explicit
+                // change to the product code updates the associated size codes.
+                $sku = $item->exists && ! $product->isDirty('product_code') && ($item->sku === $code || str_starts_with($item->sku, $code.'-'))
+                    ? $item->sku : $this->codes->item($code, $selector, count($rows) > 1);
+                if ($sku !== $code && $sku !== $item->sku && ! $this->codes->available($sku, $product->id, true)) {
+                    throw ValidationException::withMessages(['product_code' => "The size code $sku is already reserved. Choose another product code."]);
+                }
+            } else {
+                // Legacy unassigned items and unsaved copies retain private IDs.
                 $sku = $item->sku ?? 'MM-'.$product->id.'-'.strtoupper(Str::random(8));
-            }
-            if (! preg_match('/^[A-Z0-9][A-Z0-9._-]{0,39}$/D', $sku)) {
-                throw ValidationException::withMessages(['sku' => 'Use up to 40 letters, numbers, dots, underscores or hyphens for the SKU.']);
             }
 
             $item->product_id = $product->id;
@@ -285,7 +343,7 @@ class CatalogInventory
     public function duplicate(Product $product, ?int $actor): Product
     {
         return DB::transaction(function () use ($product, $actor) {
-            $copy = $product->replicate(['inventory_version']);
+            $copy = $product->replicate(['inventory_version', 'product_code']);
             $copy->name .= ' (Copy)';
             $copy->slug = Str::slug($copy->name).'-'.Str::random(4);
             $copy->active = false;

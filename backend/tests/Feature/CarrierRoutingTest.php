@@ -315,12 +315,12 @@ class CarrierRoutingTest extends TestCase
     public function test_admin_product_api_ignores_and_hides_legacy_divider_flag(): void
     {
         $this->actingAs(AdminUser::factory()->create(), 'sanctum');
-        $payload = ['name' => 'Divider', 'price_on_request' => true, 'variants' => [], 'is_divider_bar' => true];
+        $payload = ['name' => 'Divider', 'product_code' => 'DIV-TEST', 'price_on_request' => true, 'variants' => [], 'is_divider_bar' => true];
         $created = $this->postJson('/api/admin/products', $payload)->assertCreated()->assertJsonMissingPath('is_divider_bar');
         $this->assertDatabaseHas('products', ['id' => $created->json('id'), 'is_divider_bar' => false]);
 
         $legacy = $this->product(['is_divider_bar' => true]);
-        $this->putJson('/api/admin/products/'.$legacy->id, array_replace($payload, ['is_divider_bar' => false, 'shipping_length_cm' => 80]))
+        $this->putJson('/api/admin/products/'.$legacy->id, array_replace($payload, ['product_code' => 'DIV-LEGACY', 'is_divider_bar' => false, 'shipping_length_cm' => 80]))
             ->assertOk()->assertJsonMissingPath('is_divider_bar');
         $this->assertDatabaseHas('products', ['id' => $legacy->id, 'is_divider_bar' => true, 'shipping_length_cm' => 80]);
     }
