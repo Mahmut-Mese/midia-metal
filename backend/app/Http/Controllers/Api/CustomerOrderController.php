@@ -11,6 +11,7 @@ class CustomerOrderController extends Controller
     public function index(Request $request)
     {
         $orders = Order::with(['items', 'customerRequests'])
+            ->where('order_channel', 'website')
             ->where('customer_id', $request->user()->id)
             ->orderBy('created_at', 'desc')
             ->get();
@@ -21,6 +22,7 @@ class CustomerOrderController extends Controller
     public function show(Request $request, $id)
     {
         $order = Order::with(['items', 'customerRequests'])
+            ->where('order_channel', 'website')
             ->where('customer_id', $request->user()->id)
             ->where('id', $id)
             ->firstOrFail();
@@ -31,6 +33,7 @@ class CustomerOrderController extends Controller
     public function invoice(Request $request, $id)
     {
         $order = Order::with('items')
+            ->where('order_channel', 'website')
             ->where('customer_id', $request->user()->id)
             ->where('id', $id)
             ->firstOrFail();

@@ -33,6 +33,7 @@ class OrderConfirmationController extends Controller
         $order = Order::query()
             ->with(['items:id,order_id,product_name,quantity'])
             ->select(['id', 'order_number', 'created_at', 'payment_method', 'total', 'payment_status', 'bank_transfer_details'])
+            ->where('order_channel', 'website')
             ->where('order_number', $validated['order'])
             ->first();
 

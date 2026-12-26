@@ -113,6 +113,7 @@ class FormController extends Controller
 
         $order = Order::query()
             ->whereKey($validated['order_id'])
+            ->where('order_channel', 'website')
             ->where('customer_id', $authenticatedCustomer->id)
             ->first();
 

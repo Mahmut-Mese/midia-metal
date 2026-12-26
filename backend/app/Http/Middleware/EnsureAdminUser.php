@@ -24,8 +24,9 @@ class EnsureAdminUser
 
         $order = $request->route('order');
         if ($order instanceof Order && $order->order_channel !== 'website'
+            && ! $request->routeIs('admin.channel-dispatch', 'admin.channel-label')
             && (! $request->isMethod('GET') || $request->is('*/shipping/*'))) {
-            abort(403, 'Manage marketplace orders in the seller portal.');
+            abort(403, 'Website payment and shipping actions are unavailable for marketplace orders.');
         }
 
         return $next($request);

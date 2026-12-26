@@ -150,6 +150,10 @@ Route::prefix('admin')->group(function () {
         Route::post('/orders/{order}/refund', [Admin\OrderController::class, 'refund']);
         Route::post('/orders/{order}/confirm-bank-payment', [Admin\OrderController::class, 'confirmBankPayment']);
         Route::post('/orders/{order}/confirm-bank-refund', [Admin\OrderController::class, 'confirmBankRefund']);
+        Route::post('/orders/{order}/channel-dispatch', [Admin\MarketplaceShippingController::class, 'update'])
+            ->middleware('throttle:20,1,dispatch:')->name('admin.channel-dispatch');
+        Route::get('/orders/{order}/channel-label', [Admin\MarketplaceShippingController::class, 'download'])
+            ->name('admin.channel-label');
         Route::post('/orders/{order}/shipping/label', [Admin\OrderShippingController::class, 'createLabel']);
         Route::post('/orders/{order}/shipping/pickup/ready', [Admin\OrderShippingController::class, 'markDpdReady']);
         Route::post('/orders/{order}/shipping/pickup/cancel', [Admin\OrderShippingController::class, 'cancelDpdPickup']);

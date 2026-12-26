@@ -91,6 +91,31 @@ class DpdGateway implements ShippingGateway
 
     public function createLabel(Order $order, array $context = []): array
     {
+        return $this->issueLabel($order, $context, false);
+    }
+
+    /** The dispatch ledger owns the booking lock and encrypted document.
+     * Never copy the marketplace recipient onto a persisted website order. */
+    public function marketplaceLabel(string $number, array $address, array $plan): array
+    {
+        $delivery = new Order;
+        $delivery->fill($address);
+        $delivery->order_number = $number;
+        try {
+            $option = collect($this->quote(ShippingManager::checkoutAddress($address), [], $plan))
+                ->firstWhere('dpd_tariff_service', 'weekday');
+        } catch (ShippingQuoteException $e) {
+            throw new BookingNotCreated($e->getMessage());
+        }
+        if (! $option) {
+            throw new BookingNotCreated('No eligible DPD weekday service.');
+        }
+
+        return $this->issueLabel($delivery, ['selected_delivery_option' => $option] + $plan, true);
+    }
+
+    private function issueLabel(Order $order, array $context, bool $private): array
+    {
         $parcels = array_values($context['parcels'] ?? []);
         try {
             $this->validateParcels($parcels);
@@ -194,6 +219,14 @@ class DpdGateway implements ShippingGateway
             throw new RuntimeException('Existing DPD booking details do not match these parcels. Check the DPD account before proceeding.');
         }
 
+        if ($private) {
+            $shipment = $shipments[0];
+
+            return [
+                'shipment_id' => $shipment['shipment_id'], 'tracking' => $shipment['tracking_number'],
+                'label' => $this->labelDocument($shipment['shipment_id'], $shipment['tracking_number']),
+            ];
+        }
         if ($combinedTestLabel) {
             $number = $booking['tracking_numbers'][0];
             $html = $this->labelDocument($booking['shipment_id']);
@@ -531,7 +564,10 @@ class DpdGateway implements ShippingGateway
 
     private function saveMetadata(Order $order, array $metadata): void
     {
-        $order->forceFill(['shipping_metadata' => array_merge((array) $order->shipping_metadata, $metadata)])->save();
+        $order->forceFill(['shipping_metadata' => array_merge((array) $order->shipping_metadata, $metadata)]);
+        if ($order->exists) {
+            $order->save();
+        }
     }
 
     private function result(array $shipments, array $metadata = []): array

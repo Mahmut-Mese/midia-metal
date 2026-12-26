@@ -25,7 +25,7 @@ class RefreshCarrierTracking extends Command
             return self::INVALID;
         }
         $palletwaysOnly = $this->option('palletways-only');
-        $query = Order::query()->where('shipping_provider', 'direct_carriers')
+        $query = Order::query()->where('order_channel', 'website')->where('shipping_provider', 'direct_carriers')
             ->whereNotIn('status', ['cancelled', 'collected', 'ready_for_collection'])
             ->where(fn ($query) => $query->whereNull('payment_status')->orWhereNotIn('payment_status', ['refunded', 'manual_refund_pending']))
             ->where(fn ($query) => $query->whereNull('shipping_status')->orWhereNotIn('shipping_status', ['delivered', 'voided', 'return_to_sender']))

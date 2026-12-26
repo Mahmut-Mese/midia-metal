@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Channels\MarketplaceShipping;
 use App\Models\Order;
 use App\Shipping\DpdPickupOrders;
 use App\Shipping\DpdSandboxLabels;
@@ -33,7 +34,11 @@ class AdminOrderResource extends JsonResource
             'fulfilment_owner' => $order->fulfilment_owner ?? 'seller',
         ];
         if ($source['order_channel'] !== 'website') {
-            // No website buyer, payment or carrier data in marketplace views.
+            // Detail only. Never return buyer fields, raw metadata or the label.
+            if ($order->relationLoaded('customerRequests')) {
+                $source['dispatch'] = app(MarketplaceShipping::class)->summary($order);
+            }
+
             return $source + $order->only(['id', 'order_number', 'status', 'payment_status', 'total', 'created_at',
                 'external_order_ref', 'ship_by', 'tracking_acknowledgement', 'channel_exception']) + [
                     'items' => $order->items->map->only(['product_name', 'product_price', 'quantity', 'sku']),

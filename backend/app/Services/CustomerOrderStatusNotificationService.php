@@ -12,7 +12,7 @@ class CustomerOrderStatusNotificationService
 {
     public function send(Order $order, string $previousStatus): void
     {
-        if (! $order->customer_email) {
+        if (! $order->customer_email || ($order->order_channel ?? 'website') !== 'website') {
             return;
         }
 

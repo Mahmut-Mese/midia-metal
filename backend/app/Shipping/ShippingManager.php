@@ -25,6 +25,10 @@ class ShippingManager
 
     public function createLabel(Order $order, bool $palletwaysDraft = false, bool $dpdTestLabelsOnly = false): Order
     {
+        if (($order->order_channel ?? 'website') !== 'website') {
+            throw new \RuntimeException('Use the marketplace dispatch workflow for this order.');
+        }
+
         return Cache::lock('carrier-booking:'.$order->id, self::ACTION_LOCK_SECONDS)->block(1, function () use ($order, $palletwaysDraft, $dpdTestLabelsOnly) {
             $order->refresh();
             $parcelPlan = $this->resolveParcelPlanForOrder($order);
@@ -34,6 +38,20 @@ class ShippingManager
 
             return $this->persist($order, $this->gateway()->createLabel($order, $parcelPlan));
         });
+    }
+
+    /** Only called after claiming the marketplace order in the dispatch ledger. */
+    public function createMarketplaceLabel(Order $order, array $plan, array $address): array
+    {
+        if (! app()->environment('production') || config('services.shipping.mock')
+            || rtrim((string) config('services.shipping.carriers.dpd.base_url'), '/') !== 'https://api.customers.dpd.co.uk'
+            || ! in_array($order->order_channel, ['amazon-uk', 'ebay-uk'], true)
+            || $order->fulfilment_owner !== 'seller' || $order->payment_method !== 'marketplace'
+            || count($plan['parcels']) !== 1 || $plan['parcels'][0]['carrier'] !== 'dpd') {
+            throw new BookingNotCreated('Marketplace booking is not available for this parcel.');
+        }
+
+        return app(DpdGateway::class)->marketplaceLabel($order->order_number, $address, $plan);
     }
 
     /**

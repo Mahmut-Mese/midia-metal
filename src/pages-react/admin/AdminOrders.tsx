@@ -1,4 +1,5 @@
 import AdminDialog, { AdminDialogTitle } from "@/components/admin/AdminDialog";
+import MarketplaceShipping, { type DispatchSummary } from "@/components/admin/MarketplaceShipping";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch, getResolvedApiUrl } from "@/lib/api";
 import { channels, channelNames, orderParams, safeId, type Channel, type AdminRoute } from "@/lib/adminChannels";
@@ -15,6 +16,7 @@ import TuffnellsBookingPanel, { type TuffnellsBooking } from "@/components/admin
 import type { CarrierShipment, DpdPickup, PalletwaysCancellation } from "@/types/order";
 
 type AdminOrder = Record<string, any> & {
+  dispatch?: DispatchSummary;
   dpd_pickup?: DpdPickup | null;
   dpd_pickup_payment_confirmation_required?: boolean;
   can_mark_dpd_ready?: boolean;
@@ -834,7 +836,9 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
                         </span>
                       ) : (
                         <span className="inline-flex items-center rounded-full bg-sky-100 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-sky-800">
-                          Delivery
+                          {order.order_channel && order.order_channel !== "website"
+                            ? order.fulfilment_owner === "seller" ? "Midia dispatch" : "Marketplace delivery"
+                            : "Delivery"}
                         </span>
                       )}
                     </div>
@@ -863,6 +867,7 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
                     <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getOrderStatusBadgeClass(order.status)}`}>
                       {getOrderStatusLabel(order.status)}
                     </span>
+                    {order.tracking_acknowledgement === "action_required" && <p className="mt-1 text-xs font-semibold text-amber-800">Check tracking</p>}
                     {!order.can_retrieve_dpd_test_labels && (order.dpd_pickup || order.can_mark_dpd_ready || order.dpd_ready_warning) && (
                       <p className="mt-1 text-xs text-gray-700">DPD pickup · {dpdPickupStatus(order.dpd_pickup, order.dpd_ready_warning)}</p>
                     )}
@@ -911,14 +916,23 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
             </div>
 
             <div className="p-4 sm:p-6 space-y-8 [overflow-wrap:anywhere]">
-              {marketplace ? <section className="space-y-3 rounded-lg border border-gray-200 p-4 text-sm text-gray-700">
+              {marketplace ? <>
+              <section className="space-y-3 rounded-lg border border-gray-200 p-4 text-sm text-gray-700">
                 <h3 className="text-lg font-semibold text-[#10275c]">Marketplace order{viewingOrder.external_order_ref && " · " + viewingOrder.external_order_ref}</h3>
-                <p>Manage payments and dispatch in the seller portal.</p>
-                <p>Fulfilment by {viewingOrder.fulfilment_owner} · {getOrderStatusLabel(viewingOrder.status)} · {getPaymentStatusLabel(viewingOrder.payment_status)}</p>
-                <p>Ship by {viewingOrder.ship_by ? new Date(viewingOrder.ship_by).toLocaleString("en-GB", { timeZone: "Europe/London" }) + " UK" : "—"}</p>
-                <p>Tracking acknowledgement · {viewingOrder.tracking_acknowledgement || "Unavailable"}</p>
+                <p>Fulfilment by {viewingOrder.fulfilment_owner === "seller" ? "Midia" : "marketplace"} · {getOrderStatusLabel(viewingOrder.status)} · {getPaymentStatusLabel(viewingOrder.payment_status)}</p>
+                {viewingOrder.ship_by && <p>Ship by {new Date(viewingOrder.ship_by).toLocaleString("en-GB", { timeZone: "Europe/London" })} UK</p>}
+                <p>Manage payments, refunds and cancellations in the seller portal.</p>
+                {viewingOrder.fulfilment_owner !== "seller" && <p>The marketplace handles delivery. No Midia label is needed.</p>}
+                {viewingOrder.tracking_acknowledgement && !viewingOrder.dispatch?.tracking && <p>Tracking acknowledgement · {viewingOrder.tracking_acknowledgement}</p>}
                 {viewingOrder.channel_exception && <p className="text-amber-800">{viewingOrder.channel_exception}</p>}
-              </section> : <>
+              </section>
+              {viewingOrder.fulfilment_owner === "seller" && viewingOrder.dispatch &&
+                <MarketplaceShipping key={viewingOrder.id} id={viewingOrder.id} dispatch={viewingOrder.dispatch}
+                  onUpdate={updated => {
+                    setViewingOrder(current => current?.id === updated.id ? { ...current, ...updated } : current);
+                    void loadOrders();
+                  }} />}
+              </> : <>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 <div>
                   <h3 className="text-lg font-medium leading-6 text-gray-900 mb-4">Customer Details</h3>

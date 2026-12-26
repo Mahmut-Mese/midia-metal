@@ -121,6 +121,10 @@
     "database/migrations/2026_12_26_010000_add_sales_channels.php": {
       "sha256": "37a39f30b8017740f21cc7f158d3ff79dcc9774c97095e09af7e29146b54d735",
       "rationale": "Adds private empty draft and audit tables. Existing orders default to website and seller fulfilment. Other new fields are nullable. Previous code can read and write existing records without these fields, and rollback retains drafts. No connector or automatic publication is enabled."
+    },
+    "database/migrations/2026_12_26_020000_create_marketplace_dispatches.php": {
+      "sha256": "f12372719f3055b7f8e3adf96105d4b91eb30aede183eee2c276f13582d3051b",
+      "rationale": "Adds an empty private ledger for a single seller parcel per marketplace order. No existing order, website shipment, customer data or stock is changed. Earlier releases cannot book marketplace shipments and ignore this table. Keep the ledger on rollback to prevent duplicate bookings."
     }
   }
 }

@@ -1,6 +1,7 @@
 <?php
 
 use App\Channels\ChannelDrafts;
+use App\Channels\MarketplaceShipping;
 use App\Inventory\CardHolds;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -27,6 +28,9 @@ Artisan::command('channels:check-drafts', function (ChannelDrafts $drafts) {
 
 Schedule::call(fn () => app(ChannelDrafts::class)->checkPending())
     ->name('channels:check-drafts')->everyMinute()->withoutOverlapping(2);
+
+Schedule::call(fn () => app(MarketplaceShipping::class)->maintain())
+    ->name('channels:dispatch')->everyMinute()->withoutOverlapping(10);
 
 // Run in-process on hosts where PHP cannot start a subprocess.
 Schedule::call(static function (): bool {

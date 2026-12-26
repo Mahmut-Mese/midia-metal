@@ -35,6 +35,48 @@ describe('order sales channels', () => {
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/admin/orders?page=1', '/admin/orders/1']);
   });
 
+  it('books and confirms a seller parcel separately inside the normal order detail', async () => {
+    const dispatch = { state: 'ready', simulated: true, parcel: { length: 51.5, width: 51.5, height: 6.7, weight: 1.65 } };
+    const record = { ...order(1, 'Seller'), order_channel: 'amazon-uk', fulfilment_owner: 'seller', status: 'processing', dispatch };
+    const booked = { ...record, dispatch: { ...dispatch, state: 'labelled', tracking: 'TEST-123' } };
+    const shipped = { ...booked, status: 'shipped', dispatch: { ...booked.dispatch, state: 'confirmed' } };
+    const list = { data: [record], total: 1, last_page: 1 };
+    fetchMock.mockResolvedValueOnce(list).mockResolvedValueOnce(record)
+      .mockResolvedValueOnce(booked).mockResolvedValueOnce(list).mockResolvedValueOnce(shipped).mockResolvedValueOnce(list);
+    render(<AdminOrders />);
+    fireEvent.click(await screen.findByRole('button', { name: 'ORDER-1' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Order #ORDER-1' }));
+    expect(dialog.getByText('Simulation only.')).toBeVisible();
+    expect(dialog.queryByText('Customer Details')).toBeNull();
+    const book = dialog.getByRole('button', { name: 'Create test label' });
+    expect(book).toBeDisabled();
+    fireEvent.click(dialog.getByRole('checkbox'));
+    fireEvent.click(book);
+    expect(await dialog.findByRole('link', { name: 'Download test label' })).toHaveAttribute('href', '/api/admin/orders/1/channel-label');
+    const handover = dialog.getByRole('button', { name: 'Simulate handover' });
+    expect(handover).toBeDisabled();
+    fireEvent.click(dialog.getByRole('checkbox'));
+    fireEvent.click(handover);
+    expect(await dialog.findByText('Test complete')).toBeVisible();
+    expect(dialog.queryByRole('link', { name: 'Download test label' })).toBeNull();
+    const posts = fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST');
+    expect(posts.map(([url, options]) => [url, JSON.parse(String(options?.body))])).toEqual([
+      ['/admin/orders/1/channel-dispatch', { action: 'book', confirmed: true }],
+      ['/admin/orders/1/channel-dispatch', { action: 'handover', confirmed: true, tracking: 'TEST-123' }],
+    ]);
+  });
+
+  it('keeps externally fulfilled orders read-only even if a shipping action is present', async () => {
+    const record = { ...order(2, 'Seller'), order_channel: 'ebay-uk', fulfilment_owner: 'marketplace', dispatch: { state: 'ready' } };
+    fetchMock.mockResolvedValueOnce({ data: [record], total: 1, last_page: 1 }).mockResolvedValueOnce(record);
+    render(<AdminOrders />);
+    fireEvent.click(await screen.findByRole('button', { name: 'ORDER-2' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Order #ORDER-2' }));
+    expect(dialog.getByText(/marketplace handles delivery/)).toBeVisible();
+    expect(dialog.queryByRole('checkbox')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('labels the channel selector and sends marketplace, free and paid filters alongside search and status', async () => {
     fetchMock.mockResolvedValue({ data: [], total: 0, last_page: 1 });
     render(<AdminOrders />);
