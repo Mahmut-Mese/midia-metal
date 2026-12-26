@@ -17,7 +17,15 @@ type Summary = {
 type Result = {
     view: Channel; connected: boolean; as_of: string; product_count: number; item_count: number;
     live_count: number; page: number; last_page: number; total: number; items: ChannelItem[]; orders: Summary;
+    ads?: { spend_pence: number | null; roas: number | null };
 };
+
+const mainChannels = channels.filter(channel => channel !== "google-ads");
+const googleViews = [
+    { key: "google-shopping", label: "Free listings" },
+    { key: "google-ads", label: "Google Ads" },
+] as const;
+const isShopping = (view: Channel) => view === "google-shopping" || view === "google-ads";
 
 const dateLabel = (date: string) => new Date(date + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Europe/London" });
 const timeLabel = (date: string) => new Date(date).toLocaleString("en-GB", { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" });
@@ -32,7 +40,7 @@ function SummaryPanel({ result, update }: {result: Result; update: (patch: Recor
     const { from, through } = orders.filters;
     const url = "/admin/orders?" + new URLSearchParams(orders.filters);
     const [editing, setEditing] = useState(false);
-    const shopping = view === "google-shopping";
+    const shopping = isShopping(view);
     const stats = [
         [shopping ? "Website orders" : "Orders", orders.total],
         ["Sales", money(orders.sales_pence)],
@@ -68,7 +76,17 @@ function SummaryPanel({ result, update }: {result: Result; update: (patch: Recor
             </div>)}
         </dl>
         {orders.unreconciled > 0 && <p className="px-4 pb-3 text-xs text-amber-800 sm:px-6">Sales exclude {orders.unreconciled} orders awaiting refund reconciliation.</p>}
-        {shopping && <p className="px-4 pb-3 text-xs text-gray-600 sm:px-6">Shopping purchases are included in Website sales. Only verified Shopping referrals appear here.</p>}
+        {view === "google-ads" && <dl className="mx-4 mb-4 flex flex-wrap gap-x-10 gap-y-2 rounded-md bg-gray-50 px-4 py-3 text-sm sm:mx-6">
+            <div className="flex flex-wrap items-center gap-x-2">
+                <dt className="text-gray-600">Ad spend</dt>
+                <dd className="font-semibold tabular-nums text-[#10275c]">{result.ads?.spend_pence == null ? "Unavailable" : money(result.ads.spend_pence)}</dd>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2">
+                <dt className="text-gray-600">Return on ad spend</dt>
+                <dd className="font-semibold tabular-nums text-[#10275c]">{result.ads?.roas == null ? "Unavailable" : result.ads.roas.toFixed(2) + "×"}</dd>
+            </div>
+        </dl>}
+        {shopping && <p className="px-4 pb-3 text-xs text-gray-600 sm:px-6">Only verified purchases from {view === "google-ads" ? "paid Shopping ads" : "free Google listings"} appear here. Website sales already include these orders.</p>}
         {orders.recent.length > 0 && <div className="border-t border-gray-100">
             <h3 className="px-4 pt-3 text-xs font-semibold uppercase tracking-wide text-gray-500 sm:px-6">Recent orders</h3>
             {orders.recent.map(order => <Link key={order.id} id={"order-" + order.id} state={origin} to={url + "&order=" + order.id}
@@ -128,7 +146,16 @@ export default function AdminSalesChannels() {
     const focusKey = "sales-position-" + key;
     const query = new URLSearchParams();
     for (const name of ["from", "through", "page", "search"]) if (params.get(name)) query.set(name, params.get(name)!);
-    const path = "/admin/sales-channels/" + view + "?" + query;
+    const apiQuery = new URLSearchParams(query);
+    if (view === "google-shopping") apiQuery.set("attribution", "google_free");
+    const path = "/admin/sales-channels/" + view + "?" + apiQuery;
+    const viewLink = (nextView: Channel) => {
+        const next = new URLSearchParams({ view: nextView });
+        for (const key of ["from", "through"]) if (query.has(key)) next.set(key, query.get(key)!);
+        if (isShopping(view) && isShopping(nextView) && query.has("search")) next.set("search", query.get("search")!);
+        return "?" + next;
+    };
+    const parent = isShopping(view) ? "google-shopping" : view;
 
     function update(patch: Record<string, string>) {
         const next = new URLSearchParams(query);
@@ -172,14 +199,18 @@ export default function AdminSalesChannels() {
             {result && <p className="text-xs text-gray-500">Local data · {timeLabel(result.as_of)} UK</p>}
         </div>
         <nav aria-label="Sales channels" className="grid grid-cols-2 overflow-hidden rounded-lg border border-gray-200 bg-white sm:grid-cols-4">
-            {channels.map(channel => <Link key={channel} to={"?view=" + channel + (params.get("from") && params.get("through") ?
-                "&" + new URLSearchParams({ from: params.get("from")!, through: params.get("through")! }) : "")}
-                aria-current={view === channel ? "page" : undefined}
-                className={"border-b-[3px] px-2 py-3.5 text-center text-sm font-semibold " + (view === channel ?
+            {mainChannels.map(channel => <Link key={channel} to={viewLink(channel)}
+                aria-current={parent === channel ? "page" : undefined}
+                className={"border-b-[3px] px-2 py-3.5 text-center text-sm font-semibold " + (parent === channel ?
                     "border-[#22a3e6] bg-sky-50 text-[#10275c]" : "border-transparent text-gray-600 hover:bg-gray-50")}>
                 {channelNames[channel]}
             </Link>)}
         </nav>
+        {isShopping(view) && <nav aria-label="Google Shopping options" className="flex w-full rounded-lg border border-gray-200 bg-white p-1 sm:w-fit">
+            {googleViews.map(({ key, label }) => <Link key={key} to={viewLink(key)} aria-current={view === key ? "page" : undefined}
+                className={"flex-1 whitespace-nowrap rounded-md px-4 py-2 text-center text-sm font-semibold sm:flex-none " +
+                    (view === key ? "bg-[#10275c] text-white" : "text-gray-600 hover:bg-gray-50")}>{label}</Link>)}
+        </nav>}
         {error ? <div role="alert" className={panel + " space-y-3 p-6"}>
             <p>{error}</p><button className={button} onClick={() => setRetry(retry + 1)}>Try again</button>{" "}
             <button className={button} onClick={() => setParams({view})}>Reset filters</button>
@@ -187,8 +218,10 @@ export default function AdminSalesChannels() {
             <div aria-busy={pending} className="space-y-5">
                 {!result.connected && <div className="flex items-start gap-2 rounded-md border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950">
                     <CircleAlert size={17} className="mt-0.5 shrink-0" />
-                    <p><strong>{channelNames[view]} is not connected.</strong> Drafts stay in Midia. {view === "google-shopping" ?
-                        "Free listing eligibility is unknown. Midia hasn’t enabled paid ads." : "Orders from this account have not been imported."}</p>
+                    <p><strong>{view === "google-shopping" ? "Google Merchant Center" : channelNames[view]} is not connected.</strong>{" "}
+                        {view === "google-ads" ? "Selecting a product saves a paid Shopping draft. It won’t start a campaign or spend money."
+                            : view === "google-shopping" ? "Free listing drafts stay in Midia until you connect and approve them."
+                                : "Drafts stay in Midia. Orders from this account have not been imported."}</p>
                 </div>}
                 <SummaryPanel key={view} result={result} update={update} />
                 <section className={panel} aria-label="Channel products">
@@ -217,8 +250,8 @@ export default function AdminSalesChannels() {
                     </> : <div className="space-y-2 border-t border-gray-100 p-8 text-center">
                         <Store className="mx-auto text-gray-400" size={25} />
                         {params.has("search") || view === "website" || result.page > 1 ? <p>No matching items.</p> : <>
-                            <h3 className="font-semibold text-[#10275c]">No {channelNames[view]} drafts yet</h3>
-                            <p className="text-sm text-gray-600">Edit a product, open Sales channels, select a size and choose {view === "google-shopping" ? "Google Merchant Center" : channelNames[view]}.</p>
+                            <h3 className="font-semibold text-[#10275c]">No {view === "google-shopping" ? "free listing" : channelNames[view]} drafts yet</h3>
+                            <p className="text-sm text-gray-600">Under Sales channels in the product editor, select a size, choose {view === "google-shopping" ? "Google Shopping – Free listings" : channelNames[view]} and save.</p>
                             <Link to="/admin/products" className={linkStyle}>Open products <ArrowRight size={16} /></Link>
                         </>}
                     </div>}

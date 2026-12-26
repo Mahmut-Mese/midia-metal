@@ -93,6 +93,9 @@ class SalesChannelTest extends TestCase
         foreach ([
             [$change + ['status' => 'active']], [$change + ['price_override_pence' => 0]],
             [array_replace($change, ['channel' => 'google-shopping', 'price_override_pence' => 100])],
+            [array_replace($change, ['channel' => 'google-ads', 'price_override_pence' => 100])],
+            [array_replace($change, ['channel' => 'google-ads', 'budget_pence' => 100])],
+            [array_replace($change, ['channel' => 'google-ads', 'campaign_id' => 'unauthorised'])],
             [$change, $change], [$change, array_replace($change, ['item_id' => $other['variants'][0]['item_id']])],
         ] as $changes) {
             $this->putJson($url, $saved + ['channel_changes' => $changes])->assertUnprocessable();
@@ -102,6 +105,68 @@ class SalesChannelTest extends TestCase
         $this->assertDatabaseMissing('products', ['name' => 'Invalid save']);
         $this->assertDatabaseCount('channel_events', 0);
         $this->assertDatabaseCount('channel_listings', 0);
+    }
+
+    public function test_paid_and_free_shopping_drafts_are_independent_and_both_use_the_checkout_price(): void
+    {
+        $this->admin();
+        Http::preventStrayRequests();
+        $saved = $this->filter();
+        $url = '/api/admin/products/'.$saved['id'];
+        $first = $saved['variants'][0]['item_id'];
+        $second = $saved['variants'][1]['item_id'];
+        $free = '/api/admin/sales-channels/google-shopping?attribution=google_free';
+        $paid = '/api/admin/sales-channels/google-ads';
+        $saved['channel_changes'] = [
+            ['item_id' => $first, 'channel' => 'google-shopping', 'selected' => true],
+            ['item_id' => $first, 'channel' => 'google-ads', 'selected' => true],
+            ['item_id' => $second, 'channel' => 'google-ads', 'selected' => true],
+        ];
+        $updated = $this->putJson($url, $saved)->assertOk()->json();
+        $this->getJson($url)->assertOk()->assertJsonFragment(['channel' => 'google-ads', 'price_override_pence' => null]);
+        $this->getJson($free)->assertOk()->assertJsonPath('total', 1)->assertJsonPath('items.0.item_id', $first)
+            ->assertJsonPath('items.0.price_pence', 1700);
+        $this->getJson($paid)->assertOk()->assertJsonPath('total', 2)->assertJsonPath('live_count', 0)
+            ->assertJsonPath('ads', ['spend_pence' => null, 'roas' => null])->assertJsonPath('connected', false);
+        $updated['channel_changes'] = [['item_id' => $first, 'channel' => 'google-ads', 'selected' => false]];
+        $this->putJson($url, $updated)->assertOk();
+        $this->getJson($paid)->assertOk()->assertJsonPath('total', 1)->assertJsonPath('items.0.item_id', $second)
+            ->assertJsonPath('items.0.price_pence', 1600)->assertJsonPath('items.0.status', 'Draft');
+        $this->getJson($free)->assertOk()->assertJsonPath('total', 1)->assertJsonPath('items.0.item_id', $first);
+        $this->getJson('/api/v1/products/'.$saved['slug'])->assertOk()->assertJsonMissingPath('channel_items')
+            ->assertJsonMissing(['channel' => 'google-ads']);
+        $this->assertDatabaseHas('channel_events', ['item_id' => $first, 'channel' => 'google-ads', 'action' => 'remove_draft']);
+        $this->assertSame(2, app(ChannelDrafts::class)->checkPending());
+        Http::assertNothingSent();
+    }
+
+    public function test_google_sources_filter_only_website_orders_and_match_their_summary_links(): void
+    {
+        $this->admin();
+        $free = Order::factory()->paid()->create(['total' => 17, 'refunded_amount' => 0, 'order_attribution' => 'google_free']);
+        $paid = Order::factory()->paid()->create(['total' => 23, 'refunded_amount' => 4, 'order_attribution' => 'google_ads_shopping']);
+        Order::factory()->paid()->create(['total' => 15, 'refunded_amount' => 0]);
+        Order::factory()->paid()->create(['order_channel' => 'ebay-uk', 'order_attribution' => 'google_ads_shopping']);
+        $this->getJson('/api/admin/sales-channels/website')->assertOk()
+            ->assertJsonPath('orders.total', 3)->assertJsonPath('orders.sales_pence', 5100);
+        $this->getJson('/api/admin/sales-channels/google-shopping')->assertOk()
+            ->assertJsonPath('orders.total', 2)->assertJsonPath('orders.sales_pence', 3600);
+        foreach (['google-shopping?attribution=google_free' => [$free, 1700], 'google-ads' => [$paid, 1900]] as $view => [$order, $sales]) {
+            $filters = $this->getJson('/api/admin/sales-channels/'.$view)->assertOk()
+                ->assertJsonPath('orders.filters.channel', 'website')
+                ->assertJsonPath('orders.filters.attribution', $order->order_attribution)
+                ->assertJsonPath('orders.sales_pence', $sales)->assertJsonPath('orders.total', 1)
+                ->assertJsonPath('orders.recent.0.id', $order->id)->json('orders.filters');
+            $this->getJson('/api/admin/orders?'.http_build_query($filters))->assertOk()->assertJsonPath('total', 1)
+                ->assertJsonPath('data.0.id', $order->id)->assertJsonPath('data.0.order_attribution', $order->order_attribution);
+            $this->getJson('/api/admin/orders/'.$order->id)->assertOk()
+                ->assertJsonPath('order_channel', 'website')->assertJsonPath('order_attribution', $order->order_attribution);
+        }
+        foreach (['orders?channel=website&attribution=unverified', 'orders?channel=amazon-uk&attribution=google_free',
+            'orders?channel=google-ads', 'sales-channels/google-ads?attribution=google_free',
+            'sales-channels/google-shopping?attribution=google_ads_shopping', 'sales-channels/google-ads?channel=ebay-uk'] as $path) {
+            $this->getJson('/api/admin/'.$path)->assertUnprocessable();
+        }
     }
 
     public function test_london_dst_summary_and_order_list_share_placement_refunds_filters_and_google_subset(): void

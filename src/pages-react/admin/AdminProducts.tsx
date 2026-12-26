@@ -13,7 +13,7 @@ import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
 import VariantColumnManager from "@/components/admin/VariantColumnManager";
 import DimensionInput from "@/components/admin/DimensionInput";
 import ProductCodeField from "@/components/admin/ProductCodeField";
-import ProductChannels, { channelChanges, type Changes } from "@/components/admin/ProductChannels";
+import ProductChannels, { channelChanges, ProductDraftSummary, type Changes } from "@/components/admin/ProductChannels";
 import { safeId, type AdminRoute } from "@/lib/adminChannels";
 import ProductInventory from "@/components/admin/ProductInventory";
 import QuantityPricingEditor, { quantityPriceTiersForStorage, toQuantityPriceTierDrafts, validateQuantityPriceTiers } from "@/components/admin/QuantityPricingEditor";
@@ -1524,6 +1524,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                             </div>
                                             <div className="ml-4">
                                                 <div className="text-sm font-medium text-gray-900">{product.name}</div>
+                                                <ProductDraftSummary product={product} />
                                                 {product.featured && <span className="inline-flex items-center rounded-md bg-yellow-50 px-2 py-1 text-xs font-medium text-yellow-800 ring-1 ring-inset ring-yellow-600/20">Featured</span>}
                                             </div>
                                         </div>
@@ -1597,6 +1598,8 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                     <ProductCodeField name={currentProduct.name || ""} productId={currentProduct.id}
                                         value={currentProduct.product_code || ""}
                                         onChange={product_code => setCurrentProduct({ ...currentProduct, product_code })} />
+                                    <ProductChannels product={currentProduct} focusItem={focusItem ?? undefined}
+                                        changes={draftChanges} onChange={setDraftChanges} />
                                     <div className="col-span-2">
                                         <label className="inline-flex items-center">
                                             <input
@@ -1883,8 +1886,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                             <span className="ml-2 text-sm text-gray-600">Track Stock</span>
                                         </label>
                                     </div>
-                                    <ProductChannels product={currentProduct} focusItem={focusItem ?? undefined}
-                                        changes={draftChanges} onChange={setDraftChanges} />
                                     {currentProduct.inventory_review && !currentProduct.price_on_request && (
                                         <p className="col-span-2 rounded-md bg-amber-50 p-3 text-sm text-amber-900" role="status">
                                             {currentProduct.inventory_review}

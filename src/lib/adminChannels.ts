@@ -5,6 +5,7 @@ export const channelNames = {
     "amazon-uk": "Amazon UK",
     "ebay-uk": "eBay UK",
     "google-shopping": "Google Shopping",
+    "google-ads": "Google Ads",
 } as const;
 export type Channel = keyof typeof channelNames;
 export type Destination = Exclude<Channel, "website">;
@@ -12,9 +13,11 @@ export const channels = Object.keys(channelNames) as Channel[];
 export const destinations = channels.filter((name): name is Destination => name !== "website");
 export const money = (pence: number) => (pence / 100).toLocaleString("en-GB", { style: "currency", currency: "GBP" });
 export const safeId = (id: string | null) => /^[1-9]\d*$/.test(id ?? "") && Number.isSafeInteger(Number(id));
-export const orderParams = (view: Channel) => view === "google-shopping"
-    ? { channel: "website", attribution: "google_shopping" }
-    : { channel: view };
+export function orderParams(view: Channel): Record<string, string> {
+    if (view === "google-shopping") return { channel: "website", attribution: "google_shopping" };
+    if (view === "google-ads") return { channel: "website", attribution: "google_ads_shopping" };
+    return { channel: view };
+}
 
 export function useAdminRoute() {
     const location = useLocation();

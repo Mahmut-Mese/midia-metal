@@ -32,6 +32,50 @@ type AdminOrder = Record<string, any> & {
 
 type DraftResult = { order: AdminOrder; state: "draft" | "confirmed" | "deleted" | "pending" | "missing" };
 
+// Shopping referrals always belong to Website orders. Keep the combined view
+// for saved links, alongside the two individual attribution filters.
+type OrderScope = Channel | "google_free" | "";
+
+const orderScope = (params: URLSearchParams): OrderScope => {
+  const attribution = params.get("attribution");
+  if (attribution === "google_shopping") return "google-shopping";
+  if (attribution === "google_free") return "google_free";
+  if (attribution === "google_ads_shopping") return "google-ads";
+  return channels.find(key => key === params.get("channel")) ?? "";
+};
+
+const scopeParams = (view: OrderScope): {channel?: string; attribution?: string} => {
+  if (!view) return {};
+  if (view === "google_free") return { channel: "website", attribution: "google_free" };
+  return orderParams(view);
+};
+
+function matchesScope(order: AdminOrder, view: OrderScope) {
+  const { channel, attribution } = scopeParams(view);
+  if (channel && channel !== (order.order_channel ?? "website")) return false;
+  if (attribution === "google_shopping") return ["google_free", "google_ads_shopping"].includes(order.order_attribution);
+  return !attribution || attribution === order.order_attribution;
+}
+
+function OrderSource({ order }: { order: AdminOrder }) {
+  const source = order.order_channel || "website";
+  const referral = source === "website" && (
+    order.order_attribution === "google_free" ? "Google free listings" :
+    order.order_attribution === "google_ads_shopping" ? "Google Ads" : null
+  );
+  const tone = source === "amazon-uk" ? "bg-amber-100 text-amber-900"
+    : source === "ebay-uk" ? "bg-blue-100 text-blue-900" : "bg-slate-100 text-[#10275c]";
+  return (
+    <div className="mt-1.5 text-xs text-gray-600">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span>Sales channel</span>
+        <span className={`rounded-md px-2 py-1 font-semibold ${tone}`}>{channelNames[source] ?? "Unknown"}</span>
+      </div>
+      {referral && <p className="mt-1 font-medium text-indigo-700">via {referral}</p>}
+    </div>
+  );
+}
+
 function tuffnellsNotice(booking?: TuffnellsBooking | null) {
   if (booking?.state === "awaiting_payment") return "Carrier payment pending";
   if (booking?.state === "price_changed") return "Price changed";
@@ -119,8 +163,8 @@ const getOrderStatusLabel = (status?: string) => ({
 
 export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
   const linkedId = route?.params.get("order");
-  const [localView, setLocalView] = useState("");
-  const channel = route ? (route.params.get("attribution") === "google_shopping" ? "google-shopping" : route.params.get("channel") || "") : localView;
+  const [localView, setLocalView] = useState<OrderScope>("");
+  const channel = route ? orderScope(route.params) : localView;
   const from = route?.params.get("from");
   const through = route?.params.get("through");
   const [orders, setOrders] = useState<AdminOrder[]>([]);
@@ -145,12 +189,12 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
   const [bankRefundAcknowledged, setBankRefundAcknowledged] = useState(false);
   const [reviewingRequest, setReviewingRequest] = useState(false);
 
-  const changeScope = (next: string, clearDates = false) => {
+  const changeScope = (next: OrderScope, clearDates = false) => {
     setPage(1);
     setLocalView(next);
     if (!route) return;
-    const params = new URLSearchParams();
-    if (next) Object.entries(orderParams(next as Channel)).forEach(([key, value]) => params.set(key, value));
+    const params = new URLSearchParams(scopeParams(next));
+    if (statusFilter !== "all") params.set("status", statusFilter);
     if (!clearDates && from && through) {
       params.set("from", from);
       params.set("through", through);
@@ -162,8 +206,7 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
     const request = ++requestSequence.current;
     // Keep the triggering row mounted during modal refreshes so focus can return to it.
     setLoadError(false);
-    const params = new URLSearchParams({ page: String(page) });
-    if (channel) Object.entries(orderParams(channel as Channel)).forEach(([key, value]) => params.set(key, value));
+    const params = new URLSearchParams({ page: String(page), ...scopeParams(channel) });
     if (from) params.set("from", from);
     if (through) params.set("through", through);
     if (searchTerm.trim()) params.set("search", searchTerm.trim());
@@ -207,10 +250,7 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
       const order = await apiFetch<AdminOrder>(`/admin/orders/${orderId}`);
       if (open && modalVisit.current !== visit) return;
       if (order?.id !== orderId) throw new Error("Unavailable order");
-      if (open && readOnlyVisit && channel && (
-        order.order_channel !== orderParams(channel as Channel).channel ||
-        (channel === "google-shopping" && !["google_free", "google_ads_shopping"].includes(order.order_attribution))
-      )) throw new Error("Order does not match this channel");
+      if (open && readOnlyVisit && !matchesScope(order, channel)) throw new Error("Order does not match this channel");
       const draft = order.palletways_draft;
       const canRefresh = !readOnlyVisit && (!order.order_channel || order.order_channel === "website");
       const checkDraft = canRefresh && draft && needsDraftCheck(draft);
@@ -252,7 +292,7 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
   };
 
   const openOrder = (id: number) => {
-    if (!route) return void syncOrderModal(id, true);
+    if (!route) return void syncOrderModal(id, true, Boolean(channel));
     const params = new URLSearchParams(route.params);
     params.set("order", String(id));
     if (page > 1) params.set("page", String(page)); else params.delete("page");
@@ -711,21 +751,38 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
         <span>{from} – {through} · UK dates</span>
         <button type="button" className="font-medium text-indigo-700 hover:underline" onClick={() => changeScope(channel, true)}>Clear dates</button>
       </div>}
-      <div className="flex flex-col flex-wrap lg:flex-row gap-4 mb-4">
-        <input
-          type="text"
-          placeholder="Search by ID, name or email..."
-          aria-label="Search orders"
-          value={searchTerm}
-          onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
-          className="h-10 px-4 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary w-full lg:w-80 text-sm"
-        />
-        <div className="flex flex-col sm:flex-row gap-4 w-full lg:w-auto">
+      <div className="grid gap-4 text-sm text-gray-700 sm:grid-cols-2 md:grid-cols-[minmax(0,1fr)_13rem_13rem]">
+        <div className="min-w-0 sm:col-span-2 md:col-span-1">
+          <label htmlFor="order-search" className="mb-1.5 block font-medium">Search orders</label>
+          <input
+            id="order-search"
+            type="text"
+            placeholder="Order ID, reference, name or email"
+            value={searchTerm}
+            onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
+            className="h-10 w-full rounded-md border border-gray-300 px-3 focus:outline-none focus:ring-2 focus:ring-primary"
+          />
+        </div>
+        <div className="min-w-0">
+          <label htmlFor="order-channel" className="mb-1.5 block font-medium">Sales channel</label>
+          <select id="order-channel" value={channel} onChange={e => changeScope(e.target.value as OrderScope)}
+            className="h-10 w-full rounded-md border border-gray-300 bg-white px-3 focus:outline-none focus:ring-2 focus:ring-primary">
+            <option value="">All channels</option>
+            {channels.filter(key => !key.startsWith("google-")).map(key => <option key={key} value={key}>{channelNames[key]}</option>)}
+            <optgroup label="Website referrals">
+              <option value="google-shopping">Google Shopping</option>
+              <option value="google_free">Google free listings</option>
+              <option value="google-ads">Google Ads</option>
+            </optgroup>
+          </select>
+        </div>
+        <div className="min-w-0">
+          <label htmlFor="order-status" className="mb-1.5 block font-medium">Order status</label>
           <select
+            id="order-status"
             value={statusFilter}
-            aria-label="Order status"
             onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
-            className="h-10 px-4 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary text-sm bg-white flex-1 sm:flex-none"
+            className="h-10 w-full rounded-md border border-gray-300 bg-white px-3 focus:outline-none focus:ring-2 focus:ring-primary"
           >
             <option value="all">All Statuses</option>
             <option value="pending">Pending</option>
@@ -735,11 +792,6 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
             <option value="ready_for_collection">Ready for Collection</option>
             <option value="collected">Collected</option>
             <option value="cancelled">Cancelled</option>
-          </select>
-          <select aria-label="Sales channel" value={channel} onChange={e => changeScope(e.target.value)}
-            className="h-10 rounded-md border border-gray-300 bg-white px-4 text-sm focus:outline-none focus:ring-2 focus:ring-primary">
-            <option value="">All channels</option>
-            {channels.map(key => <option key={key} value={key}>{channelNames[key]}</option>)}
           </select>
         </div>
       </div>
@@ -773,10 +825,7 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
                 <tr key={order.id} className="cursor-pointer hover:bg-gray-50" onClick={() => openOrder(order.id)}>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <button type="button" className="block text-sm font-medium text-gray-900 hover:underline">{order.order_number}</button>
-                    <span className="mt-1 inline-flex rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-                      {channelNames[order.order_channel || "website"]}
-                      {["google_free", "google_ads_shopping"].includes(order.order_attribution) && " · Google Shopping"}
-                    </span>
+                    <OrderSource order={order} />
                     {order.external_order_ref && <p className="mt-1 text-xs text-gray-600">{order.external_order_ref}</p>}
                     <div className="mt-1">
                       {getFulfilmentMethod(order) === "click_collect" ? (
@@ -851,8 +900,11 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
       {viewingOrder && (
         <AdminDialog onClose={closeOrder}>
           <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90dvh] overflow-y-auto flex flex-col">
-            <div className="flex items-center justify-between p-6 border-b border-gray-100 sticky top-0 bg-white z-10 flex-shrink-0">
-              <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold font-sans text-[#10275c]">Order #{viewingOrder.order_number}</AdminDialogTitle>
+            <div className="flex items-center justify-between gap-3 px-4 py-4 sm:px-6 border-b border-gray-100 sticky top-0 bg-white z-10 flex-shrink-0">
+              <div className="min-w-0 [overflow-wrap:anywhere]">
+                <AdminDialogTitle className="text-xl font-bold font-sans text-[#10275c]">Order #{viewingOrder.order_number}</AdminDialogTitle>
+                <OrderSource order={viewingOrder} />
+              </div>
               <button type="button" aria-label="Close order" onClick={closeOrder} className="text-gray-400 hover:text-gray-500">
                 <X className="h-6 w-6" />
               </button>
@@ -860,7 +912,7 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
 
             <div className="p-4 sm:p-6 space-y-8 [overflow-wrap:anywhere]">
               {marketplace ? <section className="space-y-3 rounded-lg border border-gray-200 p-4 text-sm text-gray-700">
-                <h3 className="text-lg font-semibold text-[#10275c]">{channelNames[viewingOrder.order_channel]} · {viewingOrder.external_order_ref}</h3>
+                <h3 className="text-lg font-semibold text-[#10275c]">Marketplace order{viewingOrder.external_order_ref && " · " + viewingOrder.external_order_ref}</h3>
                 <p>Manage payments and dispatch in the seller portal.</p>
                 <p>Fulfilment by {viewingOrder.fulfilment_owner} · {getOrderStatusLabel(viewingOrder.status)} · {getPaymentStatusLabel(viewingOrder.payment_status)}</p>
                 <p>Ship by {viewingOrder.ship_by ? new Date(viewingOrder.ship_by).toLocaleString("en-GB", { timeZone: "Europe/London" }) + " UK" : "—"}</p>

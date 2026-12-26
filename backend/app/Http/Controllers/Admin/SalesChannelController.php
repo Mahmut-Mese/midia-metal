@@ -18,6 +18,7 @@ class SalesChannelController extends Controller
         $request->validate(['search' => 'sometimes|nullable|string|max:100', 'page' => 'sometimes|integer|min:1']);
         $filters = $orders->filters($request, $view);
         $website = $view === 'website';
+        $marketplace = in_array($view, ChannelDrafts::MARKETPLACES, true);
         // Products with no sellable item still need a single website row for
         // enquiries or option review. Drafts always identify a specific item.
         $base = DB::table('products as p')
@@ -34,7 +35,7 @@ class SalesChannelController extends Controller
         }
         $page = $base->orderBy('p.name')->orderBy('p.id')->orderBy('i.sku')->paginate(15, ['p.id as product_id', 'i.id as item_id']);
         $products = Product::with('catalogItems.channelDrafts')->findMany($page->pluck('product_id'))->keyBy('id');
-        $rows = $page->getCollection()->map(function ($row) use ($products, $website, $view, $drafts, $pricing) {
+        $rows = $page->getCollection()->map(function ($row) use ($products, $website, $marketplace, $view, $drafts, $pricing) {
             $product = $products->get($row->product_id);
             $item = $product?->catalogItems->firstWhere('id', $row->item_id);
             $draft = $item?->channelDrafts->firstWhere('channel', $view);
@@ -55,13 +56,14 @@ class SalesChannelController extends Controller
                 'product_id' => $product->id, 'name' => $product->name, 'image' => $product->image,
                 'item_id' => $item?->id, 'sku' => $item?->sku ?? $product->product_code,
                 'size' => $item ? implode(' · ', $item->selection) : '',
-                'price_pence' => $draft?->price_override_pence ?? $price, 'status' => $status,
+                'price_pence' => $marketplace ? ($draft->price_override_pence ?? $price) : $price, 'status' => $status,
                 'issues' => $issues, 'checked_at' => $checked ? $draft->checked_at?->toIso8601String() : null,
             ];
         })->filter()->values();
 
         return response()->json([
             'view' => $view, 'connected' => $website, 'as_of' => now()->toIso8601String(),
+            'ads' => $view === 'google-ads' ? ['spend_pence' => null, 'roas' => null] : null,
             'product_count' => $productCount, 'item_count' => $itemCount, 'live_count' => $website ? $itemCount : 0,
             'orders' => $orders->summary($filters), 'items' => $rows, 'total' => $page->total(),
             'page' => $page->currentPage(), 'last_page' => $page->lastPage(),

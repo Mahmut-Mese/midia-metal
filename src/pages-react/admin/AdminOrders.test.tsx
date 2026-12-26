@@ -9,6 +9,69 @@ vi.mock('@/lib/api', () => ({ apiFetch: vi.fn(), getResolvedApiUrl: () => '/api'
 const fetchMock = vi.mocked(apiFetch);
 const order = (id: number, name: string) => ({ id, order_number: `ORDER-${id}`, customer_name: name, customer_email: 'qa@example.com', created_at: '2026-10-22', total: '10.00', status: 'pending', payment_status: 'pending' });
 
+describe('order sales channels', () => {
+  beforeEach(() => fetchMock.mockReset());
+  afterEach(cleanup);
+
+  it.each([
+    [undefined, undefined, 'Website', null],
+    ['amazon-uk', undefined, 'Amazon UK', null],
+    ['ebay-uk', undefined, 'eBay UK', null],
+    ['website', 'google_free', 'Website', 'via Google free listings'],
+    ['website', 'google_ads_shopping', 'Website', 'via Google Ads'],
+  ])('shows the source on the row and in the original dialog for %s / %s', async (source, attribution, label, via) => {
+    const record = { ...order(1, 'Buyer'), order_channel: source, order_attribution: attribution };
+    fetchMock.mockResolvedValueOnce({ data: [record], total: 1, last_page: 1 }).mockResolvedValueOnce(record);
+    render(<AdminOrders />);
+    const row = await screen.findByRole('row', { name: /ORDER-1/ });
+    fireEvent.click(within(row).getByRole('button', { name: 'ORDER-1' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Order #ORDER-1' });
+    for (const element of [row, dialog]) {
+      expect(within(element).getByText('Sales channel')).toBeVisible();
+      expect(within(element).getByText(label)).toBeVisible();
+      if (via) expect(within(element).getByText(via)).toBeVisible();
+      else expect(within(element).queryByText(/^via Google/)).toBeNull();
+    }
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/admin/orders?page=1', '/admin/orders/1']);
+  });
+
+  it('labels the channel selector and sends marketplace, free and paid filters alongside search and status', async () => {
+    fetchMock.mockResolvedValue({ data: [], total: 0, last_page: 1 });
+    render(<AdminOrders />);
+    const filter = screen.getByRole('combobox', { name: 'Sales channel' });
+    expect(screen.getByText('Sales channel')).toBeVisible();
+    await screen.findByText('No orders found.');
+    fireEvent.change(screen.getByLabelText('Search orders'), { target: { value: 'buyer' } });
+    fireEvent.change(screen.getByLabelText('Order status'), { target: { value: 'processing' } });
+    for (const [value, scope] of [
+      ['amazon-uk', '&channel=amazon-uk'],
+      ['ebay-uk', '&channel=ebay-uk'],
+      ['google-shopping', '&channel=website&attribution=google_shopping'],
+      ['google_free', '&channel=website&attribution=google_free'],
+      ['google-ads', '&channel=website&attribution=google_ads_shopping'],
+      ['website', '&channel=website'],
+      ['', ''],
+    ]) {
+      fireEvent.change(filter, { target: { value } });
+      await waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith(`/admin/orders?page=1${scope}&search=buyer&status=processing`));
+    }
+  });
+
+  it('retains the dates and status when moving between paid and free website referrals without leaking search text into links', async () => {
+    const navigate = vi.fn();
+    const params = new URLSearchParams('channel=website&attribution=google_ads_shopping&from=2026-10-21&through=2026-10-25&status=pending');
+    fetchMock.mockResolvedValue({ data: [], total: 0, last_page: 1 });
+    render(<AdminOrders route={{ params, navigate, close: vi.fn(), fromSales: true }} />);
+    const filter = screen.getByRole('combobox', { name: 'Sales channel' });
+    expect(filter).toHaveValue('google-ads');
+    await screen.findByText('No orders found.');
+    expect(fetchMock).toHaveBeenLastCalledWith('/admin/orders?page=1&channel=website&attribution=google_ads_shopping&from=2026-10-21&through=2026-10-25&status=pending');
+    fireEvent.change(screen.getByLabelText('Search orders'), { target: { value: 'buyer' } });
+    fireEvent.change(filter, { target: { value: 'google_free' } });
+    expect(navigate).toHaveBeenCalledWith({ search: 'channel=website&attribution=google_free&status=pending&from=2026-10-21&through=2026-10-25' }, { replace: true });
+  });
+});
+
 describe('admin order access beyond the first page', () => {
   beforeEach(() => fetchMock.mockReset());
   afterEach(cleanup);

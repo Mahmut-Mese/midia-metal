@@ -10,7 +10,9 @@ use Illuminate\Validation\ValidationException;
 
 class ChannelDrafts
 {
-    public const DESTINATIONS = ['amazon-uk', 'ebay-uk', 'google-shopping'];
+    public const MARKETPLACES = ['amazon-uk', 'ebay-uk'];
+
+    public const DESTINATIONS = [...self::MARKETPLACES, 'google-shopping', 'google-ads'];
 
     public function __construct(private CheckoutCalculator $pricing) {}
 
@@ -30,7 +32,7 @@ class ChannelDrafts
             }
             $seen[$item][$channel] = true;
             $price = $change['price_override_pence'] ?? null;
-            if ($price !== null && ($channel === 'google-shopping' || ! $change['selected'])) {
+            if ($price !== null && (! in_array($channel, self::MARKETPLACES, true) || ! $change['selected'])) {
                 throw ValidationException::withMessages(['channel_changes' => 'Only selected Amazon or eBay drafts can have a separate price.']);
             }
             $key = ['item_id' => $item, 'channel' => $channel];

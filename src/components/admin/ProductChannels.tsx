@@ -8,15 +8,29 @@ type Item = {
     issues: string[]; drafts: Draft[];
 };
 type Product = {
-    id?: number; price_on_request?: boolean; channel_items?: Item[]; price?: string;
-    variants?: {item_id?: string; price?: string}[]; quantity_price_tiers?: QuantityPriceTierDraft[];
+    id?: number; active?: boolean; price_on_request?: boolean; channel_items?: Item[]; price?: string;
+    inventory_review?: string;
+    variants?: { item_id?: string; price?: string }[]; quantity_price_tiers?: QuantityPriceTierDraft[];
 };
 type Change = { item_id: string; channel: Destination; selected: boolean; price: string };
 export type Changes = Record<string, Change>;
 
+const googleLabel = (channel: Destination) =>
+    channel === "google-shopping" ? "Free listings" : channel === "google-ads" ? "Paid Shopping" : "";
+
+export function ProductDraftSummary({ product }: { product: Product }) {
+    const selected = destinations.filter(channel =>
+        product.channel_items?.some(row => row.drafts.some(draft => draft.channel === channel)));
+    if (!selected.length) return null;
+
+    return <p className="mt-1 text-xs font-medium text-indigo-700">
+        Drafts · {selected.map(channel => channelNames[channel]).join(", ")}
+    </p>;
+}
+
 export function channelChanges(changes: Changes) {
     return Object.values(changes).map(({ item_id, channel, selected, price }) => {
-        if (!selected || channel === "google-shopping") return { item_id, channel, selected };
+        if (!selected || googleLabel(channel)) return { item_id, channel, selected };
         const pence = Math.round(Number(price) * 100);
         if (price && (!/^\d+(?:\.\d{1,2})?$/.test(price) || pence <= 0 || pence > 99999999)) {
             throw new Error("Enter a positive marketplace price with up to two decimal places, or leave it blank.");
@@ -34,16 +48,13 @@ export default function ProductChannels({ product, focusItem, changes, onChange 
     const [selection, setSelection] = useState(focusItem);
     const item = items.find(row => row.item_id === selection) ?? items[0];
     const picker = useRef<HTMLSelectElement>(null);
-    const section = useRef<HTMLDetailsElement>(null);
+    const section = useRef<HTMLElement>(null);
 
     useEffect(() => {
         if (!focusItem) return undefined;
         const frame = requestAnimationFrame(() => {
-            if (section.current) {
-                section.current.open = true;
-                picker.current?.focus({ preventScroll: true });
-                section.current.scrollIntoView({ block: "nearest" });
-            }
+            picker.current?.focus({ preventScroll: true });
+            section.current?.scrollIntoView({ block: "nearest" });
         });
         return () => cancelAnimationFrame(frame);
     }, [focusItem]);
@@ -57,62 +68,72 @@ export default function ProductChannels({ product, focusItem, changes, onChange 
     }
 
     const count = items.reduce((n, row) => n + destinations.filter(channel => draft(row, channel).selected).length, 0);
+    const website = !product.id ? "Unsaved" : !product.active ? "Inactive" : product.price_on_request ? "Enquiry" : "Active";
+    const blocked = !product.id ? "Save this product first, then reopen it to choose channels."
+        : product.price_on_request ? "Set a fixed price and save the product before choosing channels."
+            : product.inventory_review || !item ? "Review the options and save each sellable size before choosing channels." : "";
     const tier = product.quantity_price_tiers?.find(tier => Number(tier.min_quantity) === 1);
     const variant = product.variants?.find(row => row.item_id === item?.item_id);
     const amount = Number(String(tier?.price ?? (variant?.price || product.price || "")).replace(/[£,]/g, ""));
     const price = Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) : item?.website_price_pence;
 
     return (
-        <details ref={section} className="col-span-2 min-w-0 scroll-mt-24 rounded-lg border border-gray-200 bg-gray-50 px-4">
-            <summary className="cursor-pointer py-3 text-sm font-semibold text-[#10275c]">
-                Sales channels
-                <span className="ml-3 font-normal text-gray-600">
+        <section ref={section} aria-labelledby="product-channels-title"
+            className="col-span-2 min-w-0 scroll-mt-24 space-y-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-3 sm:px-4">
+            <div className="flex flex-wrap items-center gap-2">
+                <h3 id="product-channels-title" className="text-sm font-semibold text-[#10275c]">Sales channels</h3>
+                <span className={"rounded-full px-2 py-0.5 text-xs font-medium " + (website === "Active" ?
+                    "bg-green-100 text-green-800" : "bg-gray-200 text-gray-700")}>Website · {website}</span>
+                <span className="text-xs text-gray-600 sm:ml-auto" aria-live="polite">
                     {count ? count + (count === 1 ? " draft" : " drafts") : "No drafts"}
                 </span>
-            </summary>
-            {product.price_on_request || !item ? (
-                <p className="mb-4 text-sm text-gray-600">{product.price_on_request ? "Enquiry products need a fixed price before they can be listed."
-                    : product.id ? "Review the product options and save each sellable size before choosing a channel."
-                        : "Save this product first. All marketplace and Shopping options start off."}</p>
-            ) : (
-                <div className="space-y-3 border-t border-gray-200 py-4">
-                    <label className="block text-sm font-medium text-gray-700">Product or size
-                        <select ref={picker} value={item.item_id} onChange={event => setSelection(event.target.value)}
-                            className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2 text-sm font-normal">
-                            {items.map(row => <option key={row.item_id} value={row.item_id}>
-                                {row.sku}{row.size && " · " + row.size}
-                            </option>)}
-                        </select>
-                    </label>
-                    <p className="text-xs leading-5 text-gray-600">Saving creates drafts only. Leave a marketplace price blank to use the website price of {money(price)}.</p>
-                    <div className="divide-y divide-gray-200">
-                        {destinations.map(channel => {
-                            const current = draft(item, channel);
-                            const update = (patch: Partial<Change>) => onChange({ ...changes, [item.item_id + channel]: { ...current, ...patch } });
-                            return <div key={channel} className="flex min-h-12 flex-wrap items-center justify-between gap-2 py-2">
-                                <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-[#10275c]">
-                                    <input type="checkbox" className="h-4 w-4 rounded accent-[#10275c]" checked={current.selected}
-                                        onChange={event => update({ selected: event.target.checked })} />
-                                    {channel === "google-shopping" ? "Google Merchant Center" : channelNames[channel]}
-                                </label>
-                                {channel === "google-shopping"
-                                    ? <span className="text-xs text-gray-600">Free listings · {money(price)}</span>
-                                    : current.selected && <label className="flex items-center gap-2 text-xs text-gray-600">
-                                        Price (£)
-                                        <input type="text" inputMode="decimal" aria-label={channelNames[channel] + " price in pounds"}
-                                            className="w-28 rounded-md border border-gray-300 bg-white p-2 text-right text-sm text-gray-900"
-                                            placeholder={(price / 100).toFixed(2)} value={current.price}
-                                            onChange={event => update({ price: event.target.value })} />
-                                    </label>}
-                            </div>;
-                        })}
-                    </div>
-                    {destinations.some(channel => draft(item, channel).selected) && <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
-                        <strong>Before publishing</strong>
-                        <p>{item.issues.join(" ")} Connect the account and verify the listing, identifiers and delivery settings.</p>
-                    </div>}
-                </div>
-            )}
-        </details>
+            </div>
+            {blocked ? <p id="product-channels-help" className="text-xs leading-5 text-amber-900">{blocked}</p> :
+                <label className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-gray-700">
+                    Product or size
+                    <select ref={picker} value={item.item_id} onChange={event => setSelection(event.target.value)}
+                        className="min-w-0 max-w-full flex-auto rounded-md border border-gray-300 bg-white p-2 text-sm font-normal">
+                        {items.map(row => <option key={row.item_id} value={row.item_id}>
+                            {row.sku}{row.size && " · " + row.size}
+                        </option>)}
+                    </select>
+                </label>}
+            <div className="grid gap-x-6 sm:grid-cols-2">
+                {destinations.map(channel => {
+                    const current = item ? draft(item, channel) : undefined;
+                    const label = googleLabel(channel);
+                    const name = channelNames[channel];
+                    const update = (patch: Partial<Change>) => {
+                        if (current && !blocked) onChange({ ...changes, [current.item_id + channel]: { ...current, ...patch } });
+                    };
+                    return <div key={channel} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-gray-200 py-2">
+                        <label className={"flex items-center gap-2 text-sm font-medium " +
+                            (blocked ? "cursor-not-allowed text-gray-500" : "cursor-pointer text-[#10275c]")}>
+                            <input type="checkbox" disabled={Boolean(blocked)} className="h-4 w-4 rounded accent-[#10275c]"
+                                aria-label={label ? name + " – " + label : name} aria-describedby="product-channels-help"
+                                checked={Boolean(current?.selected)} onChange={event => update({ selected: event.target.checked })} />
+                            {name}
+                        </label>
+                        {label ? <span className="text-xs text-gray-600">{label}{!blocked && " · " + money(price)}</span>
+                            : !blocked && current?.selected && <label className="flex items-center gap-2 text-xs text-gray-600">
+                                Price (£)
+                                <input type="text" inputMode="decimal" aria-label={name + " price in pounds"}
+                                    className="w-24 rounded-md border border-gray-300 bg-white px-2 py-1 text-right text-sm text-gray-900"
+                                    placeholder={(price / 100).toFixed(2)} value={current.price}
+                                    onChange={event => update({ price: event.target.value })} />
+                            </label>}
+                    </div>;
+                })}
+            </div>
+            {!blocked && <p id="product-channels-help" className="text-xs leading-5 text-gray-600">
+                Save Product creates drafts only. No ads will run or spend money.
+                {" "}Blank marketplace prices use the website price of {money(price)}.
+            </p>}
+            {!blocked && destinations.some(channel => draft(item, channel).selected) &&
+                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
+                    <strong>Before publishing</strong>
+                    <p>{item.issues.join(" ")} Connect the account and verify the listing, identifiers and delivery settings.</p>
+                </div>}
+        </section>
     );
 }
