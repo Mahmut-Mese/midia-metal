@@ -15,8 +15,8 @@ use Illuminate\Validation\Validator;
 /**
  * Shared validation for both store and update product operations.
  *
- * Both actions accept the same payload shape; the rules are identical because
- * the admin UI always sends the full product object on save.
+ * The first save chooses destinations for every new size. Subsequent saves
+ * identify individual items by their permanent IDs and inventory version.
  */
 class SaveProductRequest extends FormRequest
 {
@@ -37,6 +37,8 @@ class SaveProductRequest extends FormRequest
         return [
             'product_code.required' => 'Enter a product code (SKU) or choose the recommendation.',
             'product_code.regex' => 'Start the product code with a letter or number. Use letters, numbers, dots, underscores or hyphens.',
+            'initial_channels.prohibited' => 'Set a fixed price before choosing sales channels.',
+            'initial_channels.*.channel.distinct' => 'Select each sales channel only once.',
         ];
     }
 
@@ -106,6 +108,12 @@ class SaveProductRequest extends FormRequest
             'order' => 'integer',
             'track_stock' => 'boolean',
             'inventory_version' => 'sometimes|integer|min:0',
+            'initial_channels' => $product ? 'missing' : [
+                Rule::prohibitedIf($this->boolean('price_on_request')), 'array', 'list', 'max:'.count(ChannelDrafts::DESTINATIONS),
+            ],
+            'initial_channels.*' => 'required|array:channel,price_override_pence',
+            'initial_channels.*.channel' => ['bail', 'required', 'string', 'distinct:strict', Rule::in(ChannelDrafts::DESTINATIONS)],
+            'initial_channels.*.price_override_pence' => 'nullable|integer:strict|min:1|max:99999999',
             'channel_changes' => $product ? 'sometimes|array|list|max:600' : 'prohibited',
             'channel_changes.*' => 'required|array:item_id,channel,selected,price_override_pence',
             'channel_changes.*.item_id' => 'required|uuid',
@@ -139,10 +147,10 @@ class SaveProductRequest extends FormRequest
             'preparation_changes.*.ebay_listing_id' => 'nullable|string|max:128',
             'stock_quantity' => ($requireCount ? 'required' : 'nullable').'|integer|min:0|max:2147483647',
             'sku' => 'nullable|string|max:40',
-            'item_id' => 'nullable|uuid',
+            'item_id' => $product ? 'nullable|uuid' : 'prohibited',
             'safety_stock' => 'nullable|integer|min:0|max:2147483647',
             'variants.*' => 'array',
-            'variants.*.item_id' => 'nullable|uuid|distinct',
+            'variants.*.item_id' => $product ? 'nullable|uuid|distinct' : 'prohibited',
             'variants.*.sku' => 'nullable|string|max:40',
             'variants.*.stock' => 'nullable|integer|min:0|max:2147483647',
             'variants.*.safety_stock' => 'nullable|integer|min:0|max:2147483647',

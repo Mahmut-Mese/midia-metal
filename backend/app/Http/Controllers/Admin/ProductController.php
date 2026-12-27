@@ -73,6 +73,9 @@ class ProductController extends Controller
             $validated['variant_mode'],
             $validated['variant_options'] ?? null,
         );
+        if (! empty($validated['initial_channels']) && count($validated['variants'] ?? []) !== count($request->input('variants'))) {
+            throw ValidationException::withMessages(['variants' => 'Complete each option or remove empty rows before creating channel drafts.']);
+        }
         $validated = $this->syncProductFieldsFromVariants($validated);
         $this->assertValidCombinationSetup(
             $validated['variant_mode'],

@@ -21,6 +21,32 @@ class ChannelDrafts
         private CarrierRoutingPolicy $routing,
     ) {}
 
+    /** Expand the new product's choices only after inventory has assigned the real item IDs. */
+    public function createInitial(Product $product, array $destinations, ?int $actor): void
+    {
+        $items = $product->catalogItems;
+        if (! $product->wasRecentlyCreated || $product->price_on_request || $items->isEmpty()) {
+            throw ValidationException::withMessages(['initial_channels' => 'Choose sales channels for a new fixed-price product with complete options.']);
+        }
+
+        $changes = [];
+        foreach ($items as $item) {
+            foreach ($destinations as $destination) {
+                $changes[] = ['item_id' => $item->id, 'selected' => true] + $destination;
+            }
+        }
+        $this->save($product, $changes, $actor);
+
+        // Check just these drafts in the creation transaction, without running the queue.
+        $contexts = $this->preparation->forItems($items);
+        foreach ($items as $item) {
+            $price = $this->pricing->itemPricePence($product, $item->selection);
+            foreach ($destinations as $destination) {
+                $this->checkDraft($product, $item, $price, $destination['channel'], $contexts[$item->id]);
+            }
+        }
+    }
+
     /** Called with the parent and inventory locked, after reconciling item identities. */
     public function save(Product $product, array $changes, ?int $actor): void
     {
@@ -177,6 +203,17 @@ class ChannelDrafts
         return $issues;
     }
 
+    private function checkDraft(Product $product, CatalogItem $item, int $price, string $channel, ?array $context = null): void
+    {
+        $key = ['item_id' => $item->id, 'channel' => $channel];
+        $issues = $this->issues($product, $item, $price, $channel, $context);
+        DB::table('channel_listings')->where($key)->update([
+            'checked_at' => now(), 'checked_version' => $product->inventory_version,
+            'issues' => json_encode($issues, JSON_THROW_ON_ERROR),
+        ]);
+        $this->log($key, $product, null, 'check_draft', null, ['issues' => $issues]);
+    }
+
     /** Local checks only. Each short transaction locks product first, then the
      * draft and its version. No network I/O, no external accounts or offers. */
     public function checkPending(): int
@@ -201,12 +238,7 @@ class ChannelDrafts
                 }
                 $item = $product->catalogItems()->findOrFail($draft->item_id);
                 $price = $this->pricing->itemPricePence($product, $item->selection);
-                $issues = $this->issues($product, $item, $price, $draft->channel);
-                DB::table('channel_listings')->where('id', $draft->id)->update([
-                    'checked_at' => now(), 'checked_version' => $product->inventory_version,
-                    'issues' => json_encode($issues, JSON_THROW_ON_ERROR),
-                ]);
-                $this->log(['item_id' => $item->id, 'channel' => $draft->channel], $product, null, 'check_draft', null, ['issues' => $issues]);
+                $this->checkDraft($product, $item, $price, $draft->channel);
 
                 return 1;
             }, 3);

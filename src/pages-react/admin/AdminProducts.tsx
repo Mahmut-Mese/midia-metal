@@ -13,7 +13,7 @@ import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
 import VariantColumnManager from "@/components/admin/VariantColumnManager";
 import DimensionInput from "@/components/admin/DimensionInput";
 import ProductCodeField from "@/components/admin/ProductCodeField";
-import ProductChannels, { channelChanges, ProductDraftSummary, type Changes } from "@/components/admin/ProductChannels";
+import ProductChannels, { channelChanges, createdDraftSummary, initialChannels, ProductDraftSummary, type Changes, type ChannelProduct } from "@/components/admin/ProductChannels";
 import { allocationTotal, preparationChanges, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
 import { safeId, type AdminRoute } from "@/lib/adminChannels";
 import ProductInventory from "@/components/admin/ProductInventory";
@@ -109,6 +109,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     const editId = route?.params.get("edit");
     const focusItem = route?.params.get("item");
     const [draftChanges, setDraftChanges] = useState<Changes>({});
+    const [saving, setSaving] = useState(false);
     const [preparationEdits, setPreparationEdits] = useState<PreparationEdits>({});
     const settings = useSiteSettings();
     const [products, setProducts] = useState<any[]>([]);
@@ -365,6 +366,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (saving) return;
         try {
             const rows = newSpecification.name.trim() || newSpecification.value.trim()
                 ? [...specificationRows, { ...newSpecification, id: nextSpecificationId.current }]
@@ -398,7 +400,12 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                 finalProduct.preparation_changes = preparationChanges(finalProduct.channel_items, preparationEdits);
             }
             delete finalProduct.channel_items;
-            if (Object.keys(draftChanges).length) finalProduct.channel_changes = channelChanges(draftChanges);
+            if (finalProduct.id) {
+                if (Object.keys(draftChanges).length) finalProduct.channel_changes = channelChanges(draftChanges);
+            } else if (!finalProduct.price_on_request) {
+                const selected = initialChannels(draftChanges);
+                if (selected.length) finalProduct.initial_channels = selected;
+            }
 
             if (!finalProduct.price_on_request && !String(finalProduct.price ?? "").trim()) {
                 const firstVariantPrice = (finalProduct.variants || []).find((variant: any) => String(variant?.price ?? "").trim())?.price;
@@ -466,7 +473,12 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                 }
             }
 
+            if (finalProduct.initial_channels && finalProduct.variants.length !== currentProduct.variants.length) {
+                toast.error("Complete each option or remove empty rows before creating channel drafts.");
+                return;
+            }
             for (const variant of finalProduct.variants || []) delete variant.sku;
+            setSaving(true);
             if (finalProduct.id) {
                 await apiFetch(`/admin/products/${finalProduct.id}`, {
                     method: "PUT",
@@ -474,17 +486,23 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                 });
                 toast.success("Product updated");
             } else {
-                await apiFetch("/admin/products", {
+                const created = await apiFetch<ChannelProduct>("/admin/products", {
                     method: "POST",
                     body: JSON.stringify(finalProduct),
                 });
-                toast.success("Product created");
+                if (finalProduct.initial_channels && created?.channel_items) {
+                    toast.success("Product created", { description: createdDraftSummary(created), duration: 7000 });
+                } else {
+                    toast.success("Product created");
+                }
             }
             closeProduct();
             if (!route?.fromSales) loadProducts();
         } catch (err: any) {
             if (err.status === 409) void loadProducts();
             toast.error(err.message || "Failed to save product");
+        } finally {
+            setSaving(false);
         }
     };
 
@@ -1639,7 +1657,10 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                             <input
                                                 type="checkbox"
                                                 checked={Boolean(currentProduct.price_on_request)}
-                                                onChange={(e) => setCurrentProduct({ ...currentProduct, price_on_request: e.target.checked })}
+                                                onChange={(e) => {
+                                                    if (!currentProduct.id && e.target.checked) setDraftChanges({});
+                                                    setCurrentProduct({ ...currentProduct, price_on_request: e.target.checked });
+                                                }}
                                                 className="rounded border-gray-300 text-orange focus:ring-orange"
                                             />
                                             Contact us for price
@@ -2457,9 +2478,10 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                     </button>
                                     <button
                                         type="submit"
-                                        className="rounded-md bg-orange px-4 py-2 text-sm font-medium text-white shadow-sm hover:focus:outline-none"
+                                        disabled={saving}
+                                        className="rounded-md bg-orange px-4 py-2 text-sm font-medium text-white shadow-sm hover:focus:outline-none disabled:opacity-60"
                                     >
-                                        Save Product
+                                        {saving ? "Saving…" : "Save Product"}
                                     </button>
                                 </div>
                             </form>

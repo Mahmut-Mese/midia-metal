@@ -74,13 +74,17 @@ class CatalogInventory
                         throw new ConflictHttpException('This product or its stock changed. Reopen the product before saving.');
                     }
                 }
+                $initial = $fields['initial_channels'] ?? [];
+                if ($initial && $product->exists) {
+                    throw ValidationException::withMessages(['initial_channels' => 'Choose channels for each saved size using its item ID.']);
+                }
                 $changes = $fields['channel_changes'] ?? [];
                 $preparation = $fields['preparation_changes'] ?? [];
                 if (($changes || $preparation) && (! $product->inventory_version || ! isset($fields['inventory_version']))) {
                     throw ValidationException::withMessages(['channel_changes' => 'Save and reopen a product with complete stock items before selecting channels.']);
                 }
                 $previouslyTracked = $product->track_stock;
-                $product->fill(Arr::except($fields, [...self::INPUTS, 'inventory_version', 'channel_changes', 'preparation_changes']));
+                $product->fill(Arr::except($fields, [...self::INPUTS, 'inventory_version', 'initial_channels', 'channel_changes', 'preparation_changes']));
                 if ($product->isDirty('product_code') && ! $this->codes->available($product->product_code, $product->id, true)) {
                     throw ValidationException::withMessages(['product_code' => 'This code belongs to another product or a reserved SKU. Choose a different code.']);
                 }
@@ -104,6 +108,9 @@ class CatalogInventory
                 }
 
                 $this->synchronise($product, $fields, $actor, (bool) $previouslyTracked);
+                if ($initial) {
+                    $this->drafts->createInitial($product->refresh(), $initial, $actor);
+                }
                 $this->drafts->save($product, $changes, $actor);
                 $this->preparation->save($product, $preparation, $changes, $actor);
 
