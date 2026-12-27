@@ -125,6 +125,10 @@
     "database/migrations/2026_12_26_020000_create_marketplace_dispatches.php": {
       "sha256": "f12372719f3055b7f8e3adf96105d4b91eb30aede183eee2c276f13582d3051b",
       "rationale": "Adds an empty private ledger for a single seller parcel per marketplace order. No existing order, website shipment, customer data or stock is changed. Earlier releases cannot book marketplace shipments and ignore this table. Keep the ledger on rollback to prevent duplicate bookings."
+    },
+    "database/migrations/2026_12_26_030000_create_channel_preparation.php": {
+      "sha256": "837b1dff0976ec85a6ae096b242dad5b1fe2f9c0f2503d2ea68f50394b0c912f",
+      "rationale": "Adds empty private tables for item preparation and offline listing candidates. Existing allocations and stock are unchanged. Earlier code already subtracts allocations and ignores these tables. Retain both tables when rolling back."
     }
   }
 }

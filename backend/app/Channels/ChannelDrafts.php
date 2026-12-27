@@ -4,6 +4,7 @@ namespace App\Channels;
 
 use App\Models\CatalogItem;
 use App\Models\Product;
+use App\Shipping\CarrierRoutingPolicy;
 use App\Support\CheckoutCalculator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -14,7 +15,11 @@ class ChannelDrafts
 
     public const DESTINATIONS = [...self::MARKETPLACES, 'google-shopping', 'google-ads'];
 
-    public function __construct(private CheckoutCalculator $pricing) {}
+    public function __construct(
+        private CheckoutCalculator $pricing,
+        private ChannelPreparation $preparation,
+        private CarrierRoutingPolicy $routing,
+    ) {}
 
     /** Called with the parent and inventory locked, after reconciling item identities. */
     public function save(Product $product, array $changes, ?int $actor): void
@@ -63,28 +68,44 @@ class ChannelDrafts
         ]);
     }
 
-    public function forEditor(Product $product): array
+    public function forEditor(Product $product, ?array $prepared = null): array
     {
-        return $product->catalogItems->map(function (CatalogItem $item) use ($product) {
-            $price = $this->pricing->itemPricePence($product, $item->selection);
+        $prepared ??= $this->preparation->forItems($product->catalogItems);
 
-            return [
+        return $product->catalogItems->map(function (CatalogItem $item) use ($product, $prepared) {
+            $price = $this->pricing->itemPricePence($product, $item->selection);
+            $context = $prepared[$item->id];
+            $readiness = [];
+            foreach (self::DESTINATIONS as $channel) {
+                $readiness[$channel] = $this->issues($product, $item, $price, $channel, $context);
+            }
+
+            return $context + [
                 'item_id' => $item->id, 'sku' => $item->sku, 'size' => implode(' · ', $item->selection),
                 'website_price_pence' => $price, 'issues' => $this->issues($product, $item, $price),
+                'readiness' => $readiness,
                 'drafts' => $item->channelDrafts->map->only(['channel', 'price_override_pence'])->values(),
             ];
         })->values()->all();
     }
 
-    public function issues(Product $product, CatalogItem $item, int $price): array
+    /** Local prerequisites only. A clear list grants no permission to publish. */
+    public function issues(Product $product, CatalogItem $item, int $price, ?string $channel = null, ?array $context = null): array
     {
+        $market = match ($channel) {
+            'amazon-uk' => 'amazon',
+            'ebay-uk' => 'ebay',
+            default => null,
+        };
         $issues = [];
         if (! $product->active) {
             $issues[] = 'Activate the product.';
         }
         if (! $product->track_stock || $item->on_hand === null) {
             $issues[] = 'Count stock and enable Track Stock.';
-        } elseif ($item->available() <= 0) {
+        } elseif ($market && $item->{$market.'_allocated'} < 1) {
+            $issues[] = 'Allocate stock to '.($market === 'amazon' ? 'Amazon UK' : 'eBay UK').'.';
+        } elseif (! $market && $item->available() <= 0) {
             $issues[] = 'No available stock.';
         }
         if ($product->price_on_request || $price <= 0) {
@@ -93,12 +114,64 @@ class ChannelDrafts
         if (! $product->image) {
             $issues[] = 'Add a product photo.';
         }
+        if (blank($product->name) || blank($item->sku) || blank($product->product_code)) {
+            $issues[] = 'Check the product name and product code (SKU).';
+        }
+        if (blank(strip_tags((string) $product->description))) {
+            $issues[] = 'Add a product description.';
+        }
         $variant = collect($product->variants)->firstWhere('item_id', $item->id);
-        if (($variant['shipping_weight_kg'] ?? $product->shipping_weight_kg) <= 0) {
+        $parcel = [
+            'weight' => $variant['shipping_weight_kg'] ?? $product->shipping_weight_kg,
+            'length' => $variant['shipping_length_cm'] ?? $product->shipping_length_cm,
+            'width' => $variant['shipping_width_cm'] ?? $product->shipping_width_cm,
+            'height' => $variant['shipping_height_cm'] ?? $product->shipping_height_cm,
+        ];
+        if ($parcel['weight'] <= 0) {
             $issues[] = 'Check packed weight.';
+        }
+        if (min($parcel['length'], $parcel['width'], $parcel['height']) <= 0) {
+            $issues[] = 'Check packed length, width and height.';
         }
         if (! empty($product->specifications['Specification review'])) {
             $issues[] = 'Review the product specifications.';
+        }
+        if ($channel === null) {
+            return $issues;
+        }
+
+        $context ??= $this->preparation->forItems([$item])[$item->id];
+        $profile = $context['preparation'];
+        if (blank($profile['brand'])) {
+            $issues[] = 'Add the brand.';
+        }
+        if (blank($profile['gtin']) && blank($profile['gtin_exemption'])) {
+            $issues[] = 'Enter the GTIN or document why this item has no GTIN.';
+        }
+        if (! $market) {
+            return $issues;
+        }
+        if (blank($profile['manufacturer'])) {
+            $issues[] = 'Add the manufacturer.';
+        }
+        if (blank($profile[$market.'_category'])) {
+            $issues[] = 'Choose a marketplace category.';
+        }
+        $class = $variant['shipping_class'] ?? $product->shipping_class ?? 'standard';
+        if ($class === 'freight' || (min($parcel) > 0 && $this->routing->route($parcel, $class) !== 'dpd')) {
+            $issues[] = 'Review delivery for freight or oversized items outside the standard DPD workflow.';
+        }
+        $matches = $context['matches'][$channel] ?? [];
+        $decision = $profile[$market.'_match'];
+        if ($decision === 'external') {
+            $issues[] = 'This listing is managed outside Midia.';
+        } elseif ($decision === 'link') {
+            $linked = collect($matches)->firstWhere('listing_id', '===', $profile[$market.'_listing_id']);
+            if (! $linked || ! empty($linked['conflict'])) {
+                $issues[] = 'Recheck the linked listing. Its details no longer match.';
+            }
+        } elseif ($decision !== 'new' || $matches) {
+            $issues[] = $matches ? 'Review possible existing listings.' : 'Review whether this needs a new listing.';
         }
 
         return $issues;
@@ -128,7 +201,7 @@ class ChannelDrafts
                 }
                 $item = $product->catalogItems()->findOrFail($draft->item_id);
                 $price = $this->pricing->itemPricePence($product, $item->selection);
-                $issues = $this->issues($product, $item, $price);
+                $issues = $this->issues($product, $item, $price, $draft->channel);
                 DB::table('channel_listings')->where('id', $draft->id)->update([
                     'checked_at' => now(), 'checked_version' => $product->inventory_version,
                     'issues' => json_encode($issues, JSON_THROW_ON_ERROR),

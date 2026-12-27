@@ -8,6 +8,7 @@ import { channels, channelNames, money, type Channel } from "@/lib/adminChannels
 type ChannelItem = {
     product_id: number; item_id: string | null; sku: string | null; name: string; size: string; image: string;
     status: string; price_pence: number | null; issues: string[]; checked_at: string | null;
+    stock_units?: number | null;
 };
 type Summary = {
     total: number; sales_pence: number; awaiting_dispatch: number; unreconciled: number;
@@ -21,11 +22,20 @@ type Connection = {
 type Result = {
     view: Channel; connected: boolean; as_of: string; product_count: number; item_count: number;
     connection?: Connection;
+    catalogue_counts?: Record<keyof typeof catalogueFilters, number> | null;
     live_count: number; page: number; last_page: number; total: number; items: ChannelItem[]; orders: Summary;
     ads?: { spend_pence: number | null; roas: number | null };
 };
 
 const mainChannels = channels.filter(channel => channel !== "google-ads");
+const catalogueFilters = {
+    review: "Needs review",
+    repeated: "Repeated rows",
+    conflicts: "Conflicting options",
+    options: "Other option checks",
+    specifications: "Specification review",
+    enquiries: "Enquiries",
+} as const;
 const googleViews = [
     { key: "google-shopping", label: "Free listings" },
     { key: "google-ads", label: "Google Ads" },
@@ -174,7 +184,7 @@ function SummaryPanel({ result, update }: {result: Result; update: (patch: Recor
     </section>;
 }
 
-function ListingRow({ item }: {item: ChannelItem}) {
+function ListingRow({ item, view }: {item: ChannelItem; view: Channel}) {
     const params = new URLSearchParams({ edit: String(item.product_id) });
     if (item.item_id) params.set("item", item.item_id);
     const target = { to: "/admin/products?" + params, state: origin };
@@ -196,10 +206,20 @@ function ListingRow({ item }: {item: ChannelItem}) {
         <div className="text-sm font-medium tabular-nums text-gray-900 md:text-right">
             {item.price_pence == null ? (item.status === "Enquiry" ? "On request" : "—") : money(item.price_pence)}
         </div>
-        <div className="col-start-1 row-start-3 text-xs text-gray-600 md:col-start-auto md:row-start-auto">
+        <div className="col-span-2 col-start-1 row-start-3 min-w-0 text-xs text-gray-600 md:col-span-1 md:col-start-auto md:row-start-auto">
             <span className={"inline-block rounded-full px-2.5 py-1 font-medium " + badge}>{item.status}</span>
-            {item.issues.length > 0 && <p className="mt-1.5 leading-5 text-amber-900">{item.issues.join(" ")}</p>}
-            {item.status === "Draft" && <p className="mt-1">{item.checked_at ? "Checked locally " + timeLabel(item.checked_at) : "Local check pending"}</p>}
+            {item.stock_units != null && <span className="ml-2 tabular-nums">{item.stock_units} {view === "website" ?
+                "available" : isShopping(view) ? "shared with website" : "allocated"}</span>}
+            {item.issues.length > 0 && <p className="mt-1.5 leading-5 text-amber-900">{item.issues[0]}</p>}
+            {item.issues.length > 1 && <details className="mt-1 leading-5 text-amber-900">
+                <summary className="cursor-pointer font-medium text-indigo-700 hover:underline">
+                    {item.issues.length - 1} more {item.issues.length === 2 ? "check" : "checks"}
+                </summary>
+                {item.issues.slice(1).map(issue => <p key={issue}>{issue}</p>)}
+            </details>}
+            {item.status === "Draft" && item.issues.length === 0 &&
+                <p className="mt-1 font-medium text-green-800">Local checks passed</p>}
+            {item.status === "Draft" && item.checked_at && <p className="mt-1">Checked locally {timeLabel(item.checked_at)}</p>}
         </div>
         <Link {...target} id={id+"-edit"} aria-label={"Edit " + (item.sku || item.name)} className={linkStyle + " col-start-2 row-start-2 justify-self-end md:col-start-auto md:row-start-auto"}>
             <Pencil size={14} /> Edit
@@ -219,6 +239,7 @@ export default function AdminSalesChannels() {
     const focusKey = "sales-position-" + key;
     const query = new URLSearchParams();
     for (const name of ["from", "through", "page", "search"]) if (params.get(name)) query.set(name, params.get(name)!);
+    if (view === "website" && params.get("catalogue")) query.set("catalogue", params.get("catalogue")!);
     const apiQuery = new URLSearchParams(query);
     if (view === "google-shopping") apiQuery.set("attribution", "google_free");
     const path = "/admin/sales-channels/" + view + "?" + apiQuery;
@@ -298,6 +319,16 @@ export default function AdminSalesChannels() {
                         <div><h2 className="text-lg font-semibold text-[#10275c]">Products</h2>
                             <p className="mt-0.5 text-xs text-gray-600">{result.product_count} {result.product_count === 1 ? "product" : "products"} · {result.item_count} {result.item_count === 1 ? "item" : "items"} · {result.live_count} {view === "website" ? "on website" : "published by Midia"}</p>
                         </div>
+                        {view === "website" && result.catalogue_counts && <label className="flex w-full flex-wrap items-center gap-2 text-sm font-medium text-gray-700 sm:ml-auto sm:w-auto">
+                            Catalogue review
+                            <select className="min-w-0 max-w-full flex-1 rounded-md border border-gray-300 bg-white p-2 font-normal"
+                                value={query.get("catalogue") || ""} disabled={pending}
+                                onChange={event => update({ catalogue: event.target.value, page: "" })}>
+                                <option value="">All products · {result.catalogue_counts.review} need review</option>
+                                {Object.entries(catalogueFilters).map(([key, label]) =>
+                                    <option key={key} value={key}>{label} ({result.catalogue_counts![key as keyof typeof catalogueFilters]})</option>)}
+                            </select>
+                        </label>}
                         <form key={params.get("search") ?? ""} role="search" className="flex w-full gap-2 sm:w-auto"
                             onSubmit={event => {
                                 event.preventDefault();
@@ -315,7 +346,7 @@ export default function AdminSalesChannels() {
                         <div className="hidden grid-cols-[minmax(0,1fr)_6rem_minmax(9rem,25%)_4rem] gap-x-5 border-y bg-gray-50 px-6 py-2.5 text-xs font-semibold uppercase tracking-wide text-gray-500 md:grid">
                             <span>Product and size</span><span className="text-right">Price</span><span>Status</span><span className="text-right">Action</span>
                         </div>
-                        <ul className="divide-y divide-gray-100">{result.items.map(item => <ListingRow key={item.item_id || item.product_id} item={item} />)}</ul>
+                        <ul className="divide-y divide-gray-100">{result.items.map(item => <ListingRow key={item.item_id || item.product_id} item={item} view={view} />)}</ul>
                     </> : <div className="space-y-2 border-t border-gray-100 p-8 text-center">
                         <Store className="mx-auto text-gray-400" size={25} />
                         {params.has("search") || view === "website" || result.page > 1 ? <p>No matching items.</p> : <>

@@ -1,0 +1,170 @@
+import { channelNames, money } from "@/lib/adminChannels";
+import {
+    allocation, allocationTotal, estimateProfit, inputValue, marketplaces,
+    type Edit, type Marketplace, type PreparedItem,
+} from "@/lib/channelPreparation";
+
+type Count = string | number | null;
+export type Stock = { stock?: Count; safety_stock?: Count; held_stock?: number };
+type Props = {
+    item: PreparedItem;
+    edit: Edit;
+    update: (patch: Edit) => void;
+    stock: Stock;
+    tracking: boolean;
+    google: boolean;
+    prices: Partial<Record<Marketplace, number | null>>;
+};
+
+const field = "mt-1 block w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 disabled:bg-gray-100";
+const summary = "cursor-pointer py-2 text-sm font-medium text-[#10275c]";
+const grid = "grid gap-3 sm:grid-cols-2";
+
+export default function ChannelPreparation({ item, edit, update, stock, tracking, google, prices }: Props) {
+    const value = (key: keyof Edit) => inputValue(item, edit, key);
+    const selected = marketplaces.filter(market => prices[market] !== undefined);
+    // A saved local link is independent of a draft. Keep it accessible when
+    // the draft is removed, including while an unlink is pending.
+    const listings = marketplaces.filter(market => selected.includes(market)
+        || item.preparation?.[`${market}_match`] === "link" || value(`${market}_match`) === "link");
+    const total = allocationTotal(item, edit);
+    const counted = tracking && stock.stock != null && stock.stock !== "";
+    const safety = Number(stock.safety_stock || 0);
+    const held = stock.held_stock ?? 0;
+    const balance = counted && total != null ? Number(stock.stock) - safety - held - total : null;
+    const released = marketplaces.some(market => Number(item.preparation?.[`${market}_allocated`]) > 0 &&
+        allocation(item, edit, market) === 0);
+
+    function input(key: keyof Edit, label: string, maxLength = 128, disabled = false) {
+        const mode = key.endsWith("_allocated") || key === "gtin" ? "numeric" :
+            key.endsWith("_pence") || key.endsWith("_bps") ? "decimal" : "text";
+        return <label className="block min-w-0">
+            {label}
+            <input type="text" className={field} inputMode={mode} maxLength={maxLength} disabled={disabled}
+                value={value(key)} onChange={event => update({ [key]: event.target.value })} />
+        </label>;
+    }
+
+    function listing(market: Marketplace) {
+        const channel = `${market}-uk` as const;
+        const candidates = item.matches?.[channel] ?? [];
+        const decision = value(`${market}_match`) || "unreviewed";
+        const id = value(`${market}_listing_id`);
+        const stale = decision === "link" && !candidates.some(row => row.listing_id === id);
+        const removed = !selected.includes(market);
+        const wasLinked = item.preparation?.[`${market}_match`] === "link";
+        function choose(choice: string) {
+            const link = choice.startsWith("link:");
+            update({
+                [`${market}_match`]: link ? "link" : choice,
+                [`${market}_listing_id`]: link ? choice.slice(5) : "",
+                ...(choice === "external" ? { [`${market}_allocated`]: "0" } : {}),
+            });
+        }
+        return <div key={market} className="min-w-0 space-y-2">
+            {!removed && input(`${market}_category`, channelNames[channel] + " category", 255)}
+            <label className="block">
+                {channelNames[channel]} listing decision
+                <select className={field} value={decision === "link" ? "link:" + id : decision}
+                    onChange={event => choose(event.target.value)}>
+                    <option value="unreviewed">{wasLinked ? "Unlink locally and review later" : "Review later"}</option>
+                    <option value="new" disabled={removed || Boolean(candidates.length)}>Prepare a new listing</option>
+                    <option value="external">Manage in seller portal</option>
+                    {stale && <option disabled value={"link:" + id}>Review missing listing {id}</option>}
+                    {candidates.map(row => <option key={row.listing_id} disabled={row.conflict} value={"link:" + row.listing_id}>
+                        {row.conflict ? "GTIN conflict" : "Link"} {row.listing_id} · {row.sku} · {row.title}
+                    </option>)}
+                </select>
+            </label>
+            {removed && decision === "link" && <p>This link stays on file without a draft. Choose review later to remove it.</p>}
+            {wasLinked && decision !== "link" && <p className="font-medium text-amber-800">Saving removes the local link only.</p>}
+            {decision === "external" && <p>Managed separately. No stock allocated here.</p>}
+            {stale && <p className="text-amber-800">Choose another listing or review later.</p>}
+            {candidates.length ? <>
+                <p>Review these offline suggestions before linking. A possible match blocks a new listing.</p>
+                <ul className="space-y-1">
+                    {candidates.map(row => <li key={row.listing_id} className="rounded bg-white p-2 [overflow-wrap:anywhere]">
+                        <strong>{row.conflict ? "Check GTIN" : decision === "link" && id === row.listing_id
+                            ? edit[`${market}_match`] ? "Link on save" : "Linked locally"
+                            : "Suggested"} · {row.listing_id}</strong>
+                        <div>{row.sku} · {row.title}</div>
+                        {row.conflict && <p className="font-medium text-red-700">SKU matches but the GTIN differs. Verify the barcode before linking.</p>}
+                    </li>)}
+                </ul>
+            </> : <p>No local match. Check the seller portal for existing listings.</p>}
+        </div>;
+    }
+
+    return <div className="divide-y divide-gray-200 border-t border-gray-200 text-xs leading-5 text-gray-700">
+        <details className="pb-1">
+            <summary className={summary}>Marketplace details {listings.length > 0 && "and listing matches"}</summary>
+            <div className={grid}>
+                {input("brand", "Brand")}
+                {input("manufacturer", "Manufacturer")}
+                {input("gtin", "GTIN (barcode number)", 14)}
+                {input("mpn", "Manufacturer part number (MPN)")}
+                {input("gtin_exemption", "GTIN exemption reference", 255)}
+            </div>
+            <p className="my-2">Use verified details for this size. Leave unknown values blank.</p>
+            {listings.length > 0 && <>
+                <p className="mb-2 font-medium text-[#10275c]">Offline review only. Saving leaves seller accounts unchanged.</p>
+                <div className={grid}>{listings.map(listing)}</div>
+            </>}
+        </details>
+        {google && !selected.length && <p className="py-2">
+            {balance != null && balance >= 0 ? `Website and Google share ${balance} available units.`
+                : "Google shares website stock. Check Track Stock and the physical count in Stock details."}
+        </p>}
+        {selected.length > 0 && <>
+            <details>
+                <summary className={summary}>Stock allocation
+                    {balance != null && balance >= 0 && <span className="ml-2 text-xs font-normal">Website &amp; Google · {balance}</span>}
+                </summary>
+                <p className="mb-2">{counted
+                    ? `Physical count ${stock.stock} · Held ${held} · Safety stock ${safety}. Website and Google share the remaining units.`
+                    : "Enable Track Stock and confirm the physical count in Stock details before allocating units."}</p>
+                <div className={grid + " mb-2"}>
+                    {selected.map(market => <div key={market}>
+                        {input(`${market}_allocated`, channelNames[`${market}-uk`] + " units", 10,
+                            value(`${market}_match`) === "external" || (!counted && allocation(item, edit, market) === 0))}
+                    </div>)}
+                </div>
+                <p className="mb-2">Saving reserves units immediately. Removing a draft or choosing seller portal management releases its allocation.</p>
+            </details>
+            <details>
+                <summary className={summary}>Costs and estimated profit</summary>
+                <p className="mb-2">Enter costs per unit excluding VAT. Prices include 20% VAT. Fees use the full selling price.
+                    Margin uses sales excluding VAT. Enter 0 for a known zero cost.</p>
+                <div className="grid gap-3 sm:grid-cols-3">
+                    {input("unit_cost_pence", "Unit cost (£)")}
+                    {input("packaging_pence", "Packaging (£)")}
+                    {input("shipping_cost_pence", "Shipping cost (£)")}
+                </div>
+                <div className={grid + " my-3"}>
+                    {selected.map(market => {
+                        const name = channelNames[`${market}-uk`];
+                        const gross = prices[market];
+                        const estimate = estimateProfit(gross, market, item, edit);
+                        return <div key={market} className="min-w-0">
+                            {input(`${market}_fee_bps`, name + " fee (%)")}
+                            <div className="mt-2 rounded border border-gray-200 bg-white p-2 tabular-nums" aria-live="polite">
+                                {gross ? <strong>{name} · {money(gross)}</strong> : "Check the sale price."}
+                                {estimate ? <>
+                                    <p>Net sale {money(estimate.net)} · Fee {money(estimate.fee)}</p>
+                                    <p className={estimate.profit <= 0 ? "font-semibold text-red-700" : "font-semibold text-[#10275c]"}>
+                                        Estimated profit {money(estimate.profit)} · Margin {estimate.margin}%
+                                    </p>
+                                </> : <p>Enter all three costs and the fee to estimate profit.</p>}
+                            </div>
+                        </div>;
+                    })}
+                </div>
+            </details>
+        </>}
+        {released && <p className="py-1 font-medium text-amber-800">Saving will release previously allocated units for this size.</p>}
+        {total == null && <p role="alert" className="py-1 text-red-700">Enter whole, non-negative units for each allocation.</p>}
+        {balance != null && balance < 0 && <p role="alert" className="py-1 text-red-700">
+            Short by {-balance} units. Check the physical count, safety stock and allocations.
+        </p>}
+    </div>;
+}

@@ -3,6 +3,7 @@
 namespace App\Inventory;
 
 use App\Channels\ChannelDrafts;
+use App\Channels\ChannelPreparation;
 use App\Models\CatalogItem;
 use App\Models\Product;
 use App\Support\ProductVariantResolver;
@@ -21,9 +22,9 @@ class CatalogInventory
 {
     private const INPUTS = ['item_id', 'sku', 'safety_stock'];
 
-    public function __construct(private ProductCodes $codes, private ChannelDrafts $drafts) {}
+    public function __construct(private ProductCodes $codes, private ChannelDrafts $drafts, private ChannelPreparation $preparation) {}
 
-    public function adminPayload(Product $product): array
+    public function adminPayload(Product $product, ?array $prepared = null): array
     {
         $payload = $product->toArray();
         $payload['inventory_version'] = (int) $product->inventory_version;
@@ -35,7 +36,7 @@ class CatalogInventory
             }
         }
         $product->loadMissing('catalogItems.channelDrafts');
-        $payload['channel_items'] = $this->drafts->forEditor($product);
+        $payload['channel_items'] = $this->drafts->forEditor($product, $prepared);
         $items = $product->catalogItems->keyBy('id');
         $attributes = static function (array $row, CatalogItem $item): array {
             $row['item_id'] = $item->id;
@@ -74,11 +75,12 @@ class CatalogInventory
                     }
                 }
                 $changes = $fields['channel_changes'] ?? [];
-                if ($changes && (! $product->inventory_version || ! isset($fields['inventory_version']))) {
+                $preparation = $fields['preparation_changes'] ?? [];
+                if (($changes || $preparation) && (! $product->inventory_version || ! isset($fields['inventory_version']))) {
                     throw ValidationException::withMessages(['channel_changes' => 'Save and reopen a product with complete stock items before selecting channels.']);
                 }
                 $previouslyTracked = $product->track_stock;
-                $product->fill(Arr::except($fields, [...self::INPUTS, 'inventory_version', 'channel_changes']));
+                $product->fill(Arr::except($fields, [...self::INPUTS, 'inventory_version', 'channel_changes', 'preparation_changes']));
                 if ($product->isDirty('product_code') && ! $this->codes->available($product->product_code, $product->id, true)) {
                     throw ValidationException::withMessages(['product_code' => 'This code belongs to another product or a reserved SKU. Choose a different code.']);
                 }
@@ -103,6 +105,7 @@ class CatalogInventory
 
                 $this->synchronise($product, $fields, $actor, (bool) $previouslyTracked);
                 $this->drafts->save($product, $changes, $actor);
+                $this->preparation->save($product, $preparation, $changes, $actor);
 
                 return $product;
             }, 3);
@@ -130,6 +133,7 @@ class CatalogInventory
             if ($item->held || $item->allocated() || $this->hasOpenOrder($item)) {
                 throw new ConflictHttpException("Product #{$product->id} has a reservation, allocation or open order.");
             }
+            $this->preparation->assertUnlinked($item);
             $before = $item->balance();
             $item->sku = $mapping['to'];
             $item->record('product_code', 'product-code:'.$product->id.':'.($product->inventory_version + 1), $before, null);
@@ -217,6 +221,7 @@ class CatalogInventory
     {
         $rows = $this->rows($product, $fields);
         $existing = $product->catalogItems()->lockForUpdate()->get()->keyBy('id');
+        $patches = array_column($fields['preparation_changes'] ?? [], null, 'item_id');
         $version = (int) $product->inventory_version;
         $key = 'product:'.$product->id.':'.($version + 1);
         $variants = $product->variants;
@@ -259,6 +264,14 @@ class CatalogInventory
             $item->on_hand = $product->track_stock ? $row['stock'] : null;
             $item->safety_stock = $product->track_stock ? (int) ($row['safety_stock'] ?? $item->safety_stock) : 0;
             $identityChanged = $id && ($item->getOriginal('selection') != $selector || $item->isDirty('sku'));
+            if ($identityChanged) {
+                $this->preparation->assertUnlinked($item);
+            }
+            if (isset($patches[$id])) {
+                // Count, safety and allocations must be checked together, against
+                // the locked holds. A reduction can free stock in this same save.
+                $this->preparation->allocate($item, $patches[$id]);
+            }
             if ((! $product->track_stock || $identityChanged) && ($item->held || $item->allocated())) {
                 throw ValidationException::withMessages(['stock' => 'This item has reservations or allocations. Keep its SKU, options and tracking unchanged.']);
             }
@@ -328,6 +341,7 @@ class CatalogInventory
         if ($item->held || $item->allocated() || $item->on_hand > 0 || $this->hasOpenOrder($item)) {
             throw ValidationException::withMessages(['stock' => "Clear stock, open orders and outstanding reservations for {$item->sku} before removal."]);
         }
+        $this->preparation->assertUnlinked($item);
         $before = $item->balance();
         $item->retired_at = now();
         $item->record('retired', $key, $before, $actor);

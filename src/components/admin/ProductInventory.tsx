@@ -23,6 +23,7 @@ type Product = Item & {
 
 type Props = {
     product: Product;
+    allocations?: Record<string, number | null>;
     sizeStockVisible: boolean;
     search: string;
     editStock: (index: number) => void;
@@ -36,7 +37,7 @@ function label(row: Item, index: number) {
     return Object.values(row.attributes ?? {}).filter(Boolean).join(" · ") || row.value || `Item ${index + 1}`;
 }
 
-export default function ProductInventory({ product, sizeStockVisible, search, editStock, onChange }: Props) {
+export default function ProductInventory({ product, allocations = {}, sizeStockVisible, search, editStock, onChange }: Props) {
     const simple = !product.variants?.length;
     const rows = simple ? [product] : product.variants!;
     const [selection, setSelection] = useState<string>();
@@ -51,7 +52,7 @@ export default function ProductInventory({ product, sizeStockVisible, search, ed
             <summary className="cursor-pointer py-3 text-sm font-semibold text-[#10275c]">
                 Stock details
             </summary>
-            <p className="mb-3 text-xs text-gray-600">Available stock excludes safety stock and reserved units.</p>
+            <p className="mb-3 text-xs text-gray-600">Website and Google share available stock after safety stock, holds and marketplace allocations.</p>
             {usePicker && (
                 <label className="mb-3 block text-xs text-gray-600">
                     Inventory item
@@ -70,8 +71,9 @@ export default function ProductInventory({ product, sizeStockVisible, search, ed
                 const name = simple ? "Product" : label(row, index);
                 const update = (patch: Parameters<Props["onChange"]>[1]) => onChange(simple ? null : index, patch);
                 const count = number(simple ? product.stock_quantity : row.stock);
-                const reserved = (row.held_stock ?? 0) + (row.allocated_stock ?? 0);
-                const available = count == null ? null : count - (number(row.safety_stock) ?? 0) - reserved;
+                const allocated = allocations[row.item_id] === undefined ? (row.allocated_stock ?? 0) : allocations[row.item_id];
+                const reserved = (row.held_stock ?? 0) + allocated;
+                const available = count == null || allocated == null ? null : count - (number(row.safety_stock) ?? 0) - reserved;
                 const existingInput = !simple && (product.variant_mode === "combination" ||
                     (sizeStockVisible && row.option?.toLowerCase() === "size"));
                 return (
@@ -93,9 +95,10 @@ export default function ProductInventory({ product, sizeStockVisible, search, ed
                             <div className="text-xs leading-5 text-gray-600 md:min-w-40" aria-live="polite">
                                 {existingInput && <button type="button" onClick={() => editStock(index)}
                                     className="mr-2 text-[#10275c] underline underline-offset-2" aria-label={`Edit stock for ${name}`}>Stock {count ?? "–"}</button>}
-                                <span className="inline-block">Reserved {reserved}</span>
+                                <span className="inline-block">Reserved {allocated == null ? "–" : reserved}</span>
                                 <div className={available == null || available < 0 ? "text-amber-800" : "font-semibold text-[#10275c]"}>
-                                    {available == null ? "Enter a stock count" : available < 0 ? "Check stock and reserves" : `Available ${available}`}
+                                    {allocated == null ? "Check marketplace allocations" : available == null ? "Enter a stock count"
+                                        : available < 0 ? "Check stock and reserves" : `Available ${available}`}
                                 </div>
                             </div>
                         </div>

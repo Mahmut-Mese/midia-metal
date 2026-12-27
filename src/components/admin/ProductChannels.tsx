@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { channelNames, destinations, money, type Destination } from "@/lib/adminChannels";
+import { allocation, hundredths, marketplaces, type Edit, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
+import ChannelPreparation, { type Stock } from "./ChannelPreparation";
 import type { QuantityPriceTierDraft } from "./QuantityPricingEditor";
 
 type Draft = { channel: Destination; price_override_pence: number | null };
-type Item = {
-    item_id: string; sku: string; size: string; website_price_pence: number;
+type Item = PreparedItem & {
+    size: string; website_price_pence: number;
     issues: string[]; drafts: Draft[];
 };
-type Product = {
+type Product = Stock & {
     id?: number; active?: boolean; price_on_request?: boolean; channel_items?: Item[]; price?: string;
     inventory_review?: string;
-    variants?: { item_id?: string; price?: string }[]; quantity_price_tiers?: QuantityPriceTierDraft[];
+    track_stock?: boolean; stock_quantity?: Stock["stock"];
+    variants?: (Stock & { item_id?: string; price?: string })[]; quantity_price_tiers?: QuantityPriceTierDraft[];
 };
 type Change = { item_id: string; channel: Destination; selected: boolean; price: string };
 export type Changes = Record<string, Change>;
@@ -31,8 +34,8 @@ export function ProductDraftSummary({ product }: { product: Product }) {
 export function channelChanges(changes: Changes) {
     return Object.values(changes).map(({ item_id, channel, selected, price }) => {
         if (!selected || googleLabel(channel)) return { item_id, channel, selected };
-        const pence = Math.round(Number(price) * 100);
-        if (price && (!/^\d+(?:\.\d{1,2})?$/.test(price) || pence <= 0 || pence > 99999999)) {
+        const pence = hundredths(price);
+        if (price && !pence) {
             throw new Error("Enter a positive marketplace price with up to two decimal places, or leave it blank.");
         }
         return { item_id, channel, selected, price_override_pence: price ? pence : null };
@@ -41,9 +44,10 @@ export function channelChanges(changes: Changes) {
 
 type Props = {
     product: Product; focusItem?: string; changes: Changes; onChange: (changes: Changes) => void;
+    preparationEdits?: PreparationEdits; onPrepare?: (edits: PreparationEdits) => void;
 };
 
-export default function ProductChannels({ product, focusItem, changes, onChange }: Props) {
+export default function ProductChannels({ product, focusItem, changes, onChange, preparationEdits = {}, onPrepare }: Props) {
     const items = product.channel_items ?? [];
     const [selection, setSelection] = useState(focusItem);
     const item = items.find(row => row.item_id === selection) ?? items[0];
@@ -76,6 +80,16 @@ export default function ProductChannels({ product, focusItem, changes, onChange 
     const variant = product.variants?.find(row => row.item_id === item?.item_id);
     const amount = Number(String(tier?.price ?? (variant?.price || product.price || "")).replace(/[£,]/g, ""));
     const price = Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) : item?.website_price_pence;
+    const edit = preparationEdits[item?.item_id] ?? {};
+    const prepare = (patch: Edit) => onPrepare?.({ ...preparationEdits, [item.item_id]: { ...edit, ...patch } });
+    const selected = blocked ? [] : destinations.filter(channel => draft(item, channel).selected);
+    const needsReview = selected.filter(channel => (item.readiness?.[channel] ?? item.issues).length).length;
+    const prices = Object.fromEntries(marketplaces.flatMap(market => {
+        const channel = `${market}-uk` as const;
+        if (!selected.includes(channel)) return [];
+        const override = draft(item, channel).price;
+        return [[market, override ? hundredths(override) : price]];
+    }));
 
     return (
         <section ref={section} aria-labelledby="product-channels-title"
@@ -104,7 +118,12 @@ export default function ProductChannels({ product, focusItem, changes, onChange 
                     const label = googleLabel(channel);
                     const name = channelNames[channel];
                     const update = (patch: Partial<Change>) => {
-                        if (current && !blocked) onChange({ ...changes, [current.item_id + channel]: { ...current, ...patch } });
+                        if (!current || blocked) return;
+                        if (patch.selected === false && (channel === "amazon-uk" || channel === "ebay-uk")) {
+                            const market = channel === "amazon-uk" ? "amazon" : "ebay";
+                            if (allocation(item, edit, market) !== 0) prepare({ [`${market}_allocated`]: "0" });
+                        }
+                        onChange({ ...changes, [current.item_id + channel]: { ...current, ...patch } });
                     };
                     return <div key={channel} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-gray-200 py-2">
                         <label className={"flex items-center gap-2 text-sm font-medium " +
@@ -129,11 +148,27 @@ export default function ProductChannels({ product, focusItem, changes, onChange 
                 Save Product creates drafts only. No ads will run or spend money.
                 {" "}Blank marketplace prices use the website price of {money(price)}.
             </p>}
-            {!blocked && destinations.some(channel => draft(item, channel).selected) &&
-                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
-                    <strong>Before publishing</strong>
-                    <p>{item.issues.join(" ")} Connect the account and verify the listing, identifiers and delivery settings.</p>
-                </div>}
+            {!blocked && onPrepare && item.preparation && <ChannelPreparation key={item.item_id}
+                item={item} edit={edit} update={prepare} prices={prices} tracking={Boolean(product.track_stock)}
+                google={selected.some(googleLabel)}
+                stock={variant ?? (product.variants?.length ? {} : { ...product, stock: product.stock_quantity })} />}
+            {selected.length > 0 &&
+                <details className="rounded-md border border-gray-200 bg-white px-3 py-2 text-xs leading-5 text-gray-700">
+                    <summary className="cursor-pointer font-semibold text-[#10275c]">Readiness · Last saved
+                        <span className="ml-2 font-normal">{needsReview
+                            ? `${needsReview} of ${selected.length} to review` : "Local checks passed"}</span>
+                    </summary>
+                    {selected.map(channel => {
+                        const issues = item.readiness?.[channel] ?? item.issues;
+                        return <div key={channel} className="mt-2">
+                            <strong>{channelNames[channel]}</strong>
+                            {issues.length ? <ul className="list-disc pl-4 text-amber-900">
+                                {issues.map(issue => <li key={issue}>{issue}</li>)}
+                            </ul> : <span> · Local checks passed</span>}
+                        </div>;
+                    })}
+                    <p className="mt-2">Save and reopen for updated checks. Account, listing and delivery approval are still required.</p>
+                </details>}
         </section>
     );
 }

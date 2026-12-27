@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Channels\ChannelPreparation;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\SaveProductRequest;
 use App\Inventory\CatalogInventory;
@@ -26,7 +27,7 @@ class ProductController extends Controller
             ->header('Cache-Control', 'private, no-store');
     }
 
-    public function index(Request $request)
+    public function index(Request $request, ChannelPreparation $preparation)
     {
         $query = Product::with(['category', 'catalogItems.channelDrafts']);
         $perPage = max(1, min((int) $request->integer('per_page', 15), 500));
@@ -43,8 +44,10 @@ class ProductController extends Controller
             $query->where('active', $request->active);
         }
 
-        return response()->json($query->orderBy('order')->orderBy('created_at', 'desc')->paginate($perPage)
-            ->through($this->inventory->adminPayload(...)));
+        $page = $query->orderBy('order')->orderBy('created_at', 'desc')->paginate($perPage);
+        $prepared = $preparation->forItems($page->getCollection()->flatMap(fn ($product) => $product->catalogItems));
+
+        return response()->json($page->through(fn ($product) => $this->inventory->adminPayload($product, $prepared)));
     }
 
     public function store(SaveProductRequest $request)

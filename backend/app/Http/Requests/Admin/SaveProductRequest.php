@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Requests\Admin;
 
 use App\Channels\ChannelDrafts;
+use App\Channels\ChannelPreparation;
 use App\Inventory\ProductCodes;
 use App\Models\Product;
 use Illuminate\Foundation\Http\FormRequest;
@@ -111,6 +112,31 @@ class SaveProductRequest extends FormRequest
             'channel_changes.*.channel' => ['required', Rule::in(ChannelDrafts::DESTINATIONS)],
             'channel_changes.*.selected' => 'required|boolean',
             'channel_changes.*.price_override_pence' => 'nullable|integer|min:1|max:99999999',
+            'preparation_changes' => $product ? 'sometimes|array|list|max:600' : 'prohibited',
+            'preparation_changes.*' => 'required|array:item_id,amazon_allocated,ebay_allocated,'.implode(',', ChannelPreparation::FIELDS),
+            'preparation_changes.*.item_id' => 'required|uuid|distinct',
+            'preparation_changes.*.brand' => 'nullable|string|max:128',
+            'preparation_changes.*.manufacturer' => 'nullable|string|max:128',
+            'preparation_changes.*.mpn' => 'nullable|string|max:128',
+            'preparation_changes.*.gtin' => ['bail', 'nullable', 'string', function ($attribute, $value, $fail) {
+                if (! ChannelPreparation::validGtin($value)) {
+                    $fail('Enter a valid 8, 12, 13 or 14 digit GTIN including its check digit.');
+                }
+            }],
+            'preparation_changes.*.gtin_exemption' => 'nullable|string|max:255',
+            'preparation_changes.*.amazon_category' => 'nullable|string|max:255',
+            'preparation_changes.*.ebay_category' => 'nullable|string|max:255',
+            'preparation_changes.*.unit_cost_pence' => 'nullable|integer|min:0|max:99999999',
+            'preparation_changes.*.packaging_pence' => 'nullable|integer|min:0|max:99999999',
+            'preparation_changes.*.shipping_cost_pence' => 'nullable|integer|min:0|max:99999999',
+            'preparation_changes.*.amazon_fee_bps' => 'nullable|integer|min:0|max:10000',
+            'preparation_changes.*.ebay_fee_bps' => 'nullable|integer|min:0|max:10000',
+            'preparation_changes.*.amazon_allocated' => 'sometimes|required|integer|min:0|max:2147483647',
+            'preparation_changes.*.ebay_allocated' => 'sometimes|required|integer|min:0|max:2147483647',
+            'preparation_changes.*.amazon_match' => 'sometimes|required|string|in:unreviewed,new,external,link',
+            'preparation_changes.*.ebay_match' => 'sometimes|required|string|in:unreviewed,new,external,link',
+            'preparation_changes.*.amazon_listing_id' => 'nullable|string|max:128',
+            'preparation_changes.*.ebay_listing_id' => 'nullable|string|max:128',
             'stock_quantity' => ($requireCount ? 'required' : 'nullable').'|integer|min:0|max:2147483647',
             'sku' => 'nullable|string|max:40',
             'item_id' => 'nullable|uuid',

@@ -14,8 +14,10 @@ import VariantColumnManager from "@/components/admin/VariantColumnManager";
 import DimensionInput from "@/components/admin/DimensionInput";
 import ProductCodeField from "@/components/admin/ProductCodeField";
 import ProductChannels, { channelChanges, ProductDraftSummary, type Changes } from "@/components/admin/ProductChannels";
+import { allocationTotal, preparationChanges, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
 import { safeId, type AdminRoute } from "@/lib/adminChannels";
 import ProductInventory from "@/components/admin/ProductInventory";
+import RepeatedOptions, { repeatedRowCount } from "@/components/admin/RepeatedOptions";
 import QuantityPricingEditor, { quantityPriceTiersForStorage, toQuantityPriceTierDrafts, validateQuantityPriceTiers } from "@/components/admin/QuantityPricingEditor";
 import { DIMENSION_UNITS, DIMENSION_FIELD_LABELS, getDimensionUnit, dimensionColumnLabel } from "@/lib/dimensions";
 import { SortableTableHeader, sortRows, useTableSort } from "@/components/admin/SortableTableHeader";
@@ -107,6 +109,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     const editId = route?.params.get("edit");
     const focusItem = route?.params.get("item");
     const [draftChanges, setDraftChanges] = useState<Changes>({});
+    const [preparationEdits, setPreparationEdits] = useState<PreparationEdits>({});
     const settings = useSiteSettings();
     const [products, setProducts] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
@@ -114,6 +117,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
 
     const [isEditing, setIsEditing] = useState(false);
     const [currentProduct, setCurrentProduct] = useState<any>(null);
+    const originalRepeats = useRef(0);
     const [specificationRows, setSpecificationRows] = useState<SpecificationRow[]>([]);
     const [newSpecification, setNewSpecification] = useState({ name: "", value: "" });
     const [specificationError, setSpecificationError] = useState("");
@@ -191,7 +195,10 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     };
 
     const openEdit = (product: any = null) => {
+        originalRepeats.current = product?.inventory_review && !product.inventory_version && !product.track_stock
+            && !product.channel_items?.length ? repeatedRowCount(product.variants) : 0;
         setDraftChanges({});
+        setPreparationEdits({});
         const prod = product ? (() => {
             const rawVariantMode = getVariantModeForProduct(product);
             const combinationOptions = normalizeVariantOptionList(product.variant_options);
@@ -387,6 +394,9 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
             finalProduct.tags = tagsInput.split(",").map((tag) => tag.trim()).filter(Boolean);
             finalProduct.product_code = String(finalProduct.product_code ?? "").trim().toUpperCase();
             delete finalProduct.sku;
+            if (Object.keys(preparationEdits).length) {
+                finalProduct.preparation_changes = preparationChanges(finalProduct.channel_items, preparationEdits);
+            }
             delete finalProduct.channel_items;
             if (Object.keys(draftChanges).length) finalProduct.channel_changes = channelChanges(draftChanges);
 
@@ -1599,6 +1609,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                         value={currentProduct.product_code || ""}
                                         onChange={product_code => setCurrentProduct({ ...currentProduct, product_code })} />
                                     <ProductChannels product={currentProduct} focusItem={focusItem ?? undefined}
+                                        preparationEdits={preparationEdits} onPrepare={setPreparationEdits}
                                         changes={draftChanges} onChange={setDraftChanges} />
                                     <div className="col-span-2">
                                         <label className="inline-flex items-center">
@@ -1887,12 +1898,17 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                         </label>
                                     </div>
                                     {currentProduct.inventory_review && !currentProduct.price_on_request && (
-                                        <p className="col-span-2 rounded-md bg-amber-50 p-3 text-sm text-amber-900" role="status">
-                                            {currentProduct.inventory_review}
-                                        </p>
+                                        <RepeatedOptions review={currentProduct.inventory_review}
+                                            rows={currentProduct.variants} originalCount={originalRepeats.current}
+                                            keepOne={() => setCurrentProduct((prev: typeof currentProduct) => ({
+                                                ...prev, variants: prev.variants.slice(0, 1),
+                                            }))} />
                                     )}
                                     {currentProduct.track_stock && !currentProduct.price_on_request && (currentProduct.variants?.length > 0 || currentProduct.item_id) && (
                                         <ProductInventory product={currentProduct} search={searchTerm} editStock={editStock}
+                                            allocations={Object.fromEntries((currentProduct.channel_items ?? [])
+                                                .filter((item: PreparedItem) => item.preparation && preparationEdits[item.item_id])
+                                                .map((item: PreparedItem) => [item.item_id, allocationTotal(item, preparationEdits[item.item_id])]))}
                                             sizeStockVisible={visibleSizeColumns.some(column => column.key === "stock")}
                                             onChange={(index, fields) => setCurrentProduct((prev: typeof currentProduct) =>
                                                 index === null ? { ...prev, ...fields } : {
