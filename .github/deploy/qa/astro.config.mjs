@@ -26,6 +26,9 @@ export default defineConfig({
     {
       name: 'qa-public-pages-render-at-request-time',
       hooks: {
+        'astro:config:setup': ({ injectScript }) => {
+          injectScript('head-inline', 'console.log("[Midia Metal QA] Mobile test loaded");');
+        },
         'astro:build:done': async ({ dir }) => {
           const file = new URL('robots.txt', dir);
           const rules = await readFile(file, 'utf8');
