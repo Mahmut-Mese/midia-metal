@@ -156,6 +156,16 @@ it under that build's `frontend/`. Verify shared links and schema compatibility
 before activating any recovered build. Failed or interrupted attempts are
 diagnostic copies only.
 
+On a failed release, look for **QA deployment failed** in the GitHub Actions
+annotations. The runner reports the step and a recognized failure category
+without copying raw SSH output. A generic refusal means the server did not
+supply a more specific reason. For a failed deploy job, use its numeric job ID
+to read the annotation with GitHub CLI from the repository root.
+
+```sh
+gh api "repos/{owner}/{repo}/check-runs/JOB_ID/annotations" --jq '.[] | select(.title == "QA deployment failed") | .message'
+```
+
 Inspect the GitHub run, its browser diagnostics, and the private deployment
 outcome to identify the failing stage. Set `QA_DEPLOY_ENABLED=false` to stop new
 deployment jobs while investigating. Prefer reverting the source change and

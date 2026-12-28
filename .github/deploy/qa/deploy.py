@@ -1,6 +1,6 @@
 """GitHub runner client: the dedicated key can upload/deploy only QA releases."""
 
-import hashlib
+from contextlib import contextmanager
 import importlib.util
 import json
 import os
@@ -10,6 +10,73 @@ import sys
 import tempfile
 
 from target import validate_run, validate_target
+
+
+# The remote controller prints a stage before the SSH gate's generic refusal.
+# Only constants from this file may be included in an Actions annotation.
+REMOTE_STAGES = (
+    "verify_archive", "stage_release", "install_runtime", "verify_backend",
+    "discover_backend_packages", "review_migrations", "validate_bootstrap_credentials",
+    "backup_database", "migrate_database", "bootstrap_database", "cache_backend",
+    "activate_release", "restart_runtime", "verify_http", "complete",
+)
+SSH_ERRORS = (
+    ("remote host identification has changed", "SSH host key changed"),
+    ("host key verification failed", "SSH host key verification failed"),
+    ("error in libcrypto", "SSH could not load the private key"),
+    ("invalid format", "SSH key or host entry has an invalid format"),
+    ("permission denied (", "SSH authentication was denied"),
+    ("connection timed out", "SSH connection timed out"),
+    ("operation timed out", "SSH connection timed out"),
+    ("connection refused", "SSH connection refused"),
+    ("connection reset", "SSH connection reset"),
+    ("connection closed", "SSH connection closed"),
+    ("kex_exchange_identification", "SSH key exchange failed"),
+    ("broken pipe", "SSH connection interrupted"),
+    ("network is unreachable", "SSH network unreachable"),
+    ("no route to host", "No route to the SSH host"),
+    ("disk quota exceeded", "Storage quota exceeded"),
+    ("no space left on device", "Storage is full"),
+    ("qa deployment preflight failed", "Server preflight failed"),
+    ("qa command refused.", "The QA server refused the command"),
+)
+
+
+class ReleaseMismatch(ValueError):
+    """The server did not confirm this exact release and commit."""
+
+
+def failure_reason(error):
+    if isinstance(error, ReleaseMismatch):
+        return "Active release or commit mismatch"
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "Operation timed out"
+    if isinstance(error, subprocess.CalledProcessError):
+        # Never interpolate command arguments, stderr or exception text.
+        diagnostic = (error.stderr or b"").decode("utf-8", errors="replace").lower()
+        for stage in REMOTE_STAGES:
+            if f"qa deployment failed during {stage}:" in diagnostic:
+                return f"Server failed during {stage}. Check the private QA deployment record"
+        for pattern, reason in SSH_ERRORS:
+            if pattern in diagnostic:
+                return reason
+        if error.returncode == 255:
+            return "SSH failed before it could confirm completion (exit 255)"
+        return f"Remote command exited with code {error.returncode}"
+    if isinstance(error, OSError):
+        return "Runner file or process operation failed"
+    if isinstance(error, json.JSONDecodeError):
+        return "Invalid JSON"
+    return "Check the inputs for this step"
+
+
+@contextmanager
+def deployment_step(label):
+    try:
+        yield
+    except Exception as error:
+        print(f"::error title=QA deployment failed::{label} - {failure_reason(error)}", flush=True)
+        raise SystemExit(1) from None
 
 
 def require(name):
@@ -25,20 +92,26 @@ def write_private(path, value):
         destination.write(value.rstrip() + "\n")
 
 
-def main():
-    if len(sys.argv) != 2:
-        raise ValueError("Expected one QA release archive")
-    release = validate_run(require("GITHUB_REPOSITORY"), require("GITHUB_REF"),
-                           require("GITHUB_EVENT_NAME"), require("GITHUB_SHA"),
-                           require("GITHUB_RUN_ID"), require("GITHUB_RUN_ATTEMPT"))
-    target = validate_target(json.loads(require("QA_DEPLOY_TARGET")))
-    commit = require("GITHUB_SHA")
-    archive = Path(sys.argv[1]).resolve(strict=True)
+def verify_release(archive, commit):
     spec = importlib.util.spec_from_file_location("qa_verify_package", Path(__file__).with_name("verify-package.py"))
     verifier = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(verifier)
     verifier.verify_archive(archive, commit, checksum_path=Path(str(archive) + ".sha256"))
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    return verifier.sha256_file(archive)
+
+
+def main():
+    with deployment_step("Validate QA run and target"):
+        if len(sys.argv) != 2:
+            raise ValueError("Expected one QA release archive")
+        release = validate_run(require("GITHUB_REPOSITORY"), require("GITHUB_REF"),
+                               require("GITHUB_EVENT_NAME"), require("GITHUB_SHA"),
+                               require("GITHUB_RUN_ID"), require("GITHUB_RUN_ATTEMPT"))
+        target = validate_target(json.loads(require("QA_DEPLOY_TARGET")))
+        commit = require("GITHUB_SHA")
+    with deployment_step("Verify downloaded QA archive"):
+        archive = Path(sys.argv[1]).resolve(strict=True)
+        digest = verify_release(archive, commit)
     # Keep account metadata out of Actions logs, as well as credential values.
     for value in (target["ssh"]["host"], target["ssh"]["user"], target["root"],
                   target["database"]["name"], target["database"]["user"]):
@@ -46,8 +119,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="midia-qa-ssh-") as temporary:
         key = Path(temporary) / "deploy-key"
         known = Path(temporary) / "known_hosts"
-        write_private(key, require("QA_SSH_PRIVATE_KEY"))
-        write_private(known, require("QA_SSH_KNOWN_HOSTS"))
+        with deployment_step("Prepare QA SSH credentials"):
+            write_private(key, require("QA_SSH_PRIVATE_KEY"))
+            write_private(known, require("QA_SSH_KNOWN_HOSTS"))
         ssh = ["ssh", "-i", str(key), "-p", str(target["ssh"]["port"]),
                "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
                "-o", "UserKnownHostsFile=" + str(known), "-o", "GlobalKnownHostsFile=/dev/null",
@@ -55,16 +129,18 @@ def main():
                target["ssh"]["user"] + "@" + target["ssh"]["host"]]
         child_env = {key: value for key, value in os.environ.items()
                      if key not in {"SSH_AUTH_SOCK", "QA_SSH_PRIVATE_KEY", "QA_SSH_KNOWN_HOSTS", "QA_DEPLOY_TARGET"}}
-        with archive.open("rb") as source:
+        with deployment_step("Upload QA archive"), archive.open("rb") as source:
             subprocess.run(ssh + [f"qa-upload {release} {commit} {digest}"],
-                           stdin=source, env=child_env, check=True, timeout=300)
-        subprocess.run(ssh + [f"qa-deploy {release} {commit} {digest}"],
-                       env=child_env, check=True, timeout=900)
-        result = subprocess.run(ssh + ["qa-status"], env=child_env, check=True,
-                                capture_output=True, text=True, timeout=30)
-        status = json.loads(result.stdout)
-        if status.get("release") != release or status.get("commit") != commit:
-            raise ValueError("The server did not confirm the expected active QA release")
+                           stdin=source, env=child_env, check=True, capture_output=True, timeout=300)
+        with deployment_step("Deploy QA release"):
+            subprocess.run(ssh + [f"qa-deploy {release} {commit} {digest}"],
+                           env=child_env, check=True, capture_output=True, timeout=900)
+        with deployment_step("Confirm active QA release"):
+            result = subprocess.run(ssh + ["qa-status"], env=child_env, check=True,
+                                    capture_output=True, timeout=30)
+            status = json.loads(result.stdout)
+            if not isinstance(status, dict) or status.get("release") != release or status.get("commit") != commit:
+                raise ReleaseMismatch()
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as destination:
@@ -74,9 +150,5 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
+    with deployment_step("QA runner setup or reporting"):
         main()
-    except (ValueError, OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
-        # No credential values or remote command arguments are included in errors.
-        print(f"QA deployment stopped: {type(error).__name__}. See the preceding QA check output.", file=sys.stderr)
-        raise SystemExit(1)
