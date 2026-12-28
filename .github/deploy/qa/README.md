@@ -14,7 +14,8 @@ are independent. This branch starts from Irfan's `content` commit
 5. Build the QA frontend once, validate SSR/admin assets, and package the clean
    source commit with locked production Composer dependencies and a SHA-256
    inventory. Retain the verified artifact for 14 days.
-6. Upload that same archive over pinned SSH, verify it again, and prepare a new
+6. Check the restricted SSH gate with `qa-status` before sending any archive.
+   Upload that same archive over pinned SSH, verify it again, and prepare a new
    release. Install locked production Node dependencies on the server and check
    the native image runtime. Verify the actual database and authenticated user.
 7. Back up only the dedicated QA database, validate the compressed backup, apply
@@ -99,6 +100,19 @@ commands. Other keys are preserved. Initial provisioning and later trusted
 controller/routing updates require an owner maintenance connection. Merely
 pushing updated controller files does not replace installed trusted control
 files.
+
+If **Check QA SSH gate** reports that `qa-status` was not found, stop and
+verify the dedicated public key against its owner-held fingerprint. The three
+QA commands are messages handled by the forced command. They are never
+installed as shell executables. From the owner's maintenance account, check
+for duplicate or unrestricted entries for that key, the absolute Python 3
+path, and the trusted gate under the QA site's private `.midia-qa/control/`.
+Restore only the verified QA key's restricted binding, preserving all unrelated
+keys and any additional restrictions. If the key had unintended shell access,
+revoke and replace it with a dedicated restricted key and update the GitHub
+`qa` environment secret before retrying. Never use a general maintenance key
+for deployments. A valid gate returns the current release and commit, or an
+explicit uninitialized state on first use.
 
 Hostinger can retain an old Node process after a deployment
 ([hosting guidance](https://www.hostinger.com/support/how-to-fix-changes-not-showing-after-a-node-js-deployment-at-hostinger/)).

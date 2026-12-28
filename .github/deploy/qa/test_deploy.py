@@ -15,6 +15,10 @@ from test_target import FAKE_DIGEST, FAKE_TARGET
 
 COMMIT = "a" * 40
 SECRET = "private-fixture-value"
+EMPTY = subprocess.CompletedProcess([], 0, b'{"status":"uninitialized","release":null,"commit":null}')
+ACTIVE = subprocess.CompletedProcess([], 0, json.dumps({
+    "status": "ok", "release": "qa-aaaaaaaaaaaa-123-1", "commit": COMMIT,
+}).encode())
 
 
 class DeploymentAnnotationTests(unittest.TestCase):
@@ -54,42 +58,70 @@ class DeploymentAnnotationTests(unittest.TestCase):
 
     def test_upload_hides_command_and_untrusted_output(self):
         diagnostic = f"{SECRET}@192.0.2.1: Permission denied (publickey).\n::error::{SECRET}".encode()
-        self.ssh.side_effect = subprocess.CalledProcessError(255, [SECRET], stderr=diagnostic)
+        self.ssh.side_effect = [ACTIVE, subprocess.CalledProcessError(255, [SECRET], stderr=diagnostic)]
         self.assert_failure("Upload QA archive - SSH authentication was denied")
-        self.ssh.assert_called_once()
+        self.assertEqual(self.ssh.call_count, 2)
 
     def test_connect_timeout_does_not_disclose_the_host(self):
         diagnostic = b"ssh: connect to host 192.0.2.1 port 65002: Connection timed out"
         self.ssh.side_effect = subprocess.CalledProcessError(255, [SECRET], stderr=diagnostic)
-        self.assert_failure("Upload QA archive - SSH connection timed out")
+        self.assert_failure("Check QA SSH gate - SSH connection timed out")
 
     def test_remote_stage_takes_priority_over_generic_refusal(self):
         diagnostic = f"QA deployment failed during review_migrations: {SECRET}\nQA command refused.".encode()
-        self.ssh.side_effect = [None, subprocess.CalledProcessError(1, [SECRET], stderr=diagnostic)]
+        self.ssh.side_effect = [ACTIVE, None, subprocess.CalledProcessError(1, [SECRET], stderr=diagnostic)]
         self.assert_failure("Deploy QA release - Server failed during review_migrations. "
                             "Check the private QA deployment record")
 
     def test_unrecognized_message_and_stage_stay_private(self):
         diagnostic = f"QA deployment failed during {SECRET}: {SECRET}".encode() + b"\\xff"
-        self.ssh.side_effect = [None, subprocess.CalledProcessError(1, [SECRET], stderr=diagnostic)]
+        self.ssh.side_effect = [ACTIVE, None, subprocess.CalledProcessError(1, [SECRET], stderr=diagnostic)]
         self.assert_failure("Deploy QA release - Remote command exited with code 1")
 
     def test_status_timeout_hides_ssh_arguments(self):
-        self.ssh.side_effect = [None, None, subprocess.TimeoutExpired([SECRET], 30)]
+        self.ssh.side_effect = [ACTIVE, None, None, subprocess.TimeoutExpired([SECRET], 30)]
         self.assert_failure("Confirm active QA release - Operation timed out")
 
     def test_wrong_active_release_is_still_a_failure(self):
-        response = json.dumps({"release": SECRET, "commit": COMMIT}).encode()
-        self.ssh.side_effect = [None, None, subprocess.CompletedProcess([], 0, response)]
+        self.ssh.side_effect = [ACTIVE, None, None, EMPTY]
         self.assert_failure("Confirm active QA release - Active release or commit mismatch")
 
+    def test_missing_gate_command_never_sends_archive(self):
+        diagnostic = f"bash: line 1: qa-status: command not found\n::error::{SECRET}".encode()
+        self.ssh.side_effect = subprocess.CalledProcessError(127, [SECRET], stderr=diagnostic)
+        self.assert_failure("Check QA SSH gate - qa-status not found. Check the dedicated key "
+                            "and its forced command in authorized_keys")
+        self.ssh.assert_called_once()
+        self.assertEqual(self.ssh.call_args.args[0][-1], "qa-status")
+        self.assertEqual(self.ssh.call_args.kwargs["stdin"], subprocess.DEVNULL)
+
+    def test_missing_interpreter_does_not_disclose_path(self):
+        diagnostic = f"/home/{SECRET}/python3: No such file or directory".encode()
+        self.ssh.side_effect = subprocess.CalledProcessError(127, [SECRET], stderr=diagnostic)
+        self.assert_failure("Check QA SSH gate - Server could not start the QA gate interpreter. "
+                            "Check the Python path")
+        self.ssh.assert_called_once()
+
+    def test_unexpected_success_response_stops_before_upload(self):
+        self.ssh.return_value = subprocess.CompletedProcess([], 0, b'{"status":"ok"}')
+        self.assert_failure("Check QA SSH gate - Unexpected qa-status response. "
+                            "Check the dedicated key's forced command")
+        self.ssh.assert_called_once()
+
+    def test_mismatched_release_identity_stops_before_upload(self):
+        response = json.dumps({"status": "ok", "release": "qa-bbbbbbbbbbbb-123-1", "commit": COMMIT})
+        self.ssh.return_value = subprocess.CompletedProcess([], 0, response.encode())
+        self.assert_failure("Check QA SSH gate - Unexpected qa-status response. "
+                            "Check the dedicated key's forced command")
+        self.ssh.assert_called_once()
+
     def test_success_still_checks_status_and_captures_all_ssh_output(self):
-        response = json.dumps({"release": "qa-aaaaaaaaaaaa-123-1", "commit": COMMIT}).encode()
-        self.ssh.side_effect = [None, None, subprocess.CompletedProcess([], 0, response)]
+        self.ssh.side_effect = [EMPTY, None, None, ACTIVE]
         deploy.main()
         self.assertIn("QA deployment verified", self.output.getvalue())
         self.assertNotIn("::error", self.output.getvalue())
-        self.assertEqual(self.ssh.call_count, 3)
+        self.assertEqual([call.args[0][-1].split()[0] for call in self.ssh.call_args_list],
+                         ["qa-status", "qa-upload", "qa-deploy", "qa-status"])
         for call in self.ssh.call_args_list:
             self.assertTrue(call.kwargs["capture_output"])
             self.assertTrue(call.kwargs["check"])

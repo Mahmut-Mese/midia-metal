@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -42,11 +43,17 @@ SSH_ERRORS = (
 )
 
 
+class InvalidGateStatus(ValueError):
+    """The response did not match the restricted QA gate protocol."""
+
+
 class ReleaseMismatch(ValueError):
     """The server did not confirm this exact release and commit."""
 
 
 def failure_reason(error):
+    if isinstance(error, InvalidGateStatus):
+        return "Unexpected qa-status response. Check the dedicated key's forced command"
     if isinstance(error, ReleaseMismatch):
         return "Active release or commit mismatch"
     if isinstance(error, subprocess.TimeoutExpired):
@@ -54,6 +61,15 @@ def failure_reason(error):
     if isinstance(error, subprocess.CalledProcessError):
         # Never interpolate command arguments, stderr or exception text.
         diagnostic = (error.stderr or b"").decode("utf-8", errors="replace").lower()
+        if error.returncode == 127:
+            for command in ("qa-status", "qa-upload", "qa-deploy"):
+                if re.search(rf"\b{command}: (command )?not found|command not found: {command}\b", diagnostic):
+                    return f"{command} not found. Check the dedicated key and its forced command in authorized_keys"
+            if "python" in diagnostic:
+                return "Server could not start the QA gate interpreter. Check the Python path"
+            return "Remote command unavailable (exit 127). Check the forced command and interpreter"
+        if "ssh-gate.py" in diagnostic and "no such file or directory" in diagnostic:
+            return "QA gate script missing. Check the forced command path"
         for stage in REMOTE_STAGES:
             if f"qa deployment failed during {stage}:" in diagnostic:
                 return f"Server failed during {stage}. Check the private QA deployment record"
@@ -100,6 +116,24 @@ def verify_release(archive, commit):
     return verifier.sha256_file(archive)
 
 
+def gate_status(ssh, env):
+    result = subprocess.run(ssh + ["qa-status"], stdin=subprocess.DEVNULL, env=env,
+                            check=True, capture_output=True, timeout=30)
+    try:
+        status = json.loads(result.stdout)
+    except (ValueError, TypeError):
+        raise InvalidGateStatus() from None
+    if status == {"status": "uninitialized", "release": None, "commit": None}:
+        return status
+    if not isinstance(status, dict) or status.get("status") != "ok":
+        raise InvalidGateStatus()
+    commit, release = status.get("commit"), status.get("release")
+    if (not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit)
+            or not isinstance(release, str) or not re.fullmatch(rf"qa-{commit[:12]}-[0-9]+-[0-9]+", release)):
+        raise InvalidGateStatus()
+    return status
+
+
 def main():
     with deployment_step("Validate QA run and target"):
         if len(sys.argv) != 2:
@@ -129,6 +163,9 @@ def main():
                target["ssh"]["user"] + "@" + target["ssh"]["host"]]
         child_env = {key: value for key, value in os.environ.items()
                      if key not in {"SSH_AUTH_SOCK", "QA_SSH_PRIVATE_KEY", "QA_SSH_KNOWN_HOSTS", "QA_DEPLOY_TARGET"}}
+        # Do not stream the release to a key that cannot reach the QA gate.
+        with deployment_step("Check QA SSH gate"):
+            gate_status(ssh, child_env)
         with deployment_step("Upload QA archive"), archive.open("rb") as source:
             subprocess.run(ssh + [f"qa-upload {release} {commit} {digest}"],
                            stdin=source, env=child_env, check=True, capture_output=True, timeout=300)
@@ -136,10 +173,8 @@ def main():
             subprocess.run(ssh + [f"qa-deploy {release} {commit} {digest}"],
                            env=child_env, check=True, capture_output=True, timeout=900)
         with deployment_step("Confirm active QA release"):
-            result = subprocess.run(ssh + ["qa-status"], env=child_env, check=True,
-                                    capture_output=True, timeout=30)
-            status = json.loads(result.stdout)
-            if not isinstance(status, dict) or status.get("release") != release or status.get("commit") != commit:
+            status = gate_status(ssh, child_env)
+            if status["release"] != release or status["commit"] != commit:
                 raise ReleaseMismatch()
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
