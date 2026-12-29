@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 from target import validate_run, validate_target
 
@@ -19,27 +20,30 @@ REMOTE_STAGES = (
     "verify_archive", "stage_release", "install_runtime", "verify_backend",
     "discover_backend_packages", "review_migrations", "validate_bootstrap_credentials",
     "backup_database", "migrate_database", "bootstrap_database", "cache_backend",
-    "activate_release", "restart_runtime", "verify_http", "complete",
+    "activate_release", "refresh_active_cache", "restart_runtime", "verify_http", "complete",
 )
-SSH_ERRORS = (
+PERMANENT_SSH_ERRORS = (
     ("remote host identification has changed", "SSH host key changed"),
     ("host key verification failed", "SSH host key verification failed"),
     ("error in libcrypto", "SSH could not load the private key"),
     ("invalid format", "SSH key or host entry has an invalid format"),
-    ("permission denied (", "SSH authentication was denied"),
+    ("permission denied", "SSH authentication was denied"),
+    ("authentication failed", "SSH authentication was denied"),
+    ("too many authentication failures", "SSH authentication was denied"),
+    ("disk quota exceeded", "Storage quota exceeded"),
+    ("no space left on device", "Storage is full"),
+    ("qa deployment preflight failed", "Server preflight failed"),
+    ("qa command refused.", "The QA server refused the command"),
+)
+TRANSIENT_SSH_ERRORS = (
     ("connection timed out", "SSH connection timed out"),
     ("operation timed out", "SSH connection timed out"),
     ("connection refused", "SSH connection refused"),
     ("connection reset", "SSH connection reset"),
     ("connection closed", "SSH connection closed"),
-    ("kex_exchange_identification", "SSH key exchange failed"),
     ("broken pipe", "SSH connection interrupted"),
     ("network is unreachable", "SSH network unreachable"),
     ("no route to host", "No route to the SSH host"),
-    ("disk quota exceeded", "Storage quota exceeded"),
-    ("no space left on device", "Storage is full"),
-    ("qa deployment preflight failed", "Server preflight failed"),
-    ("qa command refused.", "The QA server refused the command"),
 )
 
 
@@ -73,9 +77,11 @@ def failure_reason(error):
         for stage in REMOTE_STAGES:
             if f"qa deployment failed during {stage}:" in diagnostic:
                 return f"Server failed during {stage}. Check the private QA deployment record"
-        for pattern, reason in SSH_ERRORS:
+        for pattern, reason in PERMANENT_SSH_ERRORS + TRANSIENT_SSH_ERRORS:
             if pattern in diagnostic:
                 return reason
+        if "kex_exchange_identification" in diagnostic:
+            return "SSH key exchange failed"
         if error.returncode == 255:
             return "SSH failed before it could confirm completion (exit 255)"
         return f"Remote command exited with code {error.returncode}"
@@ -116,9 +122,33 @@ def verify_release(archive, commit):
     return verifier.sha256_file(archive)
 
 
+def transient_transport_error(error):
+    diagnostic = (error.stderr or b"").decode("utf-8", errors="replace").lower()
+    if ("qa deployment failed" in diagnostic or "ssh-gate.py" in diagnostic or
+            any(pattern in diagnostic for pattern, _ in PERMANENT_SSH_ERRORS)):
+        return False
+    return isinstance(error, subprocess.TimeoutExpired) or (
+        error.returncode == 255 and any(pattern in diagnostic for pattern, _ in TRANSIENT_SSH_ERRORS)
+    )
+
+
+def retry_transport(operation):
+    """Retry status queries and uploads that the gate can safely verify again."""
+    for delay in (2, 5):
+        try:
+            return operation()
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            if not transient_transport_error(error):
+                raise
+            print(f"::notice::QA SSH connection interrupted. Retrying in {delay} seconds.", flush=True)
+            time.sleep(delay)
+    return operation()
+
+
 def gate_status(ssh, env):
-    result = subprocess.run(ssh + ["qa-status"], stdin=subprocess.DEVNULL, env=env,
-                            check=True, capture_output=True, timeout=30)
+    result = retry_transport(lambda: subprocess.run(
+        ssh + ["qa-status"], stdin=subprocess.DEVNULL, env=env, check=True, capture_output=True, timeout=30,
+    ))
     try:
         status = json.loads(result.stdout)
     except (ValueError, TypeError):
@@ -166,9 +196,15 @@ def main():
         # Do not stream the release to a key that cannot reach the QA gate.
         with deployment_step("Check QA SSH gate"):
             gate_status(ssh, child_env)
-        with deployment_step("Upload QA archive"), archive.open("rb") as source:
-            subprocess.run(ssh + [f"qa-upload {release} {commit} {digest}"],
-                           stdin=source, env=child_env, check=True, capture_output=True, timeout=300)
+
+        def upload():
+            with archive.open("rb") as source:
+                subprocess.run(ssh + [f"qa-upload {release} {commit} {digest}"],
+                               stdin=source, env=child_env, check=True, capture_output=True, timeout=300)
+
+        with deployment_step("Upload QA archive"):
+            retry_transport(upload)
+        # A disconnected deployment may already have run migrations or switched releases.
         with deployment_step("Deploy QA release"):
             subprocess.run(ssh + [f"qa-deploy {release} {commit} {digest}"],
                            env=child_env, check=True, capture_output=True, timeout=900)

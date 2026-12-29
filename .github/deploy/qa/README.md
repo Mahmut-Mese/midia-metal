@@ -20,14 +20,21 @@ are independent. This branch starts from Irfan's `content` commit
    the native image runtime. Verify the actual database and authenticated user.
 7. Back up only the dedicated QA database, validate the compressed backup, apply
    permitted migrations, and cache Laravel configuration/routes/views.
-8. Atomically switch the common `current` link for PHP and Node; restart
-   only the QA runtime. Verify release/commit headers, frontend and database health,
+8. Atomically switch the common `current` link for PHP and Node. Resolve the new
+   active backend and rebuild its Laravel configuration with Hostinger PHP 8.3.
+   Validate a private cache file before replacing the active one, then confirm in
+   a fresh process that Laravel loaded it and connected to the QA database.
+   Restart only the QA runtime. Verify release/commit headers, frontend and database health,
    public pages, CSRF cookie, an image and an available product PDF.
 9. After recording a successful deployment, keep the latest three ready QA
    releases and compress older releases and finished failed attempts.
 
 Any required CI failure prevents deployment. Workflow concurrency queues up to
-100 runs without cancelling an active deployment; the server also uses a lock.
+100 runs without cancelling an active deployment. The server also uses a lock.
+On transient SSH failures, the runner retries status checks and uploads twice,
+after 2 and 5 seconds. Each upload starts at byte zero with the same checksum.
+The runner never repeats `qa-deploy` automatically. If that connection drops,
+check the deployment record, active release and both health endpoints first.
 A deploy-only retry reuses the successful release job's artifact. Each attempt
 has a distinct release ID: `qa-<commit-prefix>-<run-id>-<attempt>`.
 
@@ -94,12 +101,22 @@ adjacent `php.htaccess`. Node handles frontend pages and bundled static assets.
 source, vendor files, environment files and backups stay outside the web root.
 
 The dedicated key's `authorized_keys` entry uses `restrict` and a forced command
-running `control/ssh-gate.py`. The gate accepts only `qa-upload`, `qa-deploy` and
-`qa-status` with validated arguments; it does not offer a shell, SCP or arbitrary
-commands. Other keys are preserved. Initial provisioning and later trusted
+of `/bin/sh <absolute QA root>/control/ssh-gate.sh`. The launcher probes the
+provider's Python 3.11 path, the system Python 3 path and versioned Hostinger
+Python 3.10+ binaries. It checks Linux process descriptor support and starts
+the adjacent `ssh-gate.py` once. Only the Python gate reads the requested
+command. It accepts `qa-upload`, `qa-deploy` and `qa-status` with validated
+arguments. Other keys are preserved. Initial provisioning and later trusted
 controller/routing updates require an owner maintenance connection. Merely
 pushing updated controller files does not replace installed trusted control
 files.
+
+When updating these controls, hold `deploy.lock` and keep private copies of the
+previous files. Install the cache-aware `verify-backend.php` before
+`remote-release.py`, then install `ssh-gate.sh` alongside `ssh-gate.py` (0600).
+Verify `SSH_ORIGINAL_COMMAND=qa-status /bin/sh "$QA_ROOT/control/ssh-gate.sh"`
+as the site owner before switching the restricted command. The launcher must
+also reject unknown commands. Preserve the key and all its restrictions.
 
 If **Check QA SSH gate** reports that `qa-status` was not found, stop and
 verify the dedicated public key against its owner-held fingerprint. The three
@@ -142,9 +159,11 @@ separate maintenance procedure. Applied migration files may not be edited or
 removed. A failed initial migration/bootstrap requires deliberate recovery;
 the pipeline will not treat a partly initialized database as empty.
 
-If activation health checks fail, the controller restores the previous common
+If the active cache refresh or health checks fail, the controller restores the previous common
 release link only when the schema remains compatible and the link still points
-to its own candidate. A failed first activation removes only that candidate's
+to its own candidate. It rebuilds and verifies the restored release's cache,
+then checks its HTTP responses against its original manifest and commit.
+A failed first activation removes only that candidate's
 link. It never reverses database changes automatically.
 
 ### QA release retention

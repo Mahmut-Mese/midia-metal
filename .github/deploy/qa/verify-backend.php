@@ -195,9 +195,25 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
         $targetFile = $argv[2] ?? __DIR__.'/target.json';
         $target = loadTarget($targetFile);
         validateReleasePath($path, $target, realpath($path));
+        $expectedCache = $argv[3] ?? null;
+        if ($expectedCache !== null) {
+            $cacheDirectory = $path.'/bootstrap/cache/';
+            if (realpath($target['root'].'/current/backend') !== $path
+                || ! str_starts_with($expectedCache, $cacheDirectory)
+                || basename($expectedCache) !== 'config.php'
+                || realpath($expectedCache) !== $expectedCache
+                || ! is_file($expectedCache)
+                || (fileperms($expectedCache) & 0777) !== 0600) {
+                throw new RuntimeException('Unexpected active QA configuration cache.');
+            }
+        }
         require $path.'/vendor/autoload.php';
         $app = require $path.'/bootstrap/app.php';
         $app->make(Kernel::class)->bootstrap();
+        if ($expectedCache !== null
+            && (! $app->configurationIsCached() || $app->getCachedConfigPath() !== $expectedCache)) {
+            throw new RuntimeException('Laravel did not load the expected QA configuration cache.');
+        }
         verifyBootstrappedBackend($path, $targetFile);
         fwrite(STDOUT, "Verified the QA backend and its dedicated database.\n");
     } catch (Throwable) {

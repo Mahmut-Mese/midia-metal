@@ -205,7 +205,8 @@ jobs:
     needs: [guard, frontend, backend, e2e, release]
     if: github.repository == 'Mahmut-Mese/midia-metal' && github.ref == 'refs/heads/qa' && github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # At most 2,001 seconds of SSH calls and retry delays, plus checkout and artifact download.
+    timeout-minutes: 40
     environment:
       name: qa
       url: https://test.midiametal.com

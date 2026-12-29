@@ -18,6 +18,7 @@ import signal
 import stat
 import subprocess
 import tarfile
+import tempfile
 import time
 import unicodedata
 import urllib.error
@@ -32,6 +33,7 @@ HASH = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 MIGRATION = re.compile(r"[A-Za-z0-9_]+")
 NODE_DIRECTORY = Path("/opt/alt/alt-nodejs22/root/bin")
+PHP_BINARY = "/opt/alt/php83/usr/bin/php"
 
 
 class DeploymentFailure(RuntimeError):
@@ -309,7 +311,7 @@ def stop_stale_qa_workers(root, keep_release=None, *, proc_root=Path("/proc")):
 
 def runtime_environment():
     require_pidfd_signals()
-    php = shutil.which("php")
+    php = shutil.which(PHP_BINARY)
     node = NODE_DIRECTORY / "node"
     npm = NODE_DIRECTORY / "npm"
     if not php or not node.is_file() or not npm.exists():
@@ -509,6 +511,44 @@ def replace_current(root, relative):
             temporary.unlink()
 
 
+def refresh_active_cache(root, release):
+    """Under deploy.lock, rebuild and verify the exact release selected by current."""
+    def require_active():
+        if (release.parent != root / "releases" or not re.fullmatch(r"qa-[0-9a-f]{12}-[0-9]+-[0-9]+", release.name)
+                or not current_points_to(root, "releases/" + release.name)
+                or (root / "current").resolve(strict=True) != release):
+            raise ValueError("QA active release changed during configuration refresh")
+
+    require_active()
+    backend = require_owned_path(release / "backend", directory=True)
+    cache = require_owned_path(backend / "bootstrap/cache", directory=True)
+    for name, expected in ((".env", "backend.env"), ("storage", "storage")):
+        link = backend / name
+        if not link.is_symlink() or link.resolve(strict=True) != root / "shared" / expected:
+            raise ValueError("Active QA backend is missing its shared configuration or storage")
+
+    target = root / "shared/target.json"
+    environment = {**os.environ, "QA_DEPLOY_TARGET_FILE": str(target)}
+    environment.pop("APP_CONFIG_CACHE", None)
+    verifier = [PHP_BINARY, str(root / "control/verify-backend.php"), str(backend), str(target)]
+    destination = cache / "config.php"
+    # Artisan clears its selected cache first. Keep the serving file intact until
+    # a separate Laravel process reads the new cache and checks the QA database.
+    with tempfile.TemporaryDirectory(dir=cache, prefix=".qa-config-") as temporary:
+        candidate = Path(temporary) / "config.php"
+        building = {**environment, "APP_CONFIG_CACHE": str(candidate)}
+        run_command([PHP_BINARY, "artisan", "config:cache", "--no-interaction"],
+                    cwd=backend, env=building, operation="active Laravel config:cache")
+        require_owned_path(candidate).chmod(0o600)
+        run_command([*verifier, str(candidate)], cwd=backend, env=building, timeout=60,
+                    operation="temporary configuration verification")
+        require_active()
+        os.replace(candidate, destination)
+    run_command([*verifier, str(destination)], cwd=backend, env=environment, timeout=60,
+                operation="active configuration verification")
+    require_active()
+
+
 def restart_release(path):
     directory = require_owned_path(path / "frontend" / "tmp", directory=True)
     restart = directory / "restart.txt"
@@ -528,8 +568,16 @@ def rollback_current(root, own_relative, previous, schema_compatible):
         return "manual_recovery_required"
     require_owned_path(previous["path"], directory=True)
     replace_current(root, previous["relative"])
-    restart_release(previous["path"])
-    stop_stale_qa_workers(root, previous["path"])
+    try:
+        refresh_active_cache(root, previous["path"])
+    finally:
+        # Even if rebuilding failed, do not leave the rejected Node worker serving.
+        if current_points_to(root, previous["relative"]):
+            restart_release(previous["path"])
+            stop_stale_qa_workers(root, previous["path"])
+    # previous_release validated this manifest before the switch. Any failure
+    # here is a recovery issue, never a request to switch back to the bad build.
+    smoke_checks({"url": URL}, previous["path"].name, previous["manifest"]["commit"])
     return "previous_release_restored"
 
 
@@ -719,6 +767,7 @@ def deploy(target_file, archive, release_id, commit, digest):
                 run_command([php, "artisan", "db:seed", "--class=Database\\Seeders\\QaBootstrapSeeder", "--force", "--no-interaction", "--no-ansi"],
                             cwd=backend, env=bootstrap_env, timeout=120, operation="one-time QA bootstrap")
             stage("cache_backend")
+            # Validate the cached candidate before exposing it to requests.
             for command in ("config:cache", "route:cache", "view:cache"):
                 run_command([php, "artisan", command, "--no-interaction", "--no-ansi"],
                             cwd=backend, env=environment, timeout=120, operation="Laravel " + command)
@@ -734,6 +783,9 @@ def deploy(target_file, archive, release_id, commit, digest):
                 raise ValueError("A QA current release appeared before activation")
             activation_attempted = True
             replace_current(root, "releases/" + release_id)
+            stage("refresh_active_cache")
+            refresh_active_cache(root, release)
+            outcome["active_cache_verified"] = True
             stage("restart_runtime")
             restart_release(release)
             outcome["stopped_stale_workers"] = stop_stale_qa_workers(root, release)

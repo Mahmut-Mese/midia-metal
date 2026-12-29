@@ -367,6 +367,86 @@ class VerifiedExtractionTests(unittest.TestCase):
             remote.extract_verified_archive(self.archive, self.destination, self.manifest)
 
 
+class ActiveConfigurationCacheTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.release = self.root / "releases" / f"qa-{COMMIT[:12]}-123456-2"
+        self.backend = self.release / "backend"
+        self.cache = self.backend / "bootstrap/cache"
+        self.cache.mkdir(mode=0o700, parents=True)
+        self.serving = self.cache / "config.php"
+        self.serving.write_bytes(b"prior")
+        self.serving.chmod(0o600)
+        (self.root / "shared/storage").mkdir(parents=True)
+        (self.root / "shared/backend.env").touch(mode=0o600)
+        (self.backend / ".env").symlink_to(self.root / "shared/backend.env")
+        (self.backend / "storage").symlink_to(self.root / "shared/storage")
+        self.current = self.root / "current"
+        self.current.symlink_to("releases/" + self.release.name)
+
+    def build(self, args, *, cwd, env, **kwargs):
+        self.assertEqual(args, ["/opt/alt/php83/usr/bin/php", "artisan", "config:cache", "--no-interaction"])
+        self.assertEqual(cwd, self.backend)
+        self.candidate = Path(env["APP_CONFIG_CACHE"])
+        self.assertEqual(self.candidate.parent.parent, self.cache)
+        self.assertEqual(self.candidate.parent.stat().st_mode & 0o777, 0o700)
+        self.assertFalse(self.candidate.exists())
+        self.assertEqual(self.serving.read_bytes(), b"prior")
+        self.candidate.write_bytes(b"rebuilt")
+        self.candidate.chmod(0o644)
+
+    def test_verifies_private_candidate_before_atomic_publish_and_then_reloads_default_cache(self):
+        def verify(args, *, cwd, env, **kwargs):
+            if args[1] == "artisan":
+                return self.build(args, cwd=cwd, env=env)
+            expected = self.candidate if "APP_CONFIG_CACHE" in env else self.serving
+            self.assertEqual(cwd, self.backend)
+            self.assertEqual(args, [remote.PHP_BINARY, str(self.root / "control/verify-backend.php"),
+                                    str(self.backend), str(self.root / "shared/target.json"), str(expected)])
+            self.assertEqual(expected.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(expected.read_bytes(), b"rebuilt")
+            if expected == self.candidate:
+                self.assertEqual(env["APP_CONFIG_CACHE"], str(expected))
+                self.assertEqual(self.serving.read_bytes(), b"prior")
+                self.candidate_inode = expected.stat().st_ino
+            else:
+                self.assertEqual(self.serving.stat().st_ino, self.candidate_inode)
+
+        with patch.dict(remote.os.environ, APP_CONFIG_CACHE="/unused/cache.php"), \
+                patch.object(remote, "run_command", side_effect=verify) as command:
+            remote.refresh_active_cache(self.root, self.release)
+        self.assertEqual(command.call_count, 3)
+        self.assertNotIn("APP_CONFIG_CACHE", command.call_args.kwargs["env"])
+        self.assertEqual(list(self.cache.iterdir()), [self.serving])
+
+    def test_failed_candidate_and_concurrent_link_change_leave_existing_cache_intact(self):
+        for failure in ("database", "switch"):
+            def verify(args, **kwargs):
+                if args[1] == "artisan":
+                    return self.build(args, **kwargs)
+                if failure == "database":
+                    raise remote.ReleaseCommandError("QA database verification failed")
+                self.current.unlink()
+
+            with self.subTest(failure=failure), patch.object(remote, "run_command", side_effect=verify):
+                with self.assertRaises(ValueError):
+                    remote.refresh_active_cache(self.root, self.release)
+                self.assertEqual(self.serving.read_bytes(), b"prior")
+                self.assertEqual(list(self.cache.iterdir()), [self.serving])
+
+    def test_refuses_inactive_release_and_unexpected_shared_environment(self):
+        with patch.object(remote, "run_command") as command:
+            with self.assertRaises(ValueError):
+                remote.refresh_active_cache(self.root, self.release.with_name(f"qa-{COMMIT[:12]}-123455-1"))
+            (self.backend / ".env").unlink()
+            (self.backend / ".env").touch()
+            with self.assertRaises(ValueError):
+                remote.refresh_active_cache(self.root, self.release)
+            command.assert_not_called()
+
+
 class RollbackTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -375,10 +455,12 @@ class RollbackTests(unittest.TestCase):
         self.root.mkdir(mode=0o700)
         (self.root / "releases").mkdir(mode=0o700)
         self.own_relative = f"releases/qa-{COMMIT[:12]}-123456-2"
-        self.previous_relative = f"releases/qa-{COMMIT[:12]}-123455-1"
+        self.previous_commit = "b" * 40
+        self.previous_relative = f"releases/qa-{self.previous_commit[:12]}-123455-1"
         for relative in (self.own_relative, self.previous_relative):
             (self.root / relative / "frontend/tmp").mkdir(parents=True, mode=0o700)
-        self.previous = {"relative": self.previous_relative, "path": self.root / self.previous_relative}
+        self.previous = {"relative": self.previous_relative, "path": self.root / self.previous_relative,
+                         "manifest": {"commit": self.previous_commit}}
         (self.root / "current").symlink_to(self.own_relative, target_is_directory=True)
         self.sentinel = self.root / "synthetic-database-sentinel"
         self.sentinel.write_text("database must remain untouched", encoding="utf-8")
@@ -389,6 +471,12 @@ class RollbackTests(unittest.TestCase):
         workers = patch.object(remote, "stop_stale_qa_workers", return_value=0)
         self.cleanup_workers = workers.start()
         self.addCleanup(workers.stop)
+        refresh = patch.object(remote, "refresh_active_cache")
+        self.refresh = refresh.start()
+        self.addCleanup(refresh.stop)
+        checks = patch.object(remote, "smoke_checks")
+        self.checks = checks.start()
+        self.addCleanup(checks.stop)
 
     def test_restores_only_a_known_previous_release(self):
         result = remote.rollback_current(self.root, self.own_relative, self.previous, True)
@@ -397,6 +485,24 @@ class RollbackTests(unittest.TestCase):
         self.assertTrue((self.previous["path"] / "frontend/tmp/restart.txt").is_file())
         self.assertEqual(self.sentinel.read_text(), "database must remain untouched")
         self.cleanup_workers.assert_called_once_with(self.root, self.previous["path"])
+        self.refresh.assert_called_once_with(self.root, self.previous["path"])
+        self.checks.assert_called_once_with({"url": remote.URL}, self.previous["path"].name, self.previous_commit)
+
+    def test_unhealthy_rollback_requires_review_without_reactivating_the_failed_release(self):
+        self.checks.side_effect = ValueError("Mismatched QA response")
+        with self.assertRaisesRegex(ValueError, "Mismatched QA response"):
+            remote.rollback_current(self.root, self.own_relative, self.previous, True)
+        self.assertEqual((self.root / "current").resolve(), self.previous["path"])
+        self.refresh.assert_called_once_with(self.root, self.previous["path"])
+        self.cleanup_workers.assert_called_once_with(self.root, self.previous["path"])
+
+    def test_rollback_cache_failure_still_restarts_the_restored_release_and_propagates(self):
+        self.refresh.side_effect = remote.ReleaseCommandError("QA cache failure")
+        with self.assertRaises(remote.ReleaseCommandError):
+            remote.rollback_current(self.root, self.own_relative, self.previous, True)
+        self.assertEqual((self.root / "current").resolve(), self.previous["path"])
+        self.cleanup_workers.assert_called_once_with(self.root, self.previous["path"])
+        self.checks.assert_not_called()
 
     def test_first_failure_removes_only_its_own_current_link(self):
         result = remote.rollback_current(self.root, self.own_relative, None, False)
@@ -406,6 +512,8 @@ class RollbackTests(unittest.TestCase):
         self.assertTrue((self.root / self.own_relative).is_dir())
         self.assertEqual(self.sentinel.read_text(), "database must remain untouched")
         self.cleanup_workers.assert_called_once_with(self.root)
+        self.refresh.assert_not_called()
+        self.checks.assert_not_called()
 
     def test_preserves_a_current_link_changed_by_another_operation(self):
         (self.root / "current").unlink()
@@ -415,6 +523,7 @@ class RollbackTests(unittest.TestCase):
         self.assertEqual((self.root / "current").readlink().as_posix(), self.previous_relative)
         self.assertFalse((self.previous["path"] / "frontend/tmp/restart.txt").exists())
         self.cleanup_workers.assert_not_called()
+        self.refresh.assert_not_called()
 
     def test_preserves_an_unrelated_regular_current_file(self):
         (self.root / "current").unlink()
@@ -423,6 +532,7 @@ class RollbackTests(unittest.TestCase):
         self.assertEqual(result, "current_changed_no_action")
         self.assertEqual((self.root / "current").read_text(), "unrelated sentinel")
         self.cleanup_workers.assert_not_called()
+        self.refresh.assert_not_called()
 
     def test_refuses_automatic_rollback_to_an_incompatible_schema(self):
         result = remote.rollback_current(self.root, self.own_relative, self.previous, False)
@@ -430,6 +540,7 @@ class RollbackTests(unittest.TestCase):
         self.assertEqual((self.root / "current").readlink().as_posix(), self.own_relative)
         self.assertEqual(self.sentinel.read_text(), "database must remain untouched")
         self.cleanup_workers.assert_not_called()
+        self.refresh.assert_not_called()
 
     def test_rejects_previous_release_path_replaced_by_a_symlink(self):
         original = self.previous["path"]
