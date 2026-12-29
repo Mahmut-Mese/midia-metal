@@ -14,15 +14,18 @@ The changes cover the staff application. They do not establish that the hosting 
 
 ## Enrol staff
 
-Run these commands in the deployed Laravel `backend` directory from a trusted private terminal. Avoid terminal recording or CI output for activation commands. Substitute the verified numeric account ID. The confirmation prompt shows the account before a change.
+Use [Staff access](admin-access.md#staff-access) to manage staff after the first manager is enrolled.
+
+For the first manager, confirm the account owner's identity and control of the work mailbox. Run these commands in the deployed Laravel `backend` directory from a trusted private terminal. Substitute the verified numeric account ID. The confirmation prompt shows the account before a change.
 
 ```sh
 php artisan admin:access status
 php artisan admin:access assign <id> manager
-php artisan admin:access enrol <id>
+php artisan admin:access email <id>
 ```
 
-- For a new account, first run `php artisan admin:access add`. In local and QA environments this asks privately for a temporary password. In production, assign the job, then have the named user request a password reset and complete it before issuing an activation code. Keep temporary passwords separate from activation delivery.
+- If no staff account exists yet, first run `php artisan admin:access add`. In local and QA environments this asks privately for a temporary password. In production, assign the job, then have the named user request a password reset. After they set a password, their next login sends the activation email automatically.
+- Configure a private mail transport and the correct HTTPS frontend origin. The email action sends a link directly to the saved address. When mail delivery is unavailable, an authorised operator can use `php artisan admin:access enrol <id>` for an existing password-bearing account. Avoid terminal recording or CI output for activation commands.
 - Replace `manager` with `catalogue`, `fulfilment` or `content` for staff who need narrower access. See [job permissions](admin-access.md). Legacy role names do not grant access.
 - Deliver the activation code directly to the verified staff member. It expires in 15 minutes. Sign in with email and password, enter the activation code and scan the locally generated QR in an authenticator app. The manual key is an alternative. Enter the six-digit code and any required password change. A new password must differ from the current password, contain at least 12 characters and a punctuation mark or symbol, and fit in 72 UTF-8 bytes.
 - Save the eight single-use recovery codes privately, separate from the device. Do not screenshot the QR or save codes in a shared folder. Starting another login replaces any unfinished challenge. A challenge lasts five minutes. If setup is interrupted after the activation code is used, issue a new activation code with `enrol` after checking identity.

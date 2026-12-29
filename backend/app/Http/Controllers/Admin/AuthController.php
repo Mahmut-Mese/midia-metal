@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Mail\AdminPasswordReset;
 use App\Models\AdminUser;
+use App\Security\AdminActivation;
 use App\Security\AdminAudit;
 use App\Security\AdminPassword;
 use App\Security\AdminSignIn;
@@ -26,6 +27,16 @@ class AuthController extends Controller
     public function activate(Request $request, AdminSignIn $signIn): JsonResponse
     {
         return $signIn->activate($request);
+    }
+
+    public function sendActivation(Request $request, AdminSignIn $signIn): JsonResponse
+    {
+        return $signIn->sendActivation($request);
+    }
+
+    public function acceptInvite(Request $request, AdminSignIn $signIn): JsonResponse
+    {
+        return $signIn->acceptInvite($request);
     }
 
     public function verify(Request $request, AdminSignIn $signIn): JsonResponse
@@ -50,14 +61,9 @@ class AuthController extends Controller
     public function forgotPassword(Request $request): JsonResponse
     {
         $request->validate(['email' => 'required|email|max:255']);
-        // The stock failover mailer falls back to logs and would persist a usable reset link.
-        $transport = config('mail.mailers.'.config('mail.default').'.transport');
-        if (! app()->environment('testing') && ! in_array($transport,
-            ['smtp', 'sendmail', 'mailgun', 'ses', 'ses-v2', 'postmark', 'resend'], true)) {
-            abort(503, 'A secure mail transport is required.');
-        }
+        AdminActivation::requirePrivateMailer();
         Password::broker('admin_users')->sendResetLink(
-            $request->only('email'),
+            $request->only('email') + ['disabled_at' => null, 'invitation_pending' => false],
             function ($user, $token) {
                 Mail::to($user->email)->send(new AdminPasswordReset($user, $token));
                 AdminAudit::record('admin.reset_requested', $user->id);
@@ -79,7 +85,7 @@ class AuthController extends Controller
             AdminUser::where('email', $request->email)->lockForUpdate()->first();
 
             return Password::broker('admin_users')->reset(
-                $request->only('email', 'password', 'password_confirmation', 'token'),
+                $request->only('email', 'password', 'password_confirmation', 'token') + ['disabled_at' => null, 'invitation_pending' => false],
                 function (AdminUser $user, $password) {
                     AdminPassword::change($user, $password, 'password');
                     $user->setRememberToken(Str::random(60));

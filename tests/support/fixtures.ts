@@ -29,8 +29,8 @@ export const test = base.extend<{ isolateRateLimits: void }>({
 // Keep trace collection off for callers. A fresh disposable user prevents TOTP replay across tests.
 type Login = { email: string; password: string };
 export function freshAdmin(): Login & { secret: string };
-export function freshAdmin(mode: 'pending'): Login & { activationCode: string };
-export function freshAdmin(mode: 'pending' | 'enrolled' = 'enrolled') {
+export function freshAdmin(mode: 'pending' | 'invited'): Login & { activationCode: string };
+export function freshAdmin(mode: 'pending' | 'invited' | 'enrolled' = 'enrolled') {
   const runtime = JSON.parse(fs.readFileSync('output/e2e/runtime.json', 'utf8'));
   const result = execFileSync(runtime.phpPath, [...runtime.phpArgs, path.resolve('tests/support/create-admin.php'), mode], {
     cwd: path.resolve('backend'), windowsHide: true, stdio: 'pipe', encoding: 'utf8',

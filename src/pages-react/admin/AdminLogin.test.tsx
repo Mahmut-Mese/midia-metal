@@ -163,6 +163,7 @@ describe('admin second factor', () => {
         fetchMock.mockResolvedValueOnce({ ...verify, password_change_required: true }).mockResolvedValueOnce(session);
         submitLogin();
         fireEvent.click(await screen.findByRole('button', { name: 'Use a recovery code' }));
+        expect(screen.getByText(/Contact your manager to verify your identity/)).toBeVisible();
         enter(screen.getByLabelText('Recovery code'), 'old-recovery-code');
         const password = screen.getByLabelText('New password');
         const confirmation = screen.getByLabelText('Confirm new password');
@@ -236,5 +237,142 @@ describe('admin second factor', () => {
         confirmCode();
         await screen.findByRole('alert');
         expect(screen.queryByText('Admin dashboard')).not.toBeInTheDocument();
+    });
+});
+
+describe('admin activation email and staff invitations', () => {
+    const token = 'a1'.repeat(16);
+    const approved = { ...activation, activation_allowed: true, activation_sent: true };
+    const openLink = (fragment: string) => window.history.replaceState(null, '', '/admin/login#' + fragment);
+
+    beforeEach(() => { fetchMock.mockReset(); });
+    afterEach(() => {
+        cleanup();
+        window.history.replaceState(null, '', '/');
+    });
+
+    it('clears the email link, requires credentials, then exchanges the code once for a new challenge', async () => {
+        openLink('activation=' + token);
+        fetchMock.mockRejectedValueOnce({ status: 422 }).mockResolvedValueOnce(approved).mockResolvedValueOnce(enrol);
+        renderLogin();
+        expect(window.location.hash).toBe('');
+        expect(screen.getByText(/existing password/)).toBeVisible();
+        expect(fetchMock).not.toHaveBeenCalled();
+        enterCredentials();
+        fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+        await screen.findByRole('alert');
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock.mock.calls[0][1]?.body).not.toContain(token);
+        fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+        await screen.findByLabelText('Authenticator code');
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(fetchMock).toHaveBeenLastCalledWith('/admin/login/activate', expect.objectContaining({
+            body: JSON.stringify({ challenge: approved.challenge, activation_code: token }),
+        }), 202);
+        expect(screen.queryByLabelText('Activation code')).not.toBeInTheDocument();
+        expect(JSON.stringify([localStorage, sessionStorage, window.location.href, window.history.state])).not.toContain(token);
+    });
+
+    it('lets approved users request a new email without losing their existing challenge', async () => {
+        fetchMock.mockResolvedValueOnce(approved).mockRejectedValueOnce({ status: 429 })
+            .mockResolvedValueOnce({ message: 'OK' }).mockResolvedValueOnce(enrol);
+        submitLogin();
+        const resend = await screen.findByRole('button', { name: 'Resend activation email' });
+        expect(screen.getByRole('status')).toHaveTextContent('Check your inbox');
+        fireEvent.click(resend);
+        expect(await screen.findByRole('alert')).toHaveTextContent('Wait a moment');
+        fireEvent.click(resend);
+        await screen.findByText('New email sent.');
+        expect(fetchMock).toHaveBeenLastCalledWith('/admin/login/send-activation', expect.objectContaining({
+            method: 'POST', cache: 'no-store', redirect: 'error', body: JSON.stringify({ challenge: approved.challenge }),
+        }), 200);
+        enter(screen.getByLabelText('Activation code'), token);
+        fireEvent.click(screen.getByRole('button', { name: 'Continue to setup' }));
+        await screen.findByLabelText('Authenticator code');
+    });
+
+    it('falls back to manual entry on an expired activation link without repeating the link request', async () => {
+        openLink('activation=' + token);
+        fetchMock.mockResolvedValueOnce(approved).mockRejectedValueOnce({ status: 422 })
+            .mockRejectedValueOnce({ status: 503, message: 'private mail exception' });
+        submitLogin();
+        expect(await screen.findByRole('alert')).toHaveTextContent('invalid or expired');
+        fireEvent.click(screen.getByRole('button', { name: 'Resend activation email' }));
+        await screen.findByText(/couldn’t send/);
+        expect(screen.queryByText(/private mail exception/)).not.toBeInTheDocument();
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(fetchMock.mock.calls[2][1]?.body).not.toContain(token);
+        expect(screen.getByLabelText('Activation code')).toBeVisible();
+    });
+
+    it('shows approval instructions with no code or send action for unassigned staff', async () => {
+        openLink('activation=' + token);
+        fetchMock.mockResolvedValueOnce({ ...activation, activation_allowed: false });
+        submitLogin();
+        await screen.findByRole('heading', { name: 'Approval required' });
+        expect(screen.queryByLabelText('Activation code')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /send activation/i })).not.toBeInTheDocument();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getByRole('button', { name: 'Back to sign in' }));
+        expect(screen.getByLabelText('Email Address')).toHaveValue('');
+    });
+
+    it('requires a deliberate invitation acceptance before setting a first password and MFA', async () => {
+        openLink('invite=' + token);
+        fetchMock.mockResolvedValueOnce({ ...enrol, password_change_required: true })
+            .mockResolvedValueOnce({ ...session, recovery_codes: ['safe-backup-code'] });
+        renderLogin();
+        expect(window.location.hash).toBe('');
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(screen.queryByRole('img')).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Accept invitation' }));
+        enter(await screen.findByLabelText('Authenticator code'), '012345');
+        expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/admin/login/accept-invite', expect.objectContaining({
+            body: JSON.stringify({ activation_code: token }),
+        }), 202);
+        enter(screen.getByLabelText('New password'), 'New passphrase!');
+        enter(screen.getByLabelText('Confirm new password'), 'New passphrase!');
+        confirmCode();
+        await screen.findByText('safe-backup-code');
+        expect(fetchMock).toHaveBeenLastCalledWith('/admin/login/verify', expect.objectContaining({
+            body: JSON.stringify({ challenge: enrol.challenge, code: '012345', new_password: 'New passphrase!',
+                new_password_confirmation: 'New passphrase!' }),
+        }), 200);
+    });
+
+    it('clears an expired invitation and directs the user to a manager', async () => {
+        openLink('invite=' + token);
+        fetchMock.mockRejectedValueOnce({ status: 410 });
+        renderLogin();
+        fireEvent.click(screen.getByRole('button', { name: 'Accept invitation' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Ask your manager');
+        expect(screen.getByLabelText('Email Address')).toBeVisible();
+        expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    });
+
+    it('handles links pasted into the same tab and explains how to restart an expired first setup', async () => {
+        fetchMock.mockResolvedValueOnce(approved).mockResolvedValueOnce({ ...enrol, password_change_required: true })
+            .mockRejectedValueOnce({ status: 410 });
+        submitLogin();
+        await screen.findByLabelText('Activation code');
+        openLink('invite=' + token);
+        fireEvent(window, new HashChangeEvent('hashchange'));
+        expect(window.location.hash).toBe('');
+        fireEvent.click(await screen.findByRole('button', { name: 'Accept invitation' }));
+        enter(await screen.findByLabelText('Authenticator code'), '012345');
+        enter(screen.getByLabelText('New password'), 'New passphrase!');
+        enter(screen.getByLabelText('Confirm new password'), 'New passphrase!');
+        confirmCode();
+        expect(await screen.findByRole('alert')).toHaveTextContent('Ask your manager for a new invitation.');
+        expect(screen.queryByRole('img')).not.toBeInTheDocument();
+        expect(screen.queryByText(enrol.setup_key)).not.toBeInTheDocument();
+    });
+
+    it('rejects malformed invitation fragments without sending them to the API', async () => {
+        openLink('invite=bad-link');
+        renderLogin();
+        expect(window.location.hash).toBe('');
+        expect(screen.getByRole('alert')).toHaveTextContent('incomplete');
+        expect(fetchMock).not.toHaveBeenCalled();
     });
 });

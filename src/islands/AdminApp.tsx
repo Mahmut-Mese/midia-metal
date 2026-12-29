@@ -41,6 +41,7 @@ const AdminProductReviews = lazy(() => import("@/pages-react/admin/AdminProductR
 const AdminQuotes = lazy(() => import("@/pages-react/admin/AdminQuotes"));
 const AdminCoupons = lazy(() => import("@/pages-react/admin/AdminCoupons"));
 const AdminCustomers = lazy(() => import("@/pages-react/admin/AdminCustomers"));
+const StaffAccess = lazy(() => import("@/pages-react/admin/StaffAccess"));
 const AdminFaq = lazy(() => import("@/pages-react/admin/AdminFaq"));
 
 const RouteLoader = () => (
@@ -86,6 +87,7 @@ export default function AdminApp() {
                 <Route path="messages" element={<AdminMessages />} />
                 <Route path="product-reviews" element={<AdminProductReviews />} />
                 <Route path="customers" element={<AdminCustomers />} />
+                <Route path="staff" element={<StaffAccess />} />
                 <Route path="faq" element={<AdminFaq />} />
                 <Route path="services" element={<AdminServices />} />
                 <Route path="hero-slides" element={<AdminSettings key="slides" slidesOnly />} />

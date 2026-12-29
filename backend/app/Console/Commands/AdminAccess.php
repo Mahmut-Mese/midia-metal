@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\AdminUser;
+use App\Security\AdminActivation;
 use App\Security\AdminAudit;
 use App\Security\AdminPassword;
 use Illuminate\Console\Command;
@@ -13,7 +14,7 @@ use Illuminate\Support\Facades\Validator;
 final class AdminAccess extends Command
 {
     protected $signature = 'admin:access
-        {action : status, add, assign, enrol, recover or disable}
+        {action : status, add, assign, email, enrol, recover or disable}
         {id? : Numeric ID of an existing admin}
         {job? : manager, catalogue, fulfilment or content}';
 
@@ -74,7 +75,7 @@ final class AdminAccess extends Command
         }
         $id = $this->argument('id');
         $job = $this->argument('job');
-        if (! ctype_digit((string) $id) || ! in_array($action, ['assign', 'enrol', 'recover', 'disable'], true)
+        if (! ctype_digit((string) $id) || ! in_array($action, ['assign', 'email', 'enrol', 'recover', 'disable'], true)
             || ($action === 'assign' && ! in_array($job, AdminUser::JOBS, true))) {
             $this->error('Provide a valid action, numeric ID and, when assigning access, a valid job.');
 
@@ -100,22 +101,37 @@ final class AdminAccess extends Command
 
                 return self::FAILURE;
             }
-            if ($action === 'enrol' && $admin->mfa_last_step !== null) {
+            if (in_array($action, ['email', 'enrol'], true) && $admin->mfa_last_step !== null) {
                 $this->error('Already enrolled. Use recover only after verifying the lost device report.');
 
                 return self::FAILURE;
             }
-            if (in_array($action, ['enrol', 'recover'], true) && ! in_array($admin->job_role, AdminUser::JOBS, true)) {
+            if (in_array($action, ['email', 'enrol', 'recover'], true) && ($admin->disabled_at || ! in_array($admin->job_role, AdminUser::JOBS, true))) {
                 $this->error('Assign a job first.');
+
+                return self::FAILURE;
+            }
+            if ($admin->invitation_pending && in_array($action, ['enrol', 'recover'], true)) {
+                $this->error('Use the email action to send a new invitation.');
 
                 return self::FAILURE;
             }
             $admin->tokens()->delete();
             Password::broker('admin_users')->deleteToken($admin);
             $admin->clearChallenge();
+            if ($action === 'email') {
+                AdminActivation::send($admin);
+                $this->info('Activation email sent. The link expires in 15 minutes.');
+
+                return self::SUCCESS;
+            }
             $admin->mfa_activation_hash = null;
             $admin->mfa_activation_expires_at = null;
             if ($action === 'assign') {
+                if ($admin->disabled_at) {
+                    $admin->disabled_at = null;
+                    $admin->invitation_pending = true;
+                }
                 $admin->job_role = $job;
             } else {
                 $admin->mfa_secret = null;
@@ -123,6 +139,8 @@ final class AdminAccess extends Command
                 $admin->mfa_recovery_hashes = null;
                 if ($action === 'disable') {
                     $admin->job_role = null;
+                    $admin->disabled_at = now();
+                    $admin->invitation_pending = false;
                     $admin->password = bin2hex(random_bytes(32)).'!';
                     $admin->password_changed_at = null;
                 } else {

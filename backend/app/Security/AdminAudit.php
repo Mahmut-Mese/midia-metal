@@ -13,7 +13,7 @@ final class AdminAudit
         AuditLog::create([
             'admin_user_id' => $adminId,
             'action' => $event,
-            'changes' => Arr::only($context, ['route', 'method', 'status', 'order_id', 'job_role']),
+            'changes' => Arr::only($context, ['route', 'method', 'status', 'order_id', 'job_role', 'target_admin_id']),
         ]);
     }
 }

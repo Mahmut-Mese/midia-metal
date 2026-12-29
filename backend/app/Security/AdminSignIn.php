@@ -24,19 +24,58 @@ final class AdminSignIn
             'password' => ['required', 'string', 'max:1024'],
         ]);
         $admin = AdminUser::where('email', $data['email'])->first();
-        if (! $admin || ! Hash::check($data['password'], $admin->password)) {
+        if (! $admin || $admin->disabled_at || $admin->invitation_pending || ! Hash::check($data['password'], $admin->password)) {
             AdminAudit::record('admin.login_failed', $admin?->id);
             throw ValidationException::withMessages(['email' => ['The provided credentials are incorrect.']]);
         }
 
         return DB::transaction(function () use ($admin) {
             $current = AdminUser::lockForUpdate()->findOrFail($admin->id);
-            abort_unless(hash_equals($admin->password, $current->password), 410, 'Sign in again.');
+            abort_unless(hash_equals($admin->password, $current->password) && ! $current->disabled_at && ! $current->invitation_pending, 410, 'Sign in again.');
             $current->clearChallenge();
             $step = $current->mfa_last_step === null ? 'activation' : 'verify';
             AdminAudit::record('admin.password_verified', $current->id);
 
+            if ($step === 'activation') {
+                if ($current->canEnrol() && ! $current->hasActivationCode()) {
+                    AdminActivation::send($current);
+                }
+
+                return $this->challenge($current, $step, [
+                    'activation_allowed' => $current->canEnrol(),
+                    'activation_sent' => $current->canEnrol() && $current->hasActivationCode(),
+                ]);
+            }
+
             return $this->challenge($current, $step);
+        });
+    }
+
+    public function sendActivation(Request $request): JsonResponse
+    {
+        $data = $request->validate(['challenge' => self::CHALLENGE]);
+
+        return DB::transaction(function () use ($data) {
+            $admin = $this->pending($data['challenge']);
+            abort_if($admin->invitation_pending, 403, 'Ask your manager for a new invitation.');
+            AdminActivation::send($admin);
+
+            return response()->json(['message' => 'Check your email for a new activation link and code.']);
+        });
+    }
+
+    public function acceptInvite(Request $request): JsonResponse
+    {
+        $data = $request->validate(['activation_code' => ['required', 'string', 'regex:/^[a-f0-9]{32}$/D']]);
+
+        return DB::transaction(function () use ($data) {
+            $digest = hash('sha256', $data['activation_code']);
+            $admin = AdminUser::where('mfa_activation_hash', $digest)->where('invitation_pending', true)
+                ->lockForUpdate()->first();
+            abort_unless($admin && $admin->canEnrol() && $admin->hasActivationCode() && $admin->mfa_secret === null
+                && hash_equals($admin->mfa_activation_hash, $digest), 422, 'This invitation is invalid or expired. Ask your manager for a new one.');
+
+            return $this->beginSetup($admin);
         });
     }
 
@@ -57,7 +96,7 @@ final class AdminSignIn
     private function pending(#[\SensitiveParameter] string $nonce): AdminUser
     {
         $admin = AdminUser::where('challenge_hash', hash('sha256', $nonce))->lockForUpdate()->first();
-        abort_unless($admin && $admin->challenge_expires_at?->isFuture(), 410, 'Sign in again.');
+        abort_unless($admin && ! $admin->disabled_at && $admin->challenge_expires_at?->isFuture(), 410, 'Sign in again.');
 
         abort_if(RateLimiter::tooManyAttempts('admin-factor:'.$admin->id, 5), 429, 'Wait before trying again.');
 
@@ -70,17 +109,23 @@ final class AdminSignIn
 
         return DB::transaction(function () use ($data) {
             $admin = $this->pending($data['challenge']);
-            if ($admin->mfa_secret !== null || ! $admin->mfa_activation_expires_at?->isFuture()
+            if (! $admin->canEnrol() || $admin->invitation_pending || $admin->mfa_secret !== null || ! $admin->hasActivationCode()
                 || ! hash_equals((string) $admin->mfa_activation_hash, hash('sha256', $data['activation_code']))) {
                 return $this->reject($admin, 'activation_code');
             }
-            $admin->mfa_activation_hash = null;
-            $admin->mfa_activation_expires_at = null;
-            $admin->mfa_secret = bin2hex(random_bytes(20));
-            AdminAudit::record('admin.activation_used', $admin->id);
 
-            return $this->challenge($admin, 'enrol', Authenticator::setup($admin->mfa_secret, $admin->email));
+            return $this->beginSetup($admin);
         });
+    }
+
+    private function beginSetup(AdminUser $admin): JsonResponse
+    {
+        $admin->mfa_activation_hash = null;
+        $admin->mfa_activation_expires_at = null;
+        $admin->mfa_secret = bin2hex(random_bytes(20));
+        AdminAudit::record('admin.activation_used', $admin->id);
+
+        return $this->challenge($admin, 'enrol', Authenticator::setup($admin->mfa_secret, $admin->email));
     }
 
     public function verify(Request $request): JsonResponse
@@ -95,6 +140,7 @@ final class AdminSignIn
                 $request->validate(['new_password' => AdminPassword::rules()]);
             }
             $enrol = $admin->mfa_last_step === null;
+            abort_if($enrol && ! $admin->canEnrol(), 403, 'Ask your manager to approve access.');
             $step = Authenticator::match($admin->mfa_secret, $data['code'], $admin->mfa_last_step);
             if ($step !== null) {
                 $admin->mfa_last_step = $step;
@@ -106,6 +152,7 @@ final class AdminSignIn
 
             $result = [];
             if ($enrol) {
+                $admin->invitation_pending = false;
                 $codes = array_map(fn () => implode('-', str_split(bin2hex(random_bytes(16)), 8)), range(1, 8));
                 $admin->mfa_recovery_hashes = array_map(fn ($code) => hash('sha256', $code), $codes);
                 $result['recovery_codes'] = $codes;

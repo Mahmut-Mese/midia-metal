@@ -28,12 +28,14 @@ if (! $app->environment('testing') || $connection->getDriverName() !== 'sqlite'
 
 $email = 'manager-'.bin2hex(random_bytes(10)).'@example.test';
 $password = bin2hex(random_bytes(20)).'!';
-$pending = ($argv[1] ?? '') === 'pending';
+$invited = ($argv[1] ?? '') === 'invited';
+$pending = $invited || ($argv[1] ?? '') === 'pending';
 $activationCode = $pending ? bin2hex(random_bytes(16)) : null;
 $secret = $pending ? null : bin2hex(random_bytes(20));
 AdminUser::forceCreate([
     'name' => 'Browser test manager', 'email' => $email, 'password' => $password,
     'role' => 'admin', 'job_role' => 'manager', 'password_changed_at' => $pending ? null : now(),
+    'invitation_pending' => $invited,
     'mfa_secret' => $secret, 'mfa_last_step' => $pending ? null : 0,
     'mfa_activation_hash' => $pending ? hash('sha256', $activationCode) : null,
     'mfa_activation_expires_at' => $pending ? now()->addMinutes(10) : null,

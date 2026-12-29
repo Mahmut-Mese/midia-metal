@@ -18,6 +18,7 @@ const renderLayout = (path = '/admin') => render(
             <Route path="/admin" element={<AdminLayout />}>
                 <Route index element={<h1>Dashboard content</h1>} />
                 <Route path="settings" element={<h1>Settings content</h1>} />
+                <Route path="staff" element={<h1>Staff access content</h1>} />
                 <Route path="products" element={<h1>Products content</h1>} />
                 <Route path="sales-channels" element={<h1>Channels content</h1>} />
                 <Route path="orders" element={<h1>Orders content</h1>} />
@@ -61,6 +62,22 @@ describe('admin session and navigation recovery', () => {
         expect(screen.getAllByRole('link').map(link => link.textContent)).toEqual(links);
         expect(screen.getByRole('link', { name: home })).toHaveAttribute('aria-current', 'page');
         expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('lets managers open staff access from the menu', async () => {
+        fetchMock.mockResolvedValueOnce(manager);
+        renderLayout();
+        fireEvent.click(await screen.findByRole('link', { name: 'Staff access' }));
+        await screen.findByText('Staff access content');
+        expect(screen.getByRole('link', { name: 'Staff access' })).toHaveAttribute('aria-current', 'page');
+    });
+
+    it.each(['catalogue', 'content', 'fulfilment'])('keeps %s out of staff access on direct navigation', async job_role => {
+        fetchMock.mockResolvedValueOnce({ id: 2, job_role });
+        renderLayout('/admin/staff');
+        await screen.findByRole('heading', { name: /^(Products|Blog|Orders) content$/ });
+        expect(screen.queryByText('Staff access content')).toBeNull();
+        expect(screen.queryByRole('link', { name: 'Staff access' })).toBeNull();
     });
 
     it('redirects an unauthorised deep link before the protected page mounts', async () => {

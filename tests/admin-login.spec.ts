@@ -4,8 +4,8 @@ import { test, expect, hydrated, freshAdmin, authenticatorCode } from './support
 
 test.use({ trace: 'off', screenshot: 'off' });
 
-async function passwordLogin(page: Page, admin: { email: string; password: string }) {
-  await page.goto('/admin/login');
+async function passwordLogin(page: Page, admin: { email: string; password: string }, fragment = '') {
+  await page.goto('/admin/login' + fragment);
   await hydrated(page);
   const email = page.getByLabel('Email Address', { exact: true });
   const password = page.getByLabel('Password', { exact: true });
@@ -20,6 +20,35 @@ async function passwordLogin(page: Page, admin: { email: string; password: strin
   await expect(page).toHaveURL(/\/admin\/login$/);
   expect((await page.context().cookies()).some(cookie => cookie.name === 'admin_token')).toBe(false);
 }
+
+test('an emailed activation link still requires the existing password before QR setup', async ({ page }) => {
+  const admin = freshAdmin('pending');
+  await passwordLogin(page, admin, '#activation=' + admin.activationCode);
+  await expect(page.getByRole('img', { name: 'Scan in your authenticator app' })).toBeVisible();
+  expect((await page.context().cookies()).some(cookie => cookie.name === 'admin_token')).toBe(false);
+});
+
+test('an invitation is consumed on acceptance and MFA gates the staff directory', async ({ page }) => {
+  const admin = freshAdmin('invited');
+  await page.goto('/admin/login#invite=' + admin.activationCode);
+  await hydrated(page);
+  await expect(page).toHaveURL(/\/admin\/login$/);
+  await page.getByRole('button', { name: 'Accept invitation' }).click();
+  await page.getByText('Manual setup key').click();
+  const secret = decodeManualKey(await page.locator('details code').innerText());
+  expect((await page.context().cookies()).some(cookie => cookie.name === 'admin_token')).toBe(false);
+  const password = randomBytes(20).toString('hex') + '!';
+  await page.getByLabel('New password', { exact: true }).fill(password);
+  await page.getByLabel('Confirm new password', { exact: true }).fill(password);
+  await page.getByLabel('Authenticator code', { exact: true }).fill(authenticatorCode(secret));
+  await page.getByRole('button', { name: 'Verify and sign in' }).click();
+  await expect(page.getByRole('list', { name: 'Recovery codes' }).getByRole('listitem')).toHaveCount(8);
+  await page.getByRole('checkbox', { name: /saved my recovery codes/ }).check();
+  await page.getByRole('button', { name: 'Continue to dashboard' }).click();
+  await page.getByRole('link', { name: /Staff access/i }).click();
+  await expect(page).toHaveURL(/\/admin\/staff$/);
+  await expect(page.getByRole('button', { name: /invite staff/i })).toBeVisible();
+});
 
 test('admin requires an authenticator code before a dashboard session starts', async ({ page }) => {
   const admin = freshAdmin();

@@ -25,6 +25,8 @@ final class AdminPassword
         }
         $admin->password = Hash::make($password);
         $admin->password_changed_at = now();
+        $admin->mfa_activation_hash = null;
+        $admin->mfa_activation_expires_at = null;
         $admin->clearChallenge();
         $admin->tokens()->delete();
         AdminAudit::record('admin.password_changed', $admin->id);

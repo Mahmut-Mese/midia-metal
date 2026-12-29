@@ -117,6 +117,8 @@ Route::prefix('v1')->group(function () {
 // Admin Auth
 Route::prefix('admin')->middleware(SecureAdminTransport::class)->group(function () {
     Route::post('/login', [Admin\AuthController::class, 'login'])->middleware('throttle:5,1');
+    Route::post('/login/send-activation', [Admin\AuthController::class, 'sendActivation'])->middleware('throttle:3,1,send-activation:');
+    Route::post('/login/accept-invite', [Admin\AuthController::class, 'acceptInvite'])->middleware('throttle:5,1,accept-invite:');
     Route::post('/login/activate', [Admin\AuthController::class, 'activate'])->middleware('throttle:5,1,activation:');
     Route::post('/login/verify', [Admin\AuthController::class, 'verify'])->middleware('throttle:5,1,mfa:');
     Route::post('/forgot-password', [Admin\AuthController::class, 'forgotPassword'])->middleware('throttle:3,1');
@@ -126,6 +128,12 @@ Route::prefix('admin')->middleware(SecureAdminTransport::class)->group(function 
     Route::middleware(['admin.cookie', 'auth:sanctum', 'admin.only', AdminJobAccess::class, 'throttle:120,1'])->group(function () {
         Route::get('/me', [Admin\AuthController::class, 'me']);
         Route::post('/logout', [Admin\AuthController::class, 'logout']);
+
+        Route::get('/staff', [Admin\StaffAccessController::class, 'index']);
+        Route::post('/staff', [Admin\StaffAccessController::class, 'store'])->middleware('throttle:5,1,staff-invite:');
+        Route::post('/staff/{id}/{action}', [Admin\StaffAccessController::class, 'update'])
+            ->whereNumber('id')->whereIn('action', ['assign', 'activate', 'recover', 'disable'])
+            ->middleware('throttle:10,1,staff-update:');
 
         // Dashboard
         Route::get('/dashboard', [Admin\DashboardController::class, 'index']);

@@ -14,6 +14,8 @@ describe('strict admin authentication responses', () => {
 
     it.each([
         ['/admin/login', 202, 200],
+        ['/admin/login/send-activation', 200, 202],
+        ['/admin/login/accept-invite', 202, 200],
         ['/admin/login/activate', 202, 200],
         ['/admin/login/verify', 200, 202],
     ] as const)('rejects unexpected success status for %s', async (endpoint, expected, returned) => {

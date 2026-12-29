@@ -22,3 +22,33 @@ Listing approval can affect live offers and Google Shopping campaigns. Restrict 
 - Use the admin audit trail to investigate unexpected access. Job checks record the admin identifier, route template, HTTP method, response status and local order ID when available. Request bodies, query strings and marketplace references are excluded from these events.
 - Review new controller actions before granting access. New actions require explicit inclusion in `AdminJobAccess` for non-manager jobs. UI visibility alone cannot grant access.
 - Run `php vendor/bin/phpunit tests/Feature/AdminJobAccessTest.php` from `backend` to verify role boundaries, including indirect order access through Sales Channels and embedded shipping responses.
+
+## Staff access
+
+Managers can open **Staff access** at `/admin/staff`. Verify the person's identity
+and work email through a trusted channel before confirming a change. Enter your
+own password. A second manager must handle changes to your own account.
+
+- **Invite staff** sends a single-use link. Choose the narrowest role the person
+  needs. The recipient accepts the invitation, sets a password, connects their
+  authenticator and saves the eight recovery codes privately.
+- **Assign role** approves an existing account. The next password sign-in sends
+  the initial activation email. A manager can also send it from **Manage**.
+  Staff can paste the code into the current sign-in or follow the link and sign
+  in again. Opening a link alone does not consume it.
+- Activation links expire after 15 minutes. Each setup screen lasts five minutes.
+  Wait one minute before resending. A new email replaces the previous link.
+  If a new staff member closes setup after accepting an invitation, a manager
+  must resend the invitation.
+- For a forgotten password, use **Forgot password**. For a lost device, use
+  **Use a recovery code** after entering the password. If both factors are lost,
+  verify the person independently before choosing **Reset authenticator**.
+  That action revokes sessions, the previous authenticator and recovery codes.
+  The user must sign in with their password, use the emailed link, set up MFA
+  and change their password. If they also need a password reset, complete it
+  first and sign in again to trigger a fresh activation email.
+- **Disable access** revokes access immediately. To restore access, reassign a
+  role and send an invitation for fresh credentials.
+
+The first manager still requires verified owner approval. See
+[first manager and emergency access](amazon-security-rollout.md#enrol-staff).

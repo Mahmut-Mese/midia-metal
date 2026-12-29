@@ -53,7 +53,8 @@ export type AdminChallenge = {
   challenge: string;
   password_change_required: boolean;
 } & (
-  | { step: 'activation' | 'verify' }
+  | { step: 'activation'; activation_allowed?: boolean; activation_sent?: boolean }
+  | { step: 'verify' }
   | { step: 'enrol'; qr_code?: string; setup_key?: string }
 );
 

@@ -17,7 +17,7 @@ class AdminUser extends Authenticatable
 
     protected $hidden = ['password', 'remember_token', 'mfa_secret', 'mfa_last_step',
         'mfa_recovery_hashes', 'mfa_activation_hash', 'mfa_activation_expires_at',
-        'challenge_hash', 'challenge_expires_at', 'challenge_failures'];
+        'challenge_hash', 'challenge_expires_at', 'challenge_failures', 'invitation_pending', 'disabled_at'];
 
     protected $casts = [
         'password' => 'hashed',
@@ -27,11 +27,23 @@ class AdminUser extends Authenticatable
         'mfa_recovery_hashes' => 'array',
         'mfa_activation_expires_at' => 'immutable_datetime',
         'challenge_expires_at' => 'immutable_datetime',
+        'invitation_pending' => 'boolean',
+        'disabled_at' => 'immutable_datetime',
     ];
 
     public function needsPasswordChange(): bool
     {
-        return ! $this->password_changed_at || $this->password_changed_at->addDays(365)->lte(now());
+        return $this->invitation_pending || ! $this->password_changed_at || $this->password_changed_at->addDays(365)->lte(now());
+    }
+
+    public function canEnrol(): bool
+    {
+        return ! $this->disabled_at && $this->mfa_last_step === null && in_array($this->job_role, self::JOBS, true);
+    }
+
+    public function hasActivationCode(): bool
+    {
+        return $this->mfa_activation_hash !== null && $this->mfa_activation_expires_at?->isFuture();
     }
 
     public function clearChallenge(): void

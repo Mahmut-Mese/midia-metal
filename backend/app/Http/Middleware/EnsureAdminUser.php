@@ -21,7 +21,7 @@ class EnsureAdminUser
         }
 
         $token = $user->currentAccessToken();
-        if (! $token || ! in_array('admin', $token->abilities ?? [], true)
+        if ($user->disabled_at || ! $token || ! in_array('admin', $token->abilities ?? [], true)
             || ! in_array('mfa', $token->abilities ?? [], true)
             || $user->mfa_last_step === null || $user->needsPasswordChange()) {
             abort(401, 'Sign in again with your authenticator.');
