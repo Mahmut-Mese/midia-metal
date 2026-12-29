@@ -3,6 +3,11 @@
 // Read-only account checks are independent of seller dispatch. Never place
 // these credentials in the public frontend environment or send them to the UI.
 return [
+    // Independent of account verification, order import and dispatch.
+    'catalogue' => [
+        'amazon-uk' => ['read' => env('AMAZON_UK_OFFERS_ENABLED', false), 'write' => env('AMAZON_UK_PUBLISH_ENABLED', false)],
+        'ebay-uk' => ['read' => env('EBAY_UK_OFFERS_ENABLED', false), 'write' => env('EBAY_UK_PUBLISH_ENABLED', false)],
+    ],
     'checks_enabled' => env('CHANNEL_ACCOUNT_CHECKS_ENABLED', false),
     'amazon-uk' => [
         'enabled' => env('AMAZON_UK_DISPATCH_ENABLED', false),

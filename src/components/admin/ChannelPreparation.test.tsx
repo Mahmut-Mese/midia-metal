@@ -18,13 +18,14 @@ const item = {
         { listing_id: "A1", sku: "FILTER-A", title: "Example filter" },
         { listing_id: "A2", sku: "FILTER-A", title: "Conflicting filter", conflict: true },
     ] },
+    reserved: { amazon_allocated: 0, ebay_allocated: 0 }, approved: [],
     preparation: { amazon_allocated: 2, ebay_allocated: 0, unit_cost_pence: 2000, manufacturer: "Example" },
 };
 const product = {
     id: 83, product_code: "FILTER", name: "Filters", price: "£120.00", active: true, track_stock: true,
     variant_mode: "combination", variant_options: ["Finish"], inventory_version: 6,
     variants: [
-        { item_id: "first", attributes: { Finish: "A" }, stock: 10, safety_stock: 1, held_stock: 2, allocated_stock: 2, price: "120" },
+        { item_id: "first", attributes: { Finish: "A" }, stock: 10, safety_stock: 1, held_stock: 2, allocated_stock: 0, price: "120" },
         { item_id: "second", attributes: { Finish: "B" }, stock: 40, price: "140" },
     ],
     channel_items: [item, { ...item, item_id: "second", sku: "FILTER-B", size: "B", drafts: [], preparation: {} }],
@@ -50,17 +51,17 @@ async function save() {
 }
 const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
-it("reserves the selected size once, updates stock details, and saves only product edits and the explicit link", async () => {
+it("plans the selected size without reducing website stock, and saves only product edits and the explicit link", async () => {
     await open();
     fireEvent.click(screen.getByText(/Readiness · Last saved/));
     expect(screen.getByText("Check the category.")).toBeVisible();
     fireEvent.click(screen.getByText(/Stock allocation/));
-    expect(screen.getByText("Website & Google · 5")).toBeVisible();
+    expect(screen.getByText("Website & Google · 7")).toBeVisible();
     change("Amazon UK units", "9");
     expect(screen.getByText(/Short by 2 units/)).toBeVisible();
     change("Amazon UK units", "4");
     fireEvent.click(screen.getByText("Stock details"));
-    expect(screen.getByText("Available 3")).toBeVisible();
+    expect(screen.getByText("Available 7")).toBeVisible();
     fireEvent.click(screen.getByText(/Marketplace details/));
     expect(screen.getByText("Suggested · A1")).toBeVisible();
     expect(screen.getByText("Prepare a new listing")).toBeDisabled();

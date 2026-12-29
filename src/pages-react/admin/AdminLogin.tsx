@@ -1,113 +1,317 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { toast } from "sonner";
-import { Eye, EyeOff, Lock, Mail } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { Eye, EyeOff, Lock, Mail, ShieldCheck } from "lucide-react";
+import { apiFetch, type ApiError } from "@/lib/api";
+import { adminPassword, passwordHint } from "@/lib/adminPassword";
+import type { AdminChallenge, AdminSession } from "@/types/api";
 
-export default function AdminLogin() {
+const primary = "flex min-h-11 w-full items-center justify-center rounded-md bg-[#10275c] px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#183977] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#10275c] disabled:opacity-50";
+const link = "text-sm font-semibold text-[#14588e] underline-offset-4 hover:underline focus-visible:underline";
+const label = "block text-sm font-medium text-[#10275c]";
+const input = "mt-2 block min-h-11 w-full rounded-md border border-slate-300 px-3 py-2 text-base shadow-sm focus:border-[#14588e] focus:ring-1 focus:ring-[#14588e]";
+
+function Credentials({ loading, submit }: { loading: boolean; submit: (email: string, password: string) => void }) {
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [emailEditable, setEmailEditable] = useState(false);
     const [passwordEditable, setPasswordEditable] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
-    const [loading, setLoading] = useState(false);
-    const navigate = useNavigate();
 
-    const handleLogin = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (loading || !emailEditable || !passwordEditable || !email.trim() || !password) return;
-        setLoading(true);
-        try {
-            await apiFetch("/admin/login", {
-                method: "POST",
-                body: JSON.stringify({ email: email.trim(), password }),
-            });
-            toast.success("Welcome back, Admin!");
-            navigate("/admin");
-        } catch (error: any) {
-            toast.error(error.message || "Invalid credentials. Please try again.");
-        } finally {
-            setLoading(false);
-        }
-    };
+    function handleLogin(event: FormEvent) {
+        event.preventDefault();
+        if (!loading && emailEditable && passwordEditable && email.trim() && password) submit(email.trim(), password);
+    }
 
     return (
-        <div className="flex min-h-screen items-center justify-center bg-[#f4f5f7] px-4">
-            <div className="w-full max-w-md rounded-lg bg-white p-8 shadow-xl">
-                <div className="mb-8 text-center">
-                    <h1 className="text-3xl font-bold text-[#10275c] font-sans">Midia Admin</h1>
-                    <p className="mt-2 text-sm text-[#6f7e9a]">Sign in to access your dashboard</p>
+        <form method="post" aria-busy={loading} onSubmit={handleLogin} autoComplete="off" className="space-y-5">
+            <div>
+                <label htmlFor="admin-login-email" className="block text-sm font-medium text-[#10275c]">Email Address</label>
+                <div className="relative mt-2 rounded-md shadow-sm">
+                    <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
+                        <Mail className="h-5 w-5 text-gray-400" />
+                    </div>
+                    <input
+                        id="admin-login-email"
+                        name="email"
+                        type="email"
+                        required
+                        // Keep saved credentials from filling the form before the user enters a field.
+                        readOnly={!emailEditable}
+                        onPointerDown={() => setEmailEditable(true)}
+                        onFocus={() => setEmailEditable(true)}
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        className="block w-full rounded-md border-0 py-2.5 pl-10 ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-inset focus:ring-[#22a3e6] sm:text-sm sm:leading-6"
+                        placeholder="Enter your email address"
+                        autoComplete="off"
+                    />
                 </div>
-
-                <form onSubmit={handleLogin} autoComplete="off" className="space-y-6">
-                    <div>
-                        <label htmlFor="admin-login-email" className="block text-sm font-medium text-[#10275c]">Email Address</label>
-                        <div className="relative mt-2 rounded-md shadow-sm">
-                            <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
-                                <Mail className="h-5 w-5 text-gray-400" />
-                            </div>
-                            <input
-                                id="admin-login-email"
-                                name="email"
-                                type="email"
-                                required
-                                // Keep saved credentials from filling the form before the user enters a field.
-                                readOnly={!emailEditable}
-                                onPointerDown={() => setEmailEditable(true)}
-                                onFocus={() => setEmailEditable(true)}
-                                value={email}
-                                onChange={(e) => setEmail(e.target.value)}
-                                className="block w-full rounded-md border-0 py-2.5 pl-10 ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-inset focus:ring-[#22a3e6] sm:text-sm sm:leading-6"
-                                placeholder="Enter your email address"
-                                autoComplete="off"
-                            />
-                        </div>
-                    </div>
-
-                    <div>
-                        <label htmlFor="admin-login-password" className="block text-sm font-medium text-[#10275c]">Password</label>
-                        <div className="relative mt-2 rounded-md shadow-sm">
-                            <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
-                                <Lock className="h-5 w-5 text-gray-400" />
-                            </div>
-                            <input
-                                id="admin-login-password"
-                                name="password"
-                                type={showPassword ? "text" : "password"}
-                                required
-                                readOnly={!passwordEditable}
-                                onPointerDown={() => setPasswordEditable(true)}
-                                onFocus={() => setPasswordEditable(true)}
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                                className="block w-full rounded-md border-0 py-2.5 pl-10 pr-10 ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-inset focus:ring-[#22a3e6] sm:text-sm sm:leading-6"
-                                placeholder="Enter your password"
-                                autoComplete="off"
-                            />
-                            <button
-                                type="button"
-                                aria-label={showPassword ? "Hide password" : "Show password"}
-                                className="absolute inset-y-0 right-0 flex items-center pr-3"
-                                onClick={() => setShowPassword(!showPassword)}
-                            >
-                                {showPassword ? (
-                                    <EyeOff className="h-5 w-5 text-gray-400" />
-                                ) : (
-                                    <Eye className="h-5 w-5 text-gray-400" />
-                                )}
-                            </button>
-                        </div>
-                    </div>
-
-                    <button
-                        type="submit"
-                        disabled={loading || !emailEditable || !passwordEditable || !email.trim() || !password}
-                        className="flex w-full justify-center rounded-md bg-[#eb5c10] px-3 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#d4500b] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#eb5c10] disabled:opacity-50"
-                    >
-                        {loading ? "Signing in..." : "Sign in"}
-                    </button>
-                </form>
             </div>
+
+            <div>
+                <label htmlFor="admin-login-password" className="block text-sm font-medium text-[#10275c]">Password</label>
+                <div className="relative mt-2 rounded-md shadow-sm">
+                    <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
+                        <Lock className="h-5 w-5 text-gray-400" />
+                    </div>
+                    <input
+                        id="admin-login-password"
+                        name="password"
+                        type={showPassword ? "text" : "password"}
+                        required
+                        readOnly={!passwordEditable}
+                        onPointerDown={() => setPasswordEditable(true)}
+                        onFocus={() => setPasswordEditable(true)}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="block w-full rounded-md border-0 py-2.5 pl-10 pr-10 ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-inset focus:ring-[#22a3e6] sm:text-sm sm:leading-6"
+                        placeholder="Enter your password"
+                        autoComplete="off"
+                    />
+                    <button
+                        type="button"
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                        className="absolute inset-y-0 right-0 flex items-center pr-3"
+                        onClick={() => setShowPassword(!showPassword)}
+                    >
+                        {showPassword ? (
+                            <EyeOff className="h-5 w-5 text-gray-400" />
+                        ) : (
+                            <Eye className="h-5 w-5 text-gray-400" />
+                        )}
+                    </button>
+                </div>
+            </div>
+
+            <button
+                type="submit"
+                disabled={loading || !emailEditable || !passwordEditable || !email.trim() || !password}
+                className={primary}
+            >
+                {loading ? "Checking…" : "Sign in"}
+            </button>
+            <div className="text-center"><Link to="/admin/forgot-password" className={link}>Forgot password?</Link></div>
+        </form>
+    );
+}
+
+function Setup({ challenge }: { challenge: Extract<AdminChallenge, { step: "enrol" }> }) {
+    return (
+        <div className="space-y-3 text-sm text-slate-700">
+            <p>In your authenticator app, add a new account and scan this QR code or enter the setup key. Keep both private.</p>
+            {challenge.qr_code && <img src={challenge.qr_code} alt="Scan in your authenticator app" width={184} height={184} className="mx-auto" />}
+            {challenge.setup_key && <details className="rounded-md bg-slate-50 p-3" open={!challenge.qr_code}>
+                <summary className="cursor-pointer font-medium text-[#10275c]">Manual setup key</summary>
+                <code className="mt-2 block select-all break-all tracking-wide">{challenge.setup_key}</code>
+            </details>}
         </div>
+    );
+}
+
+type VerifyPayload = {
+    code: string;
+    new_password?: string;
+    new_password_confirmation?: string;
+} | { activation_code: string };
+
+function ChallengeForm({ challenge, loading, cancel, submit, report }: {
+    challenge: AdminChallenge;
+    loading: boolean;
+    cancel: () => void;
+    submit: (payload: VerifyPayload) => void;
+    report: (message: string) => void;
+}) {
+    const [recovery, setRecovery] = useState(false);
+    const activation = challenge.step === "activation";
+    const rotate = !activation && challenge.password_change_required;
+    const codeName = activation ? "Activation code" : recovery ? "Recovery code" : "Authenticator code";
+
+    function handleCode(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        if (loading) return;
+        const fields = new FormData(event.currentTarget);
+        const code = String(fields.get("code") || "").trim();
+        if (!code) return report("Enter your code.");
+        if (activation) return submit({ activation_code: code });
+        if (!recovery && !/^\d{6}$/.test(code)) return report("Enter the six digits shown in your authenticator app.");
+        const payload: VerifyPayload = { code };
+        if (rotate) {
+            const result = adminPassword.safeParse(fields.get("new_password"));
+            if (!result.success) return report(result.error.issues[0].message);
+            if (result.data !== fields.get("new_password_confirmation")) return report("The new passwords do not match.");
+            payload.new_password = result.data;
+            payload.new_password_confirmation = result.data;
+        }
+        submit(payload);
+    }
+
+    return (
+        <form method="post" autoComplete="off" aria-busy={loading} onSubmit={handleCode} className="space-y-5">
+            {challenge.step === "enrol" ? <Setup challenge={challenge} /> :
+                <p id="code-help" className="text-sm text-slate-700">
+                    {activation ? "Enter the one-time activation code provided by your administrator to set up your authenticator app."
+                        : recovery ? "Enter one unused code from the recovery codes you saved when you set up your account."
+                            : "Open your authenticator app and enter the six-digit code for Midia Admin."}
+                </p>}
+            <div>
+                <label className={label} htmlFor="login-code">{codeName}</label>
+                <input key={codeName} id="login-code" name="code" type="text" required disabled={loading}
+                    aria-describedby={challenge.step === "enrol" ? undefined : "code-help"}
+                    inputMode={activation || recovery ? "text" : "numeric"} autoComplete="one-time-code"
+                    spellCheck={false} autoCapitalize="none" className={input + " font-mono tracking-wider"} />
+                {challenge.step === "verify" && <button type="button" disabled={loading} className={link + " mt-3"}
+                    onClick={() => { setRecovery(!recovery); report(""); }}>
+                    {recovery ? "Use my authenticator app" : "Use a recovery code"}
+                </button>}
+            </div>
+            {rotate && <fieldset disabled={loading} className="space-y-3">
+                <legend className="font-semibold text-[#10275c]">Update your password to continue</legend>
+                <p id="password-hint" className="text-sm text-slate-600">{passwordHint}</p>
+                <label className={label}>New password
+                    <input name="new_password" type="password" required autoComplete="new-password" aria-describedby="password-hint" className={input} />
+                </label>
+                <label className={label}>Confirm new password
+                    <input name="new_password_confirmation" type="password" required autoComplete="new-password" className={input} />
+                </label>
+            </fieldset>}
+            <button type="submit" disabled={loading} className={primary}>
+                {loading ? "Checking…" : activation ? "Continue to setup" : "Verify and sign in"}
+            </button>
+            <button type="button" disabled={loading} className={link + " w-full"} onClick={cancel}>Cancel and start again</button>
+        </form>
+    );
+}
+
+function RecoveryCodes({ codes, done }: { codes: string[]; done: () => void }) {
+    const [saved, setSaved] = useState(false);
+    return (
+        <div className="space-y-5 text-sm text-slate-700">
+            <p>Save these codes in a password manager or another secure place. Each code works once if you lose your authenticator. You will only see them here.</p>
+            <ul aria-label="Recovery codes" className="grid grid-cols-1 gap-2 rounded-lg bg-slate-50 p-4 text-center font-mono text-[#10275c] sm:grid-cols-2">
+                {codes.map((code, index) => <li key={index} className="break-all">{code}</li>)}
+            </ul>
+            <label className="flex items-start gap-2 font-medium">
+                <input type="checkbox" checked={saved} onChange={event => setSaved(event.target.checked)} className="mt-0.5 h-4 w-4" />
+                I’ve saved my recovery codes securely
+            </label>
+            <button type="button" className={primary} disabled={!saved} onClick={done}>Continue to dashboard</button>
+        </div>
+    );
+}
+
+const titles = {
+    login: "Midia Admin",
+    activation: "Activate your account",
+    enrol: "Set up your authenticator",
+    verify: "Verify your sign-in",
+    saved: "Save your recovery codes",
+};
+
+function validChallenge(response: AdminChallenge, activating: boolean): boolean {
+    if (!response || typeof response.challenge !== "string" || !response.challenge ||
+        typeof response.password_change_required !== "boolean") return false;
+    if (!activating) return response.step === "activation" || response.step === "verify";
+    if (response.step !== "enrol") return false;
+    const { qr_code, setup_key } = response;
+    return Boolean(qr_code || setup_key) && (!qr_code || /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(qr_code))
+        && (!setup_key || /^[A-Z2-7]+=*$/i.test(setup_key));
+}
+
+export default function AdminLogin() {
+    const [challenge, setChallenge] = useState<AdminChallenge | null>(null);
+    const [codes, setCodes] = useState<string[]>([]);
+    const [error, setError] = useState("");
+    const [loading, setLoading] = useState(false);
+    const heading = useRef<HTMLHeadingElement>(null);
+    const pending = useRef<AbortController | null>(null);
+    const navigate = useNavigate();
+    const step = codes.length ? "saved" : challenge?.step ?? "login";
+
+    useEffect(() => {
+        heading.current?.focus();
+    }, [step]);
+
+    useEffect(() => {
+        // A restored browser history entry should start with a fresh challenge.
+        const restore = (event: PageTransitionEvent) => {
+            if (event.persisted) window.location.reload();
+        };
+        window.addEventListener("pageshow", restore);
+        return () => {
+            window.removeEventListener("pageshow", restore);
+            pending.current?.abort();
+        };
+    }, []);
+
+    function restart(message = "") {
+        setChallenge(null);
+        setCodes([]);
+        setError(message);
+    }
+
+    function finish() {
+        setCodes([]);
+        navigate("/admin", { replace: true });
+    }
+
+    async function submit(data: { email: string; password: string } | VerifyPayload) {
+        if (pending.current) return;
+        const controller = new AbortController();
+        pending.current = controller;
+        setLoading(true);
+        setError("");
+        const options: RequestInit = {
+            method: "POST", cache: "no-store", redirect: "error", signal: controller.signal,
+            body: JSON.stringify(challenge ? { challenge: challenge.challenge, ...data } : data),
+        };
+        try {
+            if (!challenge || challenge.step === "activation") {
+                const response = await apiFetch<AdminChallenge>(challenge ? "/admin/login/activate" : "/admin/login", options, 202);
+                if (controller.signal.aborted) return;
+                if (!validChallenge(response, Boolean(challenge))) return restart("Unable to start verification. Please sign in again.");
+                setChallenge(response);
+                return;
+            }
+            const response = await apiFetch<AdminSession>("/admin/login/verify", options, 200);
+            if (controller.signal.aborted) return;
+            if (!response?.user?.id) return restart("Unable to confirm your sign-in. Please try again.");
+            setChallenge(null);
+            if (Array.isArray(response.recovery_codes) && response.recovery_codes.length &&
+                response.recovery_codes.every(code => typeof code === "string" && code)) {
+                setCodes(response.recovery_codes);
+            } else {
+                finish();
+            }
+        } catch (failure) {
+            if (controller.signal.aborted) return;
+            const { status, field } = failure as ApiError;
+            if (status === 410) restart("This sign-in has expired. Please start again.");
+            else if (status === 429) setError("Too many attempts. Wait a moment before trying again.");
+            else if (status === 422 || status === 401) {
+                if (!challenge) setError("Check your email address and password.");
+                else if (field === "new_password") setError("Choose a different password that meets the requirements.");
+                else setError("The code was not accepted. Check it and try again.");
+            } else setError("We couldn’t complete your sign-in. Please try again.");
+        } finally {
+            pending.current = null;
+            setLoading(false);
+        }
+    }
+
+    return (
+        <main className="flex min-h-screen items-center justify-center bg-[#f4f5f7] px-4 py-10">
+            <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-lg sm:p-8">
+                <div className="mb-6 text-center">
+                    {step !== "login" && <ShieldCheck aria-hidden="true" className="mx-auto mb-3 h-8 w-8 text-[#14588e]" />}
+                    <h1 ref={heading} tabIndex={-1} className="font-sans text-2xl font-bold text-[#10275c] outline-none">{titles[step]}</h1>
+                    {step === "login" && <p className="mt-2 text-sm text-slate-600">Sign in to access your dashboard</p>}
+                </div>
+                {error && <p role="alert" className="mb-4 rounded-md bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+                {codes.length ? <RecoveryCodes codes={codes} done={finish} /> :
+                    challenge ? <ChallengeForm key={challenge.step} challenge={challenge} loading={loading} report={setError}
+                        cancel={() => restart()} submit={submit} /> :
+                        <Credentials loading={loading} submit={(email, password) => submit({ email, password })} />}
+            </div>
+        </main>
     );
 }

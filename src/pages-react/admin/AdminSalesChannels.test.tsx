@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiFetch } from '@/lib/api';
 import AdminSalesChannels from './AdminSalesChannels';
@@ -15,7 +15,11 @@ const data = (view: string, status?: string) => ({
 });
 const open = (view: string, status?: string) => {
     fetchMock.mockResolvedValueOnce(data(view, status));
-    render(<MemoryRouter initialEntries={['/admin/sales-channels?view=' + view]}><AdminSalesChannels /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/admin/sales-channels?view=' + view]}>
+        <Routes><Route path="/admin" element={<Outlet context="manager" />}>
+            <Route path="sales-channels" element={<AdminSalesChannels />} />
+        </Route></Routes>
+    </MemoryRouter>);
 };
 
 describe('sales channel account checks', () => {
@@ -33,6 +37,24 @@ describe('sales channel account checks', () => {
         expect(screen.queryByRole('button', { name: /check connection|recheck/i })).toBeNull();
         expect(screen.queryByLabelText(/token|password|client secret/i)).toBeNull();
         expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['catalogue', false, false],
+        ['catalogue', true, false],
+        ['manager', true, true],
+    ] as const)('shows order data only to managers (%s, summary supplied %s)', async (role, supplied, visible) => {
+        const response = data('google-ads', 'verified');
+        fetchMock.mockResolvedValueOnce(supplied ? response : { ...response, orders: null, ads: null });
+        render(<MemoryRouter initialEntries={['/admin/sales-channels?view=google-ads']}>
+            <Routes><Route path="/admin" element={<Outlet context={role} />}>
+                <Route path="sales-channels" element={<AdminSalesChannels />} />
+            </Route></Routes>
+        </MemoryRouter>);
+        expect(await screen.findByText(/0 published by Midia/)).toBeVisible();
+        expect(Boolean(screen.queryByRole('link', { name: 'View orders' }))).toBe(visible);
+        expect(Boolean(screen.queryByText('Order summary'))).toBe(visible);
+        expect(Boolean(screen.queryByText('Ad spend'))).toBe(visible);
     });
 
     it('only checks on request, blocks duplicate clicks and keeps advertising off after success', async () => {

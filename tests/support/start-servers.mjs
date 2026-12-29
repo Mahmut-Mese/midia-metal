@@ -48,6 +48,11 @@ if (process.platform === 'win32') {
 execFileSync(phpPath, [...phpArgs, 'artisan', 'migrate', '--seed', '--force', '--no-interaction'], {
   cwd: path.join(root, 'backend'), env, windowsHide: true, stdio: 'inherit',
 });
+// Local CLI fixtures need the same one-run encryption key for Laravel's encrypted casts.
+// Keep it out of runtime.json, arguments, reports and the public Astro environment.
+const keyFile = path.join(runDir, '.env.e2e-key');
+fs.writeFileSync(keyFile, env.APP_KEY, { flag: 'wx', mode: 0o600 });
+process.on('exit', () => fs.rmSync(keyFile, { force: true }));
 // Only the sequential browser fixtures use this local, disposable database.
 fs.writeFileSync(runtimeFile, JSON.stringify({
   database, cachePrefix, phpPath, phpArgs, launcherPid: process.pid,

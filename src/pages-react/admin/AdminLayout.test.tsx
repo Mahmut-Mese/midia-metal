@@ -10,13 +10,19 @@ vi.mock('@/lib/api', async importOriginal => ({
 }));
 
 const fetchMock = vi.mocked(apiFetch);
-const renderLayout = () => render(
-    <MemoryRouter initialEntries={['/admin']}>
+const manager = { id: 1, job_role: 'manager' };
+const renderLayout = (path = '/admin') => render(
+    <MemoryRouter initialEntries={[path]}>
         <Routes>
             <Route path="/admin/login" element={<h1>Admin login</h1>} />
             <Route path="/admin" element={<AdminLayout />}>
                 <Route index element={<h1>Dashboard content</h1>} />
                 <Route path="settings" element={<h1>Settings content</h1>} />
+                <Route path="products" element={<h1>Products content</h1>} />
+                <Route path="sales-channels" element={<h1>Channels content</h1>} />
+                <Route path="orders" element={<h1>Orders content</h1>} />
+                <Route path="blog" element={<h1>Blog content</h1>} />
+                <Route path="hero-slides" element={<h1>Slides content</h1>} />
             </Route>
         </Routes>
     </MemoryRouter>,
@@ -31,7 +37,7 @@ describe('admin session and navigation recovery', () => {
         ['gateway failure', new ApiError('Bad gateway', 502)],
         ['rate limit', new ApiError('Too many requests', 429)],
     ])('keeps a %s separate from an expired session and recovers on retry', async (_, error) => {
-        fetchMock.mockRejectedValueOnce(error).mockResolvedValueOnce({ id: 1 });
+        fetchMock.mockRejectedValueOnce(error).mockResolvedValueOnce(manager);
         renderLayout();
         await screen.findByRole('heading', { name: 'Unable to check your session' });
         expect(screen.queryByText('Admin login')).not.toBeInTheDocument();
@@ -41,6 +47,45 @@ describe('admin session and navigation recovery', () => {
         await screen.findByText('Dashboard content');
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
         expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+        ['catalogue', 'Products', ['Products', 'Sales Channels', 'Product Categories']],
+        ['fulfilment', 'Orders', ['Orders']],
+        ['content', 'Blog', ['Services', 'Blog', 'FAQs', 'Hero Slides']],
+    ] as const)('takes %s to a permitted home with only its own navigation', async (job_role, home, links) => {
+        fetchMock.mockResolvedValueOnce({ id: 1, job_role });
+        renderLayout();
+        await screen.findByRole('heading', { name: home + ' content' });
+        expect(screen.queryByText('Dashboard content')).toBeNull();
+        expect(screen.getAllByRole('link').map(link => link.textContent)).toEqual(links);
+        expect(screen.getByRole('link', { name: home })).toHaveAttribute('aria-current', 'page');
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('redirects an unauthorised deep link before the protected page mounts', async () => {
+        fetchMock.mockResolvedValueOnce({ id: 1, job_role: 'fulfilment' });
+        const restricted = vi.fn(() => <h1>Restricted content</h1>);
+        const Restricted = restricted;
+        render(<MemoryRouter initialEntries={['/admin/settings?view=bank-transfer']}>
+            <Routes><Route path="/admin" element={<AdminLayout />}>
+                <Route path="orders" element={<h1>Orders</h1>} />
+                <Route path="settings" element={<Restricted />} />
+            </Route></Routes>
+        </MemoryRouter>);
+        await screen.findByRole('heading', { name: 'Orders' });
+        expect(restricted).not.toHaveBeenCalled();
+    });
+
+    it.each([null, undefined, 'owner', 'constructor'])('allows logout only for an unassigned or invalid role (%s)', async job_role => {
+        fetchMock.mockResolvedValueOnce({ id: 1, role: 'admin', job_role }).mockResolvedValueOnce({});
+        renderLayout('/admin/orders');
+        await screen.findByRole('heading', { name: 'Access pending' });
+        expect(screen.queryByRole('navigation')).toBeNull();
+        expect(screen.queryByText('Orders content')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Logout' }));
+        await screen.findByText('Admin login');
+        expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/admin/me', '/admin/logout']);
     });
 
     it('redirects a confirmed unauthorized session to login', async () => {
@@ -64,7 +109,7 @@ describe('admin session and navigation recovery', () => {
     });
 
     it('navigates to Settings without checking or logging out of an already verified session', async () => {
-        fetchMock.mockResolvedValue({ id: 1 });
+        fetchMock.mockResolvedValue(manager);
         renderLayout();
         await screen.findByText('Dashboard content');
         fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
@@ -74,7 +119,7 @@ describe('admin session and navigation recovery', () => {
     });
 
     it('retains the admin screen after a failed logout and leaves only after a successful retry', async () => {
-        fetchMock.mockResolvedValueOnce({ id: 1 })
+        fetchMock.mockResolvedValueOnce(manager)
             .mockRejectedValueOnce(new ApiError('Bad gateway', 502))
             .mockResolvedValueOnce({ message: 'Logged out' });
         renderLayout();
@@ -89,7 +134,7 @@ describe('admin session and navigation recovery', () => {
     });
 
     it('opens a labelled mobile dialog and closes it with Escape, restoring focus', async () => {
-        fetchMock.mockResolvedValue({ id: 1 });
+        fetchMock.mockResolvedValue(manager);
         renderLayout();
         await screen.findByText('Dashboard content');
         const opener = screen.getByRole('button', { name: 'Open navigation menu' });

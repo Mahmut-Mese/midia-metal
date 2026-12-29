@@ -42,10 +42,10 @@ class QaBootstrapSeeder extends Seeder
             ['email' => $email, 'password' => $password] = $this->readAdminCredentials();
             if (! filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 255
                 || ! is_string($password) || strlen($password) < 20
-                || strlen($password) > 72 || preg_match('/^(.)(\1)+$/sD', $password)
+                || strlen($password) > 72 || ! preg_match('/[\p{P}\p{S}]/u', $password) || preg_match('/^(.)(\1)+$/sD', $password)
                 || str_contains(strtolower($password), 'password')
                 || in_array(strtolower($email), ['admin@midiametal.com', 'asd@asd.com'], true)) {
-                throw new RuntimeException('Supply a unique QA administrator email and a strong 20–72 character bootstrap password.');
+                throw new RuntimeException('Supply a unique QA administrator email and a 20–72 byte bootstrap password with a symbol.');
             }
 
             AdminUser::create([

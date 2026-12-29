@@ -1,9 +1,11 @@
-import { test, expect, API_BASE, seededAdmin } from './support/fixtures';
+import { test, expect, API_BASE, loginAdmin } from './support/fixtures';
+
+test.use({ trace: 'off' });
 
 const admin = API_BASE.replace(/\/v1$/, '/admin');
 
 test('a size goes through the original product editor, saves only a draft and returns to the originating view', async ({ page }) => {
-  expect((await page.request.post(admin + '/login', { data: seededAdmin })).ok()).toBeTruthy();
+  await loginAdmin(page.request);
   const created = await page.request.post(admin + '/products', { data: {
     name: 'Example extraction filter', product_code: 'CHANNEL-BF', price: '£16.00', active: true,
     image: '/images/baffle-filter.jpg', variant_mode: 'legacy',
@@ -99,7 +101,7 @@ test('a size goes through the original product editor, saves only a draft and re
 });
 
 test('channel orders keep their filters and open the existing order dialog without posting any actions', async ({ page }) => {
-  expect((await page.request.post(admin + '/login', { data: seededAdmin })).ok()).toBeTruthy();
+  await loginAdmin(page.request);
   const filters = {channel: 'website', attribution: 'google_free', from: '2026-03-23', through: '2026-03-29'};
   const order = { id: 701, order_channel: 'website', order_attribution: 'google_free', order_number: 'ORDER-701',
     status: 'processing', payment_status: 'paid', total: '17.00', items: [], created_at: '2026-03-28',
@@ -139,7 +141,7 @@ test('channel orders keep their filters and open the existing order dialog witho
 });
 
 test('the visible channel filter matches the origin in the normal order dialog for each source', async ({page}) => {
-  expect((await page.request.post(admin + '/login', {data: seededAdmin})).ok()).toBeTruthy();
+  await loginAdmin(page.request);
   const sources = [
     ['website', 'Website', 'website', '', 'Website'],
     ['amazon-uk', 'Amazon UK', 'amazon-uk', '', 'Amazon UK'],

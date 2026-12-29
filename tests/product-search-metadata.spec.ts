@@ -1,8 +1,9 @@
-import { expect, hydrated, seededAdmin, test } from './support/fixtures';
+import { expect, hydrated, test, loginAdmin } from './support/fixtures';
+
+test.use({ trace: 'off' });
 
 test('saved product search copy and photo descriptions appear before JavaScript runs', async ({ page, browser, baseURL }) => {
-  const login = await page.request.post('/api/admin/login', { data: seededAdmin });
-  expect(login.ok()).toBeTruthy();
+  await loginAdmin(page.request);
   const name = 'Browser test stainless steel bowl';
   const response = await page.request.post('/api/admin/products', { data: {
     name, product_code: 'BOWL-SEARCH', image: '/images/products/prep-table.webp', gallery: ['/images/workshop.jpg'],

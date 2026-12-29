@@ -14,7 +14,7 @@ import VariantColumnManager from "@/components/admin/VariantColumnManager";
 import DimensionInput from "@/components/admin/DimensionInput";
 import ProductCodeField from "@/components/admin/ProductCodeField";
 import ProductChannels, { channelChanges, createdDraftSummary, initialChannels, ProductDraftSummary, type Changes, type ChannelProduct } from "@/components/admin/ProductChannels";
-import { allocationTotal, preparationChanges, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
+import { reservedUnits, preparationChanges, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
 import { safeId, type AdminRoute } from "@/lib/adminChannels";
 import ProductInventory from "@/components/admin/ProductInventory";
 import RepeatedOptions, { repeatedRowCount } from "@/components/admin/RepeatedOptions";
@@ -1929,7 +1929,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                         <ProductInventory product={currentProduct} search={searchTerm} editStock={editStock}
                                             allocations={Object.fromEntries((currentProduct.channel_items ?? [])
                                                 .filter((item: PreparedItem) => item.preparation && preparationEdits[item.item_id])
-                                                .map((item: PreparedItem) => [item.item_id, allocationTotal(item, preparationEdits[item.item_id])]))}
+                                                .map((item: PreparedItem) => [item.item_id, reservedUnits(item, preparationEdits[item.item_id])]))}
                                             sizeStockVisible={visibleSizeColumns.some(column => column.key === "stock")}
                                             onChange={(index, fields) => setCurrentProduct((prev: typeof currentProduct) =>
                                                 index === null ? { ...prev, ...fields } : {

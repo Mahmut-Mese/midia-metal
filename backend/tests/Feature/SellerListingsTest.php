@@ -1,0 +1,199 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Channels\MarketplaceClient;
+use App\Channels\SellerListings;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use RuntimeException;
+use Tests\TestCase;
+
+final class SellerListingsTest extends TestCase
+{
+    private const TOKEN = ['access_token' => 'sample-token'];
+
+    private const ITEM = [
+        'sku' => 'SKU-1', 'title' => 'A filter', 'gtin' => '036000291452', 'brand' => 'Acme',
+        'description' => 'A steel filter', 'image' => 'https://example.org/item.jpg', 'category' => '12345',
+        'price_pence' => 1099, 'quantity' => 3, 'observed_quantity' => 4, 'weight_kg' => 2, 'width_cm' => 30, 'length_cm' => 40, 'height_cm' => 5,
+    ];
+
+    private const AMAZON = [
+        'sku' => 'SKU-1', 'summaries' => [['marketplaceId' => MarketplaceClient::UK, 'status' => ['BUYABLE'],
+            'conditionType' => 'new_new', 'itemName' => 'A filter']],
+        'offers' => [['offerType' => 'B2C', 'marketplaceId' => MarketplaceClient::UK, 'price' => ['currencyCode' => 'GBP', 'amount' => '12.95']]],
+        'fulfillmentAvailability' => [['fulfillmentChannelCode' => 'DEFAULT', 'quantity' => 4]],
+        'attributes' => ['externally_assigned_product_identifier' => [['value' => '036000291452']],
+            'purchasable_offer' => [['our_price' => [['schedule' => [['value_with_tax' => 12.95]]]]]]],
+    ];
+
+    private const INVENTORY = [
+        'sku' => 'SKU-1', 'condition' => 'NEW', 'product' => ['title' => 'Product'],
+        'availability' => ['shipToLocationAvailability' => ['quantity' => 5]],
+    ];
+
+    private const EBAY = [
+        'sku' => 'SKU-1', 'status' => 'PUBLISHED', 'marketplaceId' => 'EBAY_GB', 'offerId' => '987',
+        'listing' => ['listingId' => '251'], 'format' => 'FIXED_PRICE', 'availableQuantity' => 4,
+        'pricingSummary' => ['price' => ['currency' => 'GBP', 'value' => '12.95']],
+    ];
+
+    private SellerListings $api;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Http::preventStrayRequests();
+        $this->app['env'] = 'production';
+        foreach (['amazon-uk', 'ebay-uk'] as $channel) {
+            config(["marketplaces.catalogue.$channel" => ['read' => true, 'write' => true],
+                "marketplaces.$channel" => ['client_id' => 'id', 'client_secret' => 'secret', 'refresh_token' => 'refresh', 'seller' => 'SELLER']]);
+        }
+        $this->api = new SellerListings;
+    }
+
+    public function test_qa_and_disabled_writes_are_blocked_before_authorisation(): void
+    {
+        Http::fake();
+        $this->app['env'] = 'qa';
+        try {
+            $this->api->snapshot('amazon-uk');
+            $this->fail();
+        } catch (RuntimeException) {
+            Http::assertNothingSent();
+        }
+        $this->app['env'] = 'production';
+        config(['marketplaces.catalogue.ebay-uk.write' => false]);
+        try {
+            $this->api->withdraw('ebay-uk', 'SKU-1', '987');
+            $this->fail();
+        } catch (RuntimeException) {
+            Http::assertNothingSent();
+        }
+    }
+
+    public function test_amazon_paginates_and_protects_fba(): void
+    {
+        Http::fakeSequence()->push(self::TOKEN)
+            ->push(['numberOfResults' => 2, 'items' => [self::AMAZON], 'pagination' => ['nextToken' => 'page2']])
+            ->push(['numberOfResults' => 2, 'items' => [['sku' => 'SKU-2',
+                'fulfillmentAvailability' => [['fulfillmentChannelCode' => 'AMAZON_EU', 'quantity' => 3]]] + self::AMAZON]]);
+        [$one, $two] = $this->api->snapshot('amazon-uk');
+        $this->assertSame('SKU-1', $one['listing_id']);
+        $this->assertSame(1295, $one['price_pence']);
+        $this->assertSame(4, $one['quantity']);
+        $this->assertTrue($one['manageable']);
+        $this->assertFalse($two['manageable']);
+        Http::assertSent(fn (Request $r) => str_contains($r->url(), 'pageToken=page2'));
+    }
+
+    public function test_incomplete_catalogue_is_rejected(): void
+    {
+        Http::fakeSequence()->push(self::TOKEN)->push(['numberOfResults' => 2, 'items' => [self::AMAZON]]);
+        $this->expectException(RuntimeException::class);
+        $this->api->snapshot('amazon-uk');
+    }
+
+    public function test_amazon_creates_a_matching_offer_then_changes_price_and_stock_and_withdraws(): void
+    {
+        $accepted = ['status' => 'ACCEPTED', 'sku' => 'SKU-1', 'submissionId' => '1234'];
+        Http::fakeSequence()->push(self::TOKEN)->push(['numberOfResults' => 1, 'items' => [[
+            'asin' => 'B123456789', 'summaries' => [['marketplaceId' => MarketplaceClient::UK, 'brand' => 'Acme']],
+            'identifiers' => [['marketplaceId' => MarketplaceClient::UK, 'identifiers' => [['identifier' => '036000291452']]]],
+        ]]])
+            ->push(['errors' => [['code' => 'NOT_FOUND']]], 404)->push($accepted, 202)
+            ->push(self::TOKEN)->push(self::AMAZON)->push($accepted, 202)
+            ->push(self::TOKEN)->push(self::AMAZON)->push($accepted, 202);
+        $this->assertSame('SKU-1', $this->api->publish('amazon-uk', self::ITEM, null));
+        $this->assertSame('SKU-1', $this->api->publish('amazon-uk', ['quantity' => 0] + self::ITEM, 'SKU-1'));
+        $this->api->withdraw('amazon-uk', 'SKU-1', 'SKU-1');
+        Http::assertSent(fn (Request $r) => $r->method() === 'PUT' && $r['requirements'] === 'LISTING_OFFER_ONLY'
+            && $r['attributes']['merchant_suggested_asin'][0]['value'] === 'B123456789');
+        Http::assertSent(fn (Request $r) => $r->method() === 'PATCH' && $r['patches'][0]['value'][0]['quantity'] === 0
+            && $r['patches'][1]['value'][0]['our_price'][0]['schedule'][0]['value_with_tax'] === 10.99);
+        Http::assertSent(fn (Request $r) => $r->method() === 'DELETE' && str_contains($r->url(), '/SELLER/SKU-1?marketplaceIds='.MarketplaceClient::UK));
+    }
+
+    public function test_amazon_does_not_guess_between_asins(): void
+    {
+        Http::fakeSequence()->push(self::TOKEN)->push(['numberOfResults' => 2, 'items' => []]);
+        try {
+            $this->api->publish('amazon-uk', self::ITEM, null);
+            $this->fail();
+        } catch (RuntimeException) {
+            Http::assertSentCount(2);
+        }
+    }
+
+    public function test_ebay_combines_legacy_and_inventory_without_duplicates(): void
+    {
+        Http::fakeSequence()->push(self::TOKEN)->push(<<<'XML'
+            <GetMyeBaySellingResponse xmlns="urn:ebay:apis:eBLBaseComponents">
+              <Ack>Success</Ack><ActiveList>
+              <PaginationResult><TotalNumberOfPages>1</TotalNumberOfPages><TotalNumberOfEntries>2</TotalNumberOfEntries></PaginationResult>
+              <ItemArray><Item><ItemID>251</ItemID><SKU>SKU-1</SKU></Item>
+              <Item><ItemID>252</ItemID><SKU>LEGACY</SKU><Title>Legacy</Title><QuantityAvailable>3</QuantityAvailable>
+              <SellingStatus><CurrentPrice currencyID="GBP">15.50</CurrentPrice></SellingStatus></Item></ItemArray>
+              </ActiveList>
+            </GetMyeBaySellingResponse>
+            XML)
+            ->push(['total' => 1, 'inventoryItems' => [self::INVENTORY]])
+            ->push(['total' => 1, 'offers' => [self::EBAY]]);
+        $rows = $this->api->snapshot('ebay-uk');
+        $this->assertCount(2, $rows);
+        $this->assertSame('987', $rows[0]['listing_id']);
+        $this->assertSame(4, $rows[0]['quantity']);
+        $this->assertTrue($rows[0]['manageable']);
+        $this->assertSame(1550, $rows[1]['price_pence']);
+        $this->assertFalse($rows[1]['manageable']);
+        Http::assertSent(fn (Request $r) => $r->hasHeader('X-EBAY-API-IAF-TOKEN', 'sample-token')
+            && $r->hasHeader('X-EBAY-API-CALL-NAME', 'GetMyeBaySelling') && ! $r->hasHeader('Authorization'));
+    }
+
+    public function test_ebay_create_update_and_withdraw_use_the_offer_id(): void
+    {
+        config(['seller_listings.ebay.aspects' => '{"SKU-1":{"Material":["Steel"]}}',
+            'seller_listings.ebay.location' => 'london', 'seller_listings.ebay.policies' => [
+                'paymentPolicyId' => '1', 'returnPolicyId' => '2', 'fulfillmentPolicyId' => '3',
+            ]]);
+        Http::fakeSequence()->push(self::TOKEN)->push(['errors' => [['errorId' => 25710]]], 404)
+            ->push('', 204)->push(['offerId' => '987'], 201)->push(['listingId' => '251'])
+            ->push(self::TOKEN)->push(['total' => 1, 'offers' => [self::EBAY]])
+            ->push(self::INVENTORY)->push(['responses' => [['sku' => 'SKU-1', 'statusCode' => 200, 'offerId' => '987']]])
+            ->push(self::TOKEN)->push(['total' => 1, 'offers' => [self::EBAY]])->push(['listingId' => '251']);
+        $this->assertSame('987', $this->api->publish('ebay-uk', self::ITEM, null));
+        $this->assertSame('987', $this->api->publish('ebay-uk', ['quantity' => 0] + self::ITEM, '987'));
+        $this->api->withdraw('ebay-uk', 'SKU-1', '987');
+        Http::assertSent(fn (Request $r) => $r->method() === 'PUT' && $r['product']['upc'] === ['036000291452'] && $r['product']['aspects']['Material'] === ['Steel']);
+        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/offer') && $r['merchantLocationKey'] === 'london'
+            && $r['pricingSummary']['price'] === ['currency' => 'GBP', 'value' => '10.99'] && $r->hasHeader('Content-Language', 'en-GB'));
+        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/bulk_update_price_quantity')
+            && $r['requests'][0]['offers'][0]['availableQuantity'] === 0);
+        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/offer/987/withdraw'));
+    }
+
+    public function test_stock_changes_since_reading_the_snapshot_block_a_write(): void
+    {
+        Http::fakeSequence()->push(self::TOKEN)->push(self::AMAZON)
+            ->push(self::TOKEN)->push(['total' => 1, 'offers' => [self::EBAY]])->push(self::INVENTORY);
+        foreach (['amazon-uk' => 'SKU-1', 'ebay-uk' => '987'] as $channel => $id) {
+            try {
+                $this->api->publish($channel, ['observed_quantity' => 8] + self::ITEM, $id);
+                $this->fail();
+            } catch (RuntimeException) {
+                Http::assertNotSent(fn (Request $r) => $r->method() === 'PATCH' || str_contains($r->url(), 'bulk_update_price_quantity'));
+            }
+        }
+        Http::assertSentCount(5);
+    }
+
+    public function test_ebay_fails_closed_on_a_per_offer_error_in_a_successful_http_call(): void
+    {
+        Http::fakeSequence()->push(self::TOKEN)->push(['total' => 1, 'offers' => [self::EBAY]])
+            ->push(self::INVENTORY)->push(['responses' => [['sku' => 'SKU-1', 'statusCode' => 400, 'errors' => [['message' => 'sensitive']]]]]);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Check the listing in the seller portal.');
+        $this->api->publish('ebay-uk', self::ITEM, '987');
+    }
+}

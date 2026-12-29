@@ -2,9 +2,11 @@
 
 use App\Http\Middleware\EnsureAdminUser;
 use App\Http\Middleware\EnsureCustomerUser;
+use App\Http\Middleware\SecureAdminTransport;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\UseAdminTokenCookie;
 use App\Http\Middleware\UseCustomerTokenCookie;
+use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -19,6 +21,11 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->statefulApi();
+        $middleware->prependToPriorityList(
+            AuthenticatesRequests::class,
+            SecureAdminTransport::class
+        );
+        $middleware->trimStrings(except: ['new_password', 'new_password_confirmation']);
         $middleware->encryptCookies(except: [
             'admin_token',
             'customer_token',
@@ -41,6 +48,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->dontFlash(['challenge', 'code', 'activation_code', 'new_password', 'new_password_confirmation']);
         $exceptions->shouldRenderJsonWhen(fn (Request $request, Throwable $exception) => $request->is('api/*') || $request->expectsJson()
         );
     })->create();

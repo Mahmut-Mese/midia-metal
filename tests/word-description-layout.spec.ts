@@ -1,9 +1,10 @@
-import { test, expect, API_BASE, hydrated } from './support/fixtures';
+import { test, expect, API_BASE, hydrated, loginAdmin } from './support/fixtures';
+
+test.use({ trace: 'off' });
 
 test('saved Word descriptions retain formatting and keep wide data tables inside a mobile scroller', async ({ page, request }) => {
   const admin = API_BASE.replace(/\/v1$/, '/admin');
-  const login = await request.post(`${admin}/login`, { data: { email: 'admin@midiametal.com', password: 'password' } });
-  expect(login.ok()).toBeTruthy();
+  await loginAdmin(request);
   const description = '<div style="display:flex;justify-content:center"><div class="word-paste"><h1>Fan overview</h1><div class="word-table"><table style="width:100%"><tbody><tr><td style="width:55%"><p>A <strong>compact blower</strong> with adjustable speed. The description must stay readable on a phone.</p></td><td style="width:5%">&nbsp;</td><td style="width:40%"><img src="/images/ventilation-fan-circular.png" alt="Fan photo"></td></tr></tbody></table></div><div class="word-table word-table--bordered"><table><tbody><tr><td>Airflow</td><td>Static pressure</td><td>Total pressure</td><td>Speed</td><td>Noise</td></tr><tr><td>1400</td><td>0</td><td>65</td><td>1200</td><td>60.3</td></tr></tbody></table></div></div></div>';
   const saved = await request.post(`${admin}/products`, { data: {
     name: 'Word layout regression', product_code: 'QA-WORD-01', price: '£10.00', active: true, image: '/images/ventilation-fan-circular.png',
@@ -18,10 +19,10 @@ test('saved Word descriptions retain formatting and keep wide data tables inside
   await expect(page.getByRole('heading', { name: 'Fan overview', level: 2 })).toBeVisible();
   await expect(page.locator('.word-paste strong')).toHaveText('compact blower');
   await expect(page.locator('.word-paste table')).toHaveCount(2);
-  await page.locator('.word-table--layout').scrollIntoViewIfNeeded();
   // Hydration can replace the description while its fresh product request resolves.
-  // Reacquire the live DOM and retry the complete layout contract, not a stale snapshot.
+  // Reacquire the live DOM for both scrolling and measuring after a refresh.
   await expect(async () => {
+    await page.locator('.word-table--layout').scrollIntoViewIfNeeded();
     const mobile = await page.locator('.word-paste').evaluate(element => {
       const cells = element.querySelectorAll('.word-table--layout td');
       const text = cells[0].getBoundingClientRect(), image = cells[2].getBoundingClientRect();

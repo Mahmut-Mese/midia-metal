@@ -1,13 +1,12 @@
-import { test, expect, API_BASE } from './support/fixtures';
+import { test, expect, API_BASE, loginAdmin } from './support/fixtures';
+
+test.use({ trace: 'off' });
 
 test('admin edits variant measurements without a product shipping panel and a mixed basket uses three carriers', async ({ page }) => {
   // The harness starts a fresh SQLite database and explicitly enables test shipping.
   // No developer catalogue or live carrier account is used by this regression.
   const adminApi = API_BASE.replace(/\/v1$/, '/admin');
-  const login = await page.request.post(`${adminApi}/login`, {
-    data: { email: 'admin@midiametal.com', password: 'password' },
-  });
-  expect(login.ok()).toBeTruthy();
+  await loginAdmin(page.request);
 
   async function createProduct(name: string, shipping: Record<string, unknown>) {
     const response = await page.request.post(`${adminApi}/products`, { data: {

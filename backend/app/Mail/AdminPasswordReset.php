@@ -17,10 +17,11 @@ class AdminPasswordReset extends Mailable
     public function __construct(public $user, public string $token)
     {
         $frontendUrl = rtrim((string) config('app.frontend_url'), '/');
-        if (empty($frontendUrl)) {
-            $frontendUrl = request()->getSchemeAndHttpHost();
+        if (! filter_var($frontendUrl, FILTER_VALIDATE_URL)
+            || (! app()->environment('testing', 'local') && ! str_starts_with($frontendUrl, 'https://'))) {
+            throw new \RuntimeException('Configure the admin frontend URL before sending reset links.');
         }
-        $this->resetUrl = $frontendUrl.'/admin/reset-password?token='.$token.'&email='.urlencode($user->email);
+        $this->resetUrl = $frontendUrl.'/admin/reset-password#token='.$token.'&email='.urlencode($user->email);
     }
 
     public function envelope(): Envelope

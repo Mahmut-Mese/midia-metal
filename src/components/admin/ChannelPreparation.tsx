@@ -1,6 +1,6 @@
 import { channelNames, money } from "@/lib/adminChannels";
 import {
-    allocation, allocationTotal, estimateProfit, inputValue, marketplaces,
+    allocation, allocationTotal, reservedUnits, estimateProfit, inputValue, marketplaces,
     type Edit, type Marketplace, type PreparedItem,
 } from "@/lib/channelPreparation";
 
@@ -28,10 +28,12 @@ export default function ChannelPreparation({ item, edit, update, stock, tracking
     const listings = marketplaces.filter(market => selected.includes(market)
         || item.preparation?.[`${market}_match`] === "link" || value(`${market}_match`) === "link");
     const total = allocationTotal(item, edit);
+    const reserved = reservedUnits(item, edit);
     const counted = tracking && stock.stock != null && stock.stock !== "";
     const safety = Number(stock.safety_stock || 0);
     const held = stock.held_stock ?? 0;
     const balance = counted && total != null ? Number(stock.stock) - safety - held - total : null;
+    const available = counted && reserved != null ? Number(stock.stock) - safety - held - reserved : null;
     const released = marketplaces.some(market => Number(item.preparation?.[`${market}_allocated`]) > 0 &&
         allocation(item, edit, market) === 0);
 
@@ -72,7 +74,7 @@ export default function ChannelPreparation({ item, edit, update, stock, tracking
                     <option value="external">Manage in seller portal</option>
                     {stale && <option disabled value={"link:" + id}>Review missing listing {id}</option>}
                     {candidates.map(row => <option key={row.listing_id} disabled={row.conflict} value={"link:" + row.listing_id}>
-                        {row.conflict ? "GTIN conflict" : "Link"} {row.listing_id} · {row.sku} · {row.title}
+                        {row.sku_mismatch ? "SKU mismatch" : row.conflict ? "GTIN conflict" : "Link"} {row.listing_id} · {row.sku} · {row.title}
                     </option>)}
                 </select>
             </label>
@@ -81,14 +83,14 @@ export default function ChannelPreparation({ item, edit, update, stock, tracking
             {decision === "external" && <p>Managed separately. No stock allocated here.</p>}
             {stale && <p className="text-amber-800">Choose another listing or review later.</p>}
             {candidates.length ? <>
-                <p>Review these offline suggestions before linking. A possible match blocks a new listing.</p>
+                <p>Review these saved suggestions before linking. A possible match blocks a new listing.</p>
                 <ul className="space-y-1">
                     {candidates.map(row => <li key={row.listing_id} className="rounded bg-white p-2 [overflow-wrap:anywhere]">
-                        <strong>{row.conflict ? "Check GTIN" : decision === "link" && id === row.listing_id
+                        <strong>{row.sku_mismatch ? "Check SKU" : row.conflict ? "Check GTIN" : decision === "link" && id === row.listing_id
                             ? edit[`${market}_match`] ? "Link on save" : "Linked locally"
                             : "Suggested"} · {row.listing_id}</strong>
                         <div>{row.sku} · {row.title}</div>
-                        {row.conflict && <p className="font-medium text-red-700">SKU matches but the GTIN differs. Verify the barcode before linking.</p>}
+                        {row.conflict && <p className="font-medium text-red-700">{row.sku_mismatch ? "Seller and website SKUs must match for dispatch." : "SKU matches but the GTIN differs. Verify the barcode before linking."}</p>}
                     </li>)}
                 </ul>
             </> : <p>No local match. Check the seller portal for existing listings.</p>}
@@ -107,18 +109,18 @@ export default function ChannelPreparation({ item, edit, update, stock, tracking
             </div>
             <p className="my-2">Use verified details for this size. Leave unknown values blank.</p>
             {listings.length > 0 && <>
-                <p className="mb-2 font-medium text-[#10275c]">Offline review only. Saving leaves seller accounts unchanged.</p>
+                <p className="mb-2 font-medium text-[#10275c]">Review the last imported offers. Approved listings sync automatically when enabled.</p>
                 <div className={grid}>{listings.map(listing)}</div>
             </>}
         </details>
         {google && !selected.length && <p className="py-2">
-            {balance != null && balance >= 0 ? `Website and Google share ${balance} available units.`
+            {available != null && available >= 0 ? `Website and Google share ${available} available units.`
                 : "Google shares website stock. Check Track Stock and the physical count in Stock details."}
         </p>}
         {selected.length > 0 && <>
             <details>
                 <summary className={summary}>Stock allocation
-                    {balance != null && balance >= 0 && <span className="ml-2 text-xs font-normal">Website &amp; Google · {balance}</span>}
+                    {available != null && available >= 0 && <span className="ml-2 text-xs font-normal">Website &amp; Google · {available}</span>}
                 </summary>
                 <p className="mb-2">{counted
                     ? `Physical count ${stock.stock} · Held ${held} · Safety stock ${safety}. Website and Google share the remaining units.`
@@ -129,7 +131,7 @@ export default function ChannelPreparation({ item, edit, update, stock, tracking
                             value(`${market}_match`) === "external" || (!counted && allocation(item, edit, market) === 0))}
                     </div>)}
                 </div>
-                <p className="mb-2">Saving reserves units immediately. Removing a draft or choosing seller portal management releases its allocation.</p>
+                <p className="mb-2">Draft quantities are plans. Approval reserves units from website stock. Increasing an approved quantity reserves additional stock on save. Withdraw the listing before releasing it.</p>
             </details>
             <details>
                 <summary className={summary}>Costs and estimated profit</summary>
@@ -161,7 +163,7 @@ export default function ChannelPreparation({ item, edit, update, stock, tracking
                 </div>
             </details>
         </>}
-        {released && <p className="py-1 font-medium text-amber-800">Saving will release previously allocated units for this size.</p>}
+        {released && <p className="py-1 font-medium text-amber-800">This clears the plan. To release previously allocated units, withdraw any approved listing first.</p>}
         {total == null && <p role="alert" className="py-1 text-red-700">Enter whole, non-negative units for each allocation.</p>}
         {balance != null && balance < 0 && <p role="alert" className="py-1 text-red-700">
             Short by {-balance} units. Check the physical count, safety stock and allocations.

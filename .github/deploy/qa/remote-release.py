@@ -19,6 +19,7 @@ import stat
 import subprocess
 import tarfile
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -486,8 +487,9 @@ def bootstrap_environment(path, environment):
     email, password = values["QA_BOOTSTRAP_ADMIN_EMAIL"].strip(), values["QA_BOOTSTRAP_ADMIN_PASSWORD"]
     if (not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(email.encode()) > 255 or
             email.lower() in {"admin@midiametal.com", "asd@asd.com"} or
-            not 20 <= len(password.encode()) <= 72 or len(set(password)) == 1 or "password" in password.lower()):
-        raise ValueError("QA bootstrap requires a unique administrator email and a strong 20-72 byte password")
+            not 20 <= len(password.encode()) <= 72 or len(set(password)) == 1 or "password" in password.lower() or
+            not any(unicodedata.category(item)[0] in {"P", "S"} for item in password)):
+        raise ValueError("QA bootstrap requires a unique administrator email and a 20-72 byte password including a symbol")
     values["QA_BOOTSTRAP_ADMIN_EMAIL"] = email
     return {**environment, **values}
 

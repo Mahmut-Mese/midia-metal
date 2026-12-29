@@ -2,52 +2,26 @@
 
 namespace App\Channels;
 
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
 /** Check access to the configured account without reading products, campaigns or spend. */
 final class GoogleAccountProbe
 {
+    public const ADS = 'https://googleads.googleapis.com/v26/customers';
+
     private const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 
     public function check(string $channel, #[\SensitiveParameter] array $settings): bool
     {
         try {
+            $http = $this->client($channel, $settings);
+            if (! $http) {
+                return false;
+            }
             $merchant = $channel === 'google-shopping';
-            $id = (string) ($settings[$merchant ? 'account_id' : 'customer_id'] ?? '');
-            $headers = [];
-            if ($merchant) {
-                if (! preg_match('/^[1-9][0-9]{0,18}$/D', $id)) {
-                    return false;
-                }
-            } elseif ($channel === 'google-ads') {
-                $manager = (string) ($settings['login_customer_id'] ?? '');
-                $developer = $settings['developer_token'] ?? '';
-                if (! preg_match('/^[0-9]{10}$/D', $id) || ! preg_match('/^\S+$/D', $developer)
-                    || ($manager !== '' && ! preg_match('/^[0-9]{10}$/D', $manager))) {
-                    return false;
-                }
-                $headers['developer-token'] = $developer;
-                if ($manager !== '') {
-                    $headers['login-customer-id'] = $manager;
-                }
-            } else {
-                return false;
-            }
-
-            $grant = $merchant && filled($settings['credentials_file'] ?? null)
-                ? $this->serviceGrant($settings['credentials_file'])
-                : $this->refreshGrant($settings);
-            if (! $grant) {
-                return false;
-            }
-            $http = Http::acceptJson()->withoutRedirecting()->connectTimeout(4)->timeout(10);
-            $exchange = (clone $http)->asForm()->post(self::TOKEN_URL, $grant);
-            $token = $exchange->json('access_token');
-            if (! $exchange->ok() || ! is_string($token) || ! preg_match('/^\S+$/D', $token)) {
-                return false;
-            }
-            $http->withToken($token);
+            $id = (string) $settings[$merchant ? 'account_id' : 'customer_id'];
             if ($merchant) {
                 $response = $http->get("https://merchantapi.googleapis.com/accounts/v1/accounts/$id", [
                     'fields' => 'name,accountId',
@@ -58,7 +32,7 @@ final class GoogleAccountProbe
             }
 
             // Google Ads uses POST for read-only GAQL searches, including manager-account access.
-            $response = $http->withHeaders($headers)->post("https://googleads.googleapis.com/v26/customers/$id/googleAds:search", [
+            $response = $http->post(self::ADS."/$id/googleAds:search", [
                 'query' => 'SELECT customer.id FROM customer LIMIT 1',
             ]);
 
@@ -66,6 +40,60 @@ final class GoogleAccountProbe
         } catch (Throwable) {
             // Provider responses and signing errors can carry sensitive data.
             return false;
+        }
+    }
+
+    public function verifiedClient(string $channel): ?PendingRequest
+    {
+        if (! app()->environment('production') || app(ChannelConnections::class)->status($channel)['status'] !== 'verified') {
+            return null;
+        }
+
+        return $this->client($channel, config("marketplaces.$channel"));
+    }
+
+    private function client(string $channel, #[\SensitiveParameter] array $settings): ?PendingRequest
+    {
+        try {
+            $merchant = $channel === 'google-shopping';
+            $id = (string) ($settings[$merchant ? 'account_id' : 'customer_id'] ?? '');
+            $headers = [];
+            if ($merchant) {
+                if (! preg_match('/^[1-9][0-9]{0,18}$/D', $id)) {
+                    return null;
+                }
+            } elseif ($channel === 'google-ads') {
+                $manager = (string) ($settings['login_customer_id'] ?? '');
+                $developer = $settings['developer_token'] ?? '';
+                if (! preg_match('/^[0-9]{10}$/D', $id) || ! preg_match('/^\S+$/D', $developer)
+                    || ($manager !== '' && ! preg_match('/^[0-9]{10}$/D', $manager))) {
+                    return null;
+                }
+                $headers['developer-token'] = $developer;
+                if ($manager !== '') {
+                    $headers['login-customer-id'] = $manager;
+                }
+            } else {
+                return null;
+            }
+
+            $grant = $merchant && filled($settings['credentials_file'] ?? null)
+                ? $this->serviceGrant($settings['credentials_file'])
+                : $this->refreshGrant($settings);
+            if (! $grant) {
+                return null;
+            }
+            $http = Http::acceptJson()->withoutRedirecting()->connectTimeout(4)->timeout(10);
+            $exchange = (clone $http)->asForm()->post(self::TOKEN_URL, $grant);
+            $token = $exchange->json('access_token');
+            if (! $exchange->ok() || ! is_string($token) || ! preg_match('/^\S+$/D', $token)) {
+                return null;
+            }
+            $http->withToken($token);
+
+            return $http->withHeaders($headers);
+        } catch (Throwable) {
+            return null;
         }
     }
 

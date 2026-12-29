@@ -15,8 +15,9 @@ import { Suspense, lazy } from "react";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, useOutletContext } from "react-router-dom";
 import { Loader2 } from "lucide-react";
+import type { AdminJobRole } from "@/lib/adminAccess";
 import { useAdminRoute } from "@/lib/adminChannels";
 
 const queryClient = new QueryClient();
@@ -55,7 +56,8 @@ function ProductsRoute() {
 
 function OrdersRoute() {
   const route = useAdminRoute();
-  return <AdminOrders route={route} />;
+  const role = useOutletContext<AdminJobRole>();
+  return <AdminOrders route={route} canManagePayments={role === "manager"} />;
 }
 
 export default function AdminApp() {
@@ -86,7 +88,8 @@ export default function AdminApp() {
                 <Route path="customers" element={<AdminCustomers />} />
                 <Route path="faq" element={<AdminFaq />} />
                 <Route path="services" element={<AdminServices />} />
-                <Route path="settings" element={<AdminSettings />} />
+                <Route path="hero-slides" element={<AdminSettings key="slides" slidesOnly />} />
+                <Route path="settings" element={<AdminSettings key="settings" />} />
                 <Route path="*" element={<div className="p-8 text-xl font-semibold text-[#10275c]">Coming Soon</div>} />
               </Route>
             </Routes>

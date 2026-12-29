@@ -2,7 +2,11 @@
 
 namespace App\Traits;
 
+use App\Models\AdminUser;
 use App\Models\AuditLog;
+use App\Models\ContactMessage;
+use App\Models\Order;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 
 trait Auditable
@@ -28,43 +32,28 @@ trait Auditable
 
     protected static function logAction($action, $model)
     {
-        $adminUserId = null;
-
-        // Attempt to capture the logged-in admin user via Sanctum or session
         $user = Auth::guard('sanctum')->user() ?? Auth::guard('admin_web')->user();
-        if ($user && get_class($user) === 'App\Models\AdminUser') {
-            $adminUserId = $user->id;
-        }
 
-        $changes = [];
-        if ($action === 'updated') {
+        // Never serialize a model or its loaded relations. New fields are private by default.
+        $allowed = match ($model::class) {
+            Order::class => ['order_channel', 'fulfilment_owner', 'status', 'payment_status', 'shipping_status', 'tracking_acknowledgement'],
+            ContactMessage::class => ['message_type', 'request_type', 'request_status', 'read'],
+            default => [],
+        };
+        $changes = Arr::only($action === 'updated' ? $model->getDirty() : $model->getAttributes(), $allowed);
+        if ($action === 'updated' && $changes) {
             $changes = [
-                'before' => array_intersect_key($model->getOriginal(), $model->getDirty()),
-                'after' => $model->getDirty(),
+                'before' => Arr::only($model->getRawOriginal(), array_keys($changes)),
+                'after' => $changes,
             ];
-        } else {
-            $changes = $model->toArray();
-        }
-
-        // Hide sensitive fields from audit
-        $hidden = ['password', 'remember_token', 'bank_transfer_details', 'bank_transfer_attempt_hash', 'bank_transfer_request_hash'];
-        if (isset($changes['after'])) {
-            foreach ($hidden as $field) {
-                unset($changes['before'][$field], $changes['after'][$field]);
-            }
-        } else {
-            foreach ($hidden as $field) {
-                unset($changes[$field]);
-            }
         }
 
         AuditLog::create([
-            'admin_user_id' => $adminUserId,
+            'admin_user_id' => $user instanceof AdminUser ? $user->getKey() : null,
             'action' => $action,
             'model_type' => get_class($model),
             'model_id' => $model->id ?? null,
             'changes' => empty($changes) ? null : $changes,
-            'ip_address' => request()->ip(),
         ]);
     }
 }

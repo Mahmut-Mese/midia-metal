@@ -1,4 +1,6 @@
-import { test, expect, API_BASE } from './support/fixtures';
+import { test, expect, API_BASE, loginAdmin } from './support/fixtures';
+
+test.use({ trace: 'off' });
 
 const adminApi = API_BASE.replace(/\/v1$/, '/admin');
 const initialVideos = [
@@ -19,10 +21,7 @@ for (const content of [
       body: '<!doctype html><html><body style="margin:0;display:grid;place-items:center;height:100vh;background:#111827;color:white;font:16px sans-serif">Video player preview</body></html>',
     }));
     await page.route('**/storage/fixture.mp4', route => route.fulfill({ contentType: 'video/mp4', body: '' }));
-    const login = await page.request.post(`${adminApi}/login`, {
-      data: { email: 'admin@midiametal.com', password: 'password' },
-    });
-    expect(login.ok()).toBeTruthy();
+    await loginAdmin(page.request);
 
     const title = `Video browser ${content.kind}`;
     const created = await page.request.post(`${adminApi}/${content.admin}`, {

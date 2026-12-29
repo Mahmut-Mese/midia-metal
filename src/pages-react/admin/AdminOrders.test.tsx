@@ -323,7 +323,7 @@ describe('admin shipping and DPD pickup', () => {
   const open = async (record: ReturnType<typeof pickupOrder>, ...trackingResponses: unknown[]) => {
     fetchMock.mockResolvedValueOnce(page(record)).mockResolvedValueOnce(record);
     for (const response of trackingResponses) fetchMock.mockResolvedValueOnce(response);
-    render(<AdminOrders />);
+    render(<AdminOrders canManagePayments />);
     fireEvent.click(await screen.findByRole('button', { name: 'View order ORDER-1' }));
     await screen.findByRole('heading', { name: 'Order #ORDER-1' });
   };
@@ -831,6 +831,22 @@ describe('admin shipping and DPD pickup', () => {
       label_path: 'shipping-labels/dpd/1/one.html' }] },
   };
   const confirmPayment = ['/admin/orders/1/shipping/pickup/ready', { method: 'POST', body: JSON.stringify({ payment_received: true }) }];
+
+  it('hides manager controls and financial details while retaining fulfilment access', async () => {
+    const record = {
+      ...pendingTransfer, can_confirm_bank_payment: true, billing_address: 'Private billing',
+      bank_transfer_details: { account_number: 'Private bank' }, stripe_receipt_url: '/receipt',
+      customer_requests: [{ id: 1, request_status: 'pending', reason: 'Private claim' }],
+    };
+    fetchMock.mockResolvedValueOnce(page(record)).mockResolvedValueOnce(record);
+    render(<AdminOrders canManagePayments={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'View order ORDER-1' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Order #ORDER-1' }));
+    expect(dialog.getByText(/manager must confirm payment/)).toBeVisible();
+    expect(dialog.queryByRole('button', { name: /Confirm bank|Mark ready|refund|request/i })).toBeNull();
+    expect(dialog.queryByText(/Private|Stripe Receipt/)).toBeNull();
+    expect(dialog.getByRole('region', { name: 'Shipping' })).toBeVisible();
+  });
 
   it('records a direct bank payment only after checking the amount and keeps pickup separate', async () => {
     const record = {

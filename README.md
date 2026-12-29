@@ -16,11 +16,19 @@ Commercial kitchen equipment, ventilation systems, and stainless steel products 
 
 Shipping routes standard parcels to DPD, eligible long parcels such as divider bars to [Tuffnells](docs/tuffnells.md), and pallets to Palletways. Review [carrier configuration and activation](docs/carrier-api-integration.md) before enabling live delivery. Tuffnells pricing and booking are off by default.
 
+## Sales channels
+
+Use **Admin → Sales Channels** to check account access, inspect per-size drafts and review imported orders. Keep the production switches off until the first seller snapshot, order reconciliation and product checks are complete. Saving a plan leaves website availability unchanged. Confirm **Approve sync** for an individual SKU to reserve its seller stock and authorise publishing. **Withdraw listing** starts removal. For a marketplace, verify closure and outstanding orders before confirming **Release stock**. A Google Ads approval can add products to existing paid campaigns.
+
+- [Amazon UK and eBay UK listings, setup and recovery](docs/seller-listings.md)
+- [Importing orders, reserving stock and reconciling refunds](docs/order-sync.md)
+- [Merchant Center feed, Google Ads and conversion reporting](docs/google-channels.md)
+
 ## Prerequisites
 
 - **Node.js** >= 18 (tested with v22)
 - **npm** >= 9
-- **PHP** >= 8.2 with extensions: `pdo_mysql`, `mbstring`, `openssl`, `tokenizer`, `xml`, `ctype`, `json`, `bcmath`, `gd` (including WebP support for product PDFs)
+- **PHP** >= 8.2 with extensions: `pdo_mysql`, `mbstring`, `openssl`, `tokenizer`, `xml`, `xmlwriter`, `simplexml`, `ctype`, `json`, `bcmath`, `gd` (including WebP support for product PDFs)
 - **Composer** >= 2
 - **MySQL** >= 8.0
 
@@ -251,7 +259,7 @@ location /storage/ { proxy_pass http://backend:8000; }
 
 ## Admin Panel
 
-React SPA at `/admin/*` with React Router navigation. Uses cookie-based auth (Sanctum).
+The admin panel uses individual accounts, an authenticator app and job-based permissions. Start with the [staff enrolment and security guide](docs/amazon-security-rollout.md) before deploying. Existing admin sessions expire on upgrade. The sample seeder creates no administrator. See the [job permissions](docs/admin-access.md) and the [draft Amazon incident response plan](docs/amazon-incident-response.md).
 
 Routes: dashboard, products, orders, customers, blog, services, portfolio, categories, coupons, quotes, reviews, FAQ, messages, settings.
 

@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useOutletContext, useSearchParams } from "react-router-dom";
 import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Loader2, Pencil, Search, Store } from "lucide-react";
 import ProductImage from "@/components/ProductImage";
 import { apiFetch } from "@/lib/api";
+import type { AdminJobRole } from "@/lib/adminAccess";
 import { channels, channelNames, money, type Channel } from "@/lib/adminChannels";
 
 type ChannelItem = {
     product_id: number; item_id: string | null; sku: string | null; name: string; size: string; image: string;
     status: string; price_pence: number | null; issues: string[]; checked_at: string | null;
+    decision?: { action: "approve" | "withdraw" | "release"; review: string } | null;
+    planned?: boolean; approved?: boolean;
     stock_units?: number | null;
 };
 type Summary = {
@@ -23,8 +26,9 @@ type Result = {
     view: Channel; connected: boolean; as_of: string; product_count: number; item_count: number;
     connection?: Connection;
     catalogue_counts?: Record<keyof typeof catalogueFilters, number> | null;
-    live_count: number; page: number; last_page: number; total: number; items: ChannelItem[]; orders: Summary;
-    ads?: { spend_pence: number | null; roas: number | null };
+    offers_checked_at?: string | null;
+    live_count: number; page: number; last_page: number; total: number; items: ChannelItem[]; orders: Summary | null;
+    ads?: { spend_pence: number | null; roas: number | null } | null;
 };
 
 const mainChannels = channels.filter(channel => channel !== "google-ads");
@@ -103,9 +107,9 @@ function ConnectionBanner({ result, pending, onCheck }: { result: Result; pendin
             <Icon size={17} className="mt-0.5 shrink-0" />
             <div>
                 <p><strong>{name} {error ? "could not be checked" : status ? connectionLabel[status] : "is not connected"}.</strong>{" "}
-                    {view === "google-ads" ? "Selecting a product saves a paid Shopping draft. It won’t start a campaign or spend money."
-                        : view === "google-shopping" ? "Free listing drafts stay in Midia. Nothing is published."
-                            : "Drafts stay in Midia. Orders from this account have not been imported."}</p>
+                    {view === "google-ads" ? "Saving a draft won’t start a campaign or spend money. Approval may include the item in existing campaigns."
+                        : view === "google-shopping" ? "Only approved products are eligible for Merchant Center sync."
+                            : "Drafts stay in Midia until approved. " + (result.offers_checked_at ? "Offers checked " + timeLabel(result.offers_checked_at) + " UK." : "No recent offer snapshot. Check the seller portal before matching listings.")}</p>
                 {connection?.checked_at && Number.isFinite(Date.parse(connection.checked_at)) &&
                     <p className="mt-1 text-xs">Last checked {timeLabel(connection.checked_at)} UK</p>}
             </div>
@@ -120,9 +124,11 @@ function ConnectionBanner({ result, pending, onCheck }: { result: Result; pendin
 function SummaryPanel({ result, update }: {result: Result; update: (patch: Record<string, string>) => void}) {
     const { orders, view } = result;
     const [params] = useSearchParams();
+    const [editing, setEditing] = useState(false);
+    const role = useOutletContext<AdminJobRole>();
+    if (role !== "manager" || !orders) return null;
     const { from, through } = orders.filters;
     const url = "/admin/orders?" + new URLSearchParams(orders.filters);
-    const [editing, setEditing] = useState(false);
     const shopping = isShopping(view);
     const stats = [
         [shopping ? "Website orders" : "Orders", orders.total],
@@ -169,7 +175,7 @@ function SummaryPanel({ result, update }: {result: Result; update: (patch: Recor
                 <dd className="font-semibold tabular-nums text-[#10275c]">{result.ads?.roas == null ? "Unavailable" : result.ads.roas.toFixed(2) + "×"}</dd>
             </div>
         </dl>}
-        {shopping && <p className="px-4 pb-3 text-xs text-gray-600 sm:px-6">Only verified purchases from {view === "google-ads" ? "paid Shopping ads" : "free Google listings"} appear here. Website sales already include these orders.</p>}
+        {shopping && <p className="px-4 pb-3 text-xs text-gray-600 sm:px-6">Website orders attributed to {view === "google-ads" ? "paid Shopping ads" : "free Google listings"} appear here when customers consent to measurement. Website sales already include these orders.</p>}
         {orders.recent.length > 0 && <div className="border-t border-gray-100">
             <h3 className="px-4 pt-3 text-xs font-semibold uppercase tracking-wide text-gray-500 sm:px-6">Recent orders</h3>
             {orders.recent.map(order => <Link key={order.id} id={"order-" + order.id} state={origin} to={url + "&order=" + order.id}
@@ -184,12 +190,54 @@ function SummaryPanel({ result, update }: {result: Result; update: (patch: Recor
     </section>;
 }
 
-function ListingRow({ item, view }: {item: ChannelItem; view: Channel}) {
+function ListingDecision({ item, view, refresh }: { item: ChannelItem; view: Channel; refresh: () => void }) {
+    const [confirming, setConfirming] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
+    const [message, setMessage] = useState("");
+    const decision = item.decision;
+    if (!decision || !item.sku) return null;
+    const title = { approve: "Approve sync", withdraw: "Withdraw listing", release: "Release stock" }[decision.action];
+    const warning = decision.action === "release"
+        ? "Confirm all outstanding seller orders have been accounted for before returning units to the website."
+        : decision.action === "withdraw"
+            ? isShopping(view) ? "Remove this destination from the next feed." : "End this seller offer. Stock stays reserved until closure is confirmed."
+            : isShopping(view) ? view === "google-ads" ? "Existing campaigns may spend money on this product." : "Include this product in the free listings feed."
+                : "Reserve the selected units and publish or manage this offer. Changes to its price and stock will sync automatically.";
+
+    async function submit() {
+        if (submitting) return;
+        setSubmitting(true);
+        try {
+            await apiFetch("/admin/sales-channels/" + view + "/listing", {
+                method: "POST", body: JSON.stringify({ ...decision, sku: item.sku, confirmed: true }),
+            });
+            refresh();
+        } catch (error) {
+            setMessage(error instanceof Error ? error.message : "Check the current listing before trying again.");
+            setSubmitting(false);
+        }
+    }
+
+    return <div className="col-span-full mt-2 text-xs">
+        {message ? <p role="alert" className="text-red-700">{message} <button className={button} onClick={refresh}>Reload</button></p>
+            : !confirming ? <button type="button" className={button} onClick={() => setConfirming(true)}>{title}</button>
+                : <div className="space-y-2 rounded-md bg-amber-50 p-3 leading-5">
+                    <strong>{channelNames[view]} · {item.sku} · {item.price_pence == null ? "Check price" : money(item.price_pence)} · {item.stock_units ?? "Unknown"} units</strong>
+                    <p>{warning}</p>
+                    <div className="flex flex-wrap gap-2">
+                        <button type="button" className={button} disabled={submitting} onClick={submit}>{submitting ? "Saving…" : "Confirm " + title.toLowerCase()}</button>
+                        <button type="button" className={button} disabled={submitting} onClick={() => setConfirming(false)}>Cancel</button>
+                    </div>
+                </div>}
+    </div>;
+}
+
+function ListingRow({ item, view, refresh }: {item: ChannelItem; view: Channel; refresh: () => void}) {
     const params = new URLSearchParams({ edit: String(item.product_id) });
     if (item.item_id) params.set("item", item.item_id);
     const target = { to: "/admin/products?" + params, state: origin };
     const id = "product-" + (item.item_id ?? item.product_id);
-    const badge = item.status === "On website" ? "bg-green-50 text-green-800" :
+    const badge = item.status === "On website" || item.status === "Live" ? "bg-green-50 text-green-800" :
         item.status === "Draft" ? "bg-indigo-50 text-indigo-800" :
             item.status === "Enquiry" ? "bg-gray-100 text-gray-700" : "bg-amber-50 text-amber-900";
     return <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-4 hover:bg-gray-50 sm:px-6 md:grid-cols-[minmax(0,1fr)_6rem_minmax(9rem,25%)_4rem] md:gap-x-5">
@@ -209,7 +257,7 @@ function ListingRow({ item, view }: {item: ChannelItem; view: Channel}) {
         <div className="col-span-2 col-start-1 row-start-3 min-w-0 text-xs text-gray-600 md:col-span-1 md:col-start-auto md:row-start-auto">
             <span className={"inline-block rounded-full px-2.5 py-1 font-medium " + badge}>{item.status}</span>
             {item.stock_units != null && <span className="ml-2 tabular-nums">{item.stock_units} {view === "website" ?
-                "available" : isShopping(view) ? "shared with website" : "allocated"}</span>}
+                "available" : isShopping(view) ? "shared with website" : item.planned ? "planned" : "allocated"}</span>}
             {item.issues.length > 0 && <p className="mt-1.5 leading-5 text-amber-900">{item.issues[0]}</p>}
             {item.issues.length > 1 && <details className="mt-1 leading-5 text-amber-900">
                 <summary className="cursor-pointer font-medium text-indigo-700 hover:underline">
@@ -224,6 +272,7 @@ function ListingRow({ item, view }: {item: ChannelItem; view: Channel}) {
         <Link {...target} id={id+"-edit"} aria-label={"Edit " + (item.sku || item.name)} className={linkStyle + " col-start-2 row-start-2 justify-self-end md:col-start-auto md:row-start-auto"}>
             <Pencil size={14} /> Edit
         </Link>
+        {item.decision && <ListingDecision key={item.decision.review} item={item} view={view} refresh={refresh} />}
     </li>;
 }
 
@@ -346,7 +395,7 @@ export default function AdminSalesChannels() {
                         <div className="hidden grid-cols-[minmax(0,1fr)_6rem_minmax(9rem,25%)_4rem] gap-x-5 border-y bg-gray-50 px-6 py-2.5 text-xs font-semibold uppercase tracking-wide text-gray-500 md:grid">
                             <span>Product and size</span><span className="text-right">Price</span><span>Status</span><span className="text-right">Action</span>
                         </div>
-                        <ul className="divide-y divide-gray-100">{result.items.map(item => <ListingRow key={item.item_id || item.product_id} item={item} view={view} />)}</ul>
+                        <ul className="divide-y divide-gray-100">{result.items.map(item => <ListingRow key={item.item_id || item.product_id} item={item} view={view} refresh={() => setRetry(value => value + 1)} />)}</ul>
                     </> : <div className="space-y-2 border-t border-gray-100 p-8 text-center">
                         <Store className="mx-auto text-gray-400" size={25} />
                         {params.has("search") || view === "website" || result.page > 1 ? <p>No matching items.</p> : <>

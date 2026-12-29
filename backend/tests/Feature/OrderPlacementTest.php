@@ -9,6 +9,8 @@ use App\Models\SiteSetting;
 use App\Services\StripeGateway;
 use App\Shipping\ShippingQuoteStore;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -134,7 +136,12 @@ class OrderPlacementTest extends TestCase
             'bank_transfer_details' => ['account_number' => '12345678', 'reference' => 'UNTRUSTED'],
             'payment_status' => 'paid',
         ];
-        $first = $this->postJson('/api/v1/orders', $payload)->assertCreated();
+        $first = $this->postJson('/api/v1/orders', $payload + ['shopping' => [
+            'source' => 'google_ads_shopping', 'consent' => true, 'gclid' => 'Example_123',
+        ]])->assertCreated();
+        $this->assertSame('google_ads_shopping', Order::sole()->order_attribution);
+        $encrypted = DB::table('google_clicks')->sole()->gclid;
+        $this->assertSame('Example_123', Crypt::decryptString($encrypted));
         $this->postJson('/api/v1/orders', $payload)->assertCreated()->assertJsonPath('order_number', $first->json('order_number'));
         $this->postJson('/api/v1/orders', array_replace($payload, ['customer_email' => 'other@example.com']))
             ->assertUnprocessable()->assertJsonValidationErrors('payment_attempt_id')->assertJsonMissingPath('confirmation');

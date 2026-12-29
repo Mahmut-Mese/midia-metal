@@ -1,4 +1,6 @@
-import { test, expect, API_BASE } from './support/fixtures';
+import { test, expect, API_BASE, loginAdmin } from './support/fixtures';
+
+test.use({ trace: 'off' });
 
 test('HTTP login throttles remain active within a browser test', async ({ request }) => {
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -18,9 +20,7 @@ test('HTTP login throttles remain active within a browser test', async ({ reques
 test('a new browser test starts with a fresh login allowance', async ({ request }) => {
   // Anonymous admin/customer logins share Laravel's IP limiter. The preceding
   // test exhausted it; only per-test isolation restores this allowance.
-  const response = await request.post(`${API_BASE.replace(/\/v1$/, '/admin')}/login`, {
-    data: { email: 'admin@midiametal.com', password: 'password' },
-  });
-  expect(response.status()).toBe(200);
+  const response = await loginAdmin(request);
+  expect(response.status()).toBe(202);
   expect(response.headers()['x-ratelimit-remaining']).toBe('4');
 });

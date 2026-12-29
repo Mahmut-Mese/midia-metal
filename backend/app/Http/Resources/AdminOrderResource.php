@@ -13,6 +13,7 @@ use App\Shipping\TuffnellsBooking;
 use App\Shipping\TuffnellsGateway;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Arr;
 
 /** @mixin Order */
 class AdminOrderResource extends JsonResource
@@ -43,7 +44,14 @@ class AdminOrderResource extends JsonResource
                 'id', 'order_number', 'status', 'payment_status', 'total', 'created_at',
                 'external_order_ref', 'ship_by', 'tracking_acknowledgement',
             ]) + [
-                'channel_exception' => $order->channel_exception ? 'Check the order in the seller portal before dispatch.' : null,
+                'channel_exception' => match ($order->channel_exception) {
+                    'allocation_required' => 'Check all SKUs and reserved stock. Order import will retry after correction.',
+                    'order_changed' => 'Order changed after import. Reconcile quantities and shipment in the seller portal.',
+                    'refund_review' => 'Check the refund amount in the seller portal.',
+                    'seller_portal' => 'Manage this order in the seller portal. Website stock was not reserved.',
+                    null => null,
+                    default => 'Check the order in the seller portal before dispatch.',
+                },
                 'items' => $order->items->map->only(['product_name', 'product_price', 'quantity', 'sku']),
             ];
         }
@@ -53,7 +61,24 @@ class AdminOrderResource extends JsonResource
         $lastEvent = last($meta['palletways_history'] ?? []);
         $cancellation = PalletwaysCancellation::forOrder($order);
 
-        $data = $order->toArray() + $source;
+        $manager = $request->user()?->job_role === 'manager';
+        $data = $order->toArray();
+        if (! $manager) {
+            // Use the same restricted projection for lists, details and embedded carrier responses.
+            $data = Arr::only($data, [
+                'id', 'order_number', 'status', 'created_at', 'payment_method', 'payment_status',
+                'total', 'refunded_amount', 'customer_name', 'customer_email', 'customer_phone',
+                'company_name', 'shipping_address', 'notes', 'items', 'tracking_number', 'shipping_status',
+                'shipping_provider', 'shipping_carrier', 'shipping_service', 'shipping_shipment_id',
+                'shipping_label_url', 'shipping_tracking_url',
+            ]);
+            $data['shipping_metadata'] = Arr::only($meta, [
+                'fulfilment_method', 'fulfillment_method', 'mode', 'shipments', 'tracking_detail',
+                'selected_delivery_option', 'label_path', 'parcel_summary', 'parcels',
+                'booking_attempts', 'dpd_booking', 'palletways_booking',
+            ]);
+        }
+        $data += $source;
         if ($order->relationLoaded('items')) {
             foreach ($order->items as $index => $item) {
                 if ($item->sku !== null) {
@@ -79,7 +104,7 @@ class AdminOrderResource extends JsonResource
                 default => 'draft',
             } : null,
             'can_book_palletways' => $hasPalletways && PalletwaysGateway::canBook($order),
-            'can_confirm_bank_payment' => $order->canConfirmBankPayment(),
+            'can_confirm_bank_payment' => $manager && $order->canConfirmBankPayment(),
             'can_retrieve_dpd_test_labels' => DpdSandboxLabels::canRetrieve($meta),
         ], $this->pickupDetails($order, false));
     }

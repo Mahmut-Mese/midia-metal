@@ -513,7 +513,7 @@ class PrivateRuntimeConfigurationTests(unittest.TestCase):
         self.assertEqual(result["PATH"], "/synthetic/bin")
 
     def test_rejects_weak_bootstrap_credentials_before_migration(self):
-        for credential in ("short", "a" * 30, "This-Contains-Password-123!", "aB" * 37, "é" * 37):
+        for credential in ("short", "ab123" * 6, "a" * 30, "This-Contains-Password-123!", "aB" * 37, "é" * 37):
             with self.subTest(credential=credential), self.assertRaises(ValueError):
                 remote.bootstrap_environment(self.bootstrap_file(credential=credential), {})
 

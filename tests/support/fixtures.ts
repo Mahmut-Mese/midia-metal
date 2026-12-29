@@ -1,10 +1,10 @@
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, expect, type Page, type APIRequestContext } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
 export { expect };
-export const seededAdmin = { email: 'admin@midiametal.com', password: 'password' };
 export const API_BASE = 'http://127.0.0.1:8013/api/v1';
 export const test = base.extend<{ isolateRateLimits: void }>({
   isolateRateLimits: [async ({ baseURL }, runTest, testInfo) => {
@@ -25,6 +25,45 @@ export const test = base.extend<{ isolateRateLimits: void }>({
     await runTest(page);
   },
 });
+
+// Keep trace collection off for callers. A fresh disposable user prevents TOTP replay across tests.
+type Login = { email: string; password: string };
+export function freshAdmin(): Login & { secret: string };
+export function freshAdmin(mode: 'pending'): Login & { activationCode: string };
+export function freshAdmin(mode: 'pending' | 'enrolled' = 'enrolled') {
+  const runtime = JSON.parse(fs.readFileSync('output/e2e/runtime.json', 'utf8'));
+  const result = execFileSync(runtime.phpPath, [...runtime.phpArgs, path.resolve('tests/support/create-admin.php'), mode], {
+    cwd: path.resolve('backend'), windowsHide: true, stdio: 'pipe', encoding: 'utf8',
+    env: {
+      ...process.env, APP_ENV: 'testing', APP_DEBUG: 'false', DB_CONNECTION: 'sqlite', DB_DATABASE: runtime.database,
+      DB_URL: '', APP_CONFIG_CACHE: path.join(path.dirname(runtime.database), 'config.php'),
+      CACHE_STORE: 'array', MAIL_MAILER: 'array', QUEUE_CONNECTION: 'sync', LOG_CHANNEL: 'null',
+    },
+  });
+  return JSON.parse(result);
+}
+
+export function authenticatorCode(secret: string) {
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const mac = createHmac('sha1', Buffer.from(secret, 'hex')).update(counter).digest();
+  const offset = mac[mac.length - 1] & 15;
+  const value = mac.readUInt32BE(offset) & 0x7fffffff;
+  return String(value % 1000000).padStart(6, '0');
+}
+
+export async function loginAdmin(request: APIRequestContext) {
+  const { email, password, secret } = freshAdmin();
+  const url = 'http://127.0.0.1:8013/api/admin/login';
+  const first = await request.post(url, { data: { email, password }, maxRedirects: 0 });
+  expect(first.status()).toBe(202);
+  const { challenge, step } = await first.json();
+  expect(step).toBe('verify');
+  const session = await request.post(url + '/verify', { data: { challenge, code: authenticatorCode(secret) }, maxRedirects: 0 });
+  expect(session.status()).toBe(200);
+  expect((await session.json()).user.job_role).toBe('manager');
+  return first;
+}
 
 export async function hydrated(page: Page) {
   await expect(page.locator('astro-island[client="load"][ssr], astro-island[client="idle"][ssr]')).toHaveCount(0);

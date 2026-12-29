@@ -119,6 +119,10 @@ export default function FooterIsland({ initialSettings }: FooterIslandProps) {
                   </a>
                 </li>
               ))}
+              <li>
+                <button type="button" className="text-white/80 text-sm hover:text-white"
+                  onClick={() => window.dispatchEvent(new Event("cookie-settings"))}>Cookie settings</button>
+              </li>
             </ul>
           </div>
 

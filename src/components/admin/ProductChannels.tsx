@@ -170,7 +170,7 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
                 {creating ? <>Save Product creates drafts for every size you add. No listings go live and no ads run.
                     {marketplaces.some(market => selected.includes(`${market}-uk`)) &&
                         " Leave prices blank to use each size’s website price. An override applies to every size on that channel."}</> :
-                    <>Save Product creates drafts only. No ads will run or spend money.
+                    <>New drafts require approval in Sales Channels. Changes to approved listings sync automatically.
                         {" "}Blank marketplace prices use the website price{price ? " of " + money(price) : ""}.</>}
             </p>}
             {!creating && !blocked && onPrepare && item.preparation && <ChannelPreparation key={item.item_id}

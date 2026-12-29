@@ -236,7 +236,7 @@ class FormController extends Controller
         ]);
 
         try {
-            $order = $this->orderService->place($validated, $authenticatedCustomer);
+            $order = $this->orderService->place($validated, $authenticatedCustomer, $request->input('shopping'));
         } catch (PaymentVerificationException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }

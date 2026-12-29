@@ -1,28 +1,25 @@
 import { useState, useEffect } from "react";
 
-const COOKIE_KEY = "midia_cookie_consent";
+import { captureShopping, chooseConsent, needsConsent } from "@/lib/shoppingAttribution";
 
 export default function CookieBannerIsland() {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
-    const consent = localStorage.getItem(COOKIE_KEY);
-    if (!consent) {
-      const timer = setTimeout(() => setVisible(true), 1500);
-      return () => clearTimeout(timer);
-    }
-    return undefined;
+    const open = () => setVisible(true);
+    captureShopping();
+    const timer = needsConsent() ? setTimeout(open, 1500) : undefined;
+    document.addEventListener("astro:page-load", captureShopping);
+    window.addEventListener("cookie-settings", open);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("astro:page-load", captureShopping);
+      window.removeEventListener("cookie-settings", open);
+    };
   }, []);
 
-  const accept = () => {
-    localStorage.setItem(COOKIE_KEY, "accepted");
-    setVisible(false);
-  };
-
-  const decline = () => {
-    localStorage.setItem(COOKIE_KEY, "declined");
-    setVisible(false);
-  };
+  const accept = () => { chooseConsent(true); setVisible(false); };
+  const decline = () => { chooseConsent(false); setVisible(false); };
 
   if (!visible) return null;
 
@@ -34,9 +31,10 @@ export default function CookieBannerIsland() {
           <div>
             <p className="text-sm font-semibold mb-1">We use cookies</p>
             <p className="text-xs text-[#8ab0d1] leading-relaxed">
-              We use cookies to enhance your browsing experience, remember your
-              cart, and analyse site traffic. By clicking &ldquo;Accept&rdquo;,
-              you consent to our use of cookies. You can learn more in our{" "}
+              We use essential storage for your basket. With your permission we also
+              remember Google Shopping visits in this tab and share the ad click ID,
+              order reference, time and purchase value with Google Ads to measure sales.
+              You can change your choice in Cookie settings. See our{" "}
               <a
                 href="/privacy-policy"
                 className="underline text-orange hover:text-orange/80"

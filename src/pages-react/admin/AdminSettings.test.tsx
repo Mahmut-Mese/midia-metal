@@ -40,6 +40,13 @@ beforeEach(() => {
 afterEach(cleanup);
 const open = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
+it('opens only the hero slide editor for the content team', async () => {
+  render(<AdminSettings slidesOnly />);
+  expect(await screen.findByRole('button', { name: 'Add Hero Slide' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Bank Transfer' })).toBeNull();
+  expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual(['/admin/hero-slides']);
+});
+
 describe('Bank Transfer settings', () => {
   const endpoint = '/admin/settings/bank-transfer';
 

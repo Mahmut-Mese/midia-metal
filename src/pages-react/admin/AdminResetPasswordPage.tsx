@@ -1,13 +1,15 @@
 import { useState, useEffect } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, type ApiError } from '../../lib/api';
+import { adminPassword, passwordHint } from '@/lib/adminPassword';
 import { Button } from '../../components/ui/button';
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -21,7 +23,7 @@ import Seo from '../../components/Seo';
 const resetPasswordSchema = z
   .object({
     email: z.string().email(),
-    password: z.string().min(8, 'Password must be at least 8 characters'),
+    password: adminPassword,
     password_confirmation: z.string(),
   })
   .refine((data) => data.password === data.password_confirmation, {
@@ -32,12 +34,15 @@ const resetPasswordSchema = z
 type ResetPasswordFormValues = z.infer<typeof resetPasswordSchema>;
 
 export default function AdminResetPasswordPage() {
-  const [searchParams] = useSearchParams();
+  const { search, hash } = useLocation();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const navigate = useNavigate();
 
-  const token = searchParams.get('token');
-  const email = searchParams.get('email');
+  // Keep the reset proof only in this component. Older links used the query string.
+  const [{ token, email }] = useState(() => {
+    const params = new URLSearchParams(hash ? hash.slice(1) : search);
+    return { token: params.get('token'), email: params.get('email') };
+  });
 
   const form = useForm<ResetPasswordFormValues>({
     resolver: zodResolver(resetPasswordSchema),
@@ -49,17 +54,20 @@ export default function AdminResetPasswordPage() {
   });
 
   useEffect(() => {
-    if (!token) {
+    if (!token || !email) {
       toast.error('Invalid password reset link.');
-      navigate('/admin/login');
+      navigate('/admin/login', { replace: true });
+    } else if (hash || search) {
+      navigate('/admin/reset-password', { replace: true });
     }
-  }, [token, navigate]);
+  }, [token, email, hash, search, navigate]);
 
   const onSubmit = async (data: ResetPasswordFormValues) => {
+    if (isSubmitting || !token || !email) return;
     setIsSubmitting(true);
     try {
       await apiFetch('/admin/reset-password', {
-        method: 'POST',
+        method: 'POST', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
         body: JSON.stringify({
           ...data,
           token,
@@ -67,10 +75,11 @@ export default function AdminResetPasswordPage() {
       });
 
       toast.success('Password reset successfully! You can now log in.');
-      navigate('/admin/login');
-    } catch (error: any) {
-      if (error.status === 422 && error.data?.email) {
-        form.setError('email', { message: error.data.email });
+      navigate('/admin/login', { replace: true });
+    } catch (error) {
+      const { status, field } = error as ApiError;
+      if (status === 422 && field === 'password') {
+        form.setError('password', { message: 'Choose a different password that meets the requirements.' });
       } else {
         toast.error('Failed to reset password. The link might be expired.');
       }
@@ -79,7 +88,7 @@ export default function AdminResetPasswordPage() {
     }
   };
 
-  if (!token) return null;
+  if (!token || !email) return null;
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
@@ -97,7 +106,7 @@ export default function AdminResetPasswordPage() {
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
         <div className="bg-white py-8 px-4 shadow sm:rounded-lg sm:px-10">
           <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+            <form method="post" onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
               <FormField
                 control={form.control}
                 name="email"
@@ -123,6 +132,7 @@ export default function AdminResetPasswordPage() {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>New Password</FormLabel>
+                    <FormDescription>{passwordHint}</FormDescription>
                     <FormControl>
                       <Input
                         type="password"

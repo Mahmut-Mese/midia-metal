@@ -2,9 +2,10 @@ import type { Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { test, expect, API_BASE } from './support/fixtures';
+import { test, expect, loginAdmin } from './support/fixtures';
 
-const adminApi = API_BASE.replace(/\/v1$/, '/admin');
+test.use({ trace: 'off' });
+
 const landline = '020 7946 0012';
 const mobile = '07700 900123';
 
@@ -44,10 +45,7 @@ test('admin restores a missing mobile setting and manages both contact numbers',
   await page.route('https://www.google.com/maps/**', route => route.fulfill({
     contentType: 'text/html', body: '<!doctype html><title>Location map</title>',
   }));
-  const login = await page.request.post(`${adminApi}/login`, {
-    data: { email: 'admin@midiametal.com', password: 'password' },
-  });
-  expect(login.ok()).toBeTruthy();
+  await loginAdmin(page.request);
 
   await openContactSettings(page);
   await page.getByLabel('Landline phone number', { exact: true }).fill(landline);

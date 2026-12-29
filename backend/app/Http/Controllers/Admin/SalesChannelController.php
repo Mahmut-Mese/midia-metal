@@ -3,13 +3,17 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Channels\CatalogueReview;
+use App\Channels\ChannelApproval;
 use App\Channels\ChannelConnections;
 use App\Channels\ChannelDrafts;
 use App\Channels\ChannelOrders;
 use App\Channels\ChannelPreparation;
+use App\Channels\GoogleAds;
+use App\Channels\GoogleMerchant;
 use App\Http\Controllers\Controller;
 use App\Models\Product;
 use App\Support\CheckoutCalculator;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -17,6 +21,18 @@ use Illuminate\Validation\Rule;
 class SalesChannelController extends Controller
 {
     public function __construct(private ChannelConnections $connections) {}
+
+    public function listing(Request $request, string $view, ChannelApproval $approval)
+    {
+        abort_unless(in_array($view, ChannelDrafts::DESTINATIONS, true) && app()->environment('production'), 404);
+        $data = $request->validate([
+            'action' => 'required|in:approve,withdraw,release',
+            'sku' => 'required|string|max:40', 'confirmed' => 'accepted', 'review' => 'required|string|size:64',
+        ]);
+        $approval->change($view, $data['sku'], $data['action'], $data['review'], $request->user()->id);
+
+        return response()->json(['recorded' => true])->header('Cache-Control', 'private, no-store');
+    }
 
     public function checkConnection(string $view)
     {
@@ -57,7 +73,16 @@ class SalesChannelController extends Controller
         $page = $base->orderBy('p.name')->orderBy('p.id')->orderBy('i.sku')->paginate(15, ['p.id as product_id', 'i.id as item_id']);
         $products = Product::with('catalogItems.channelDrafts')->findMany($page->pluck('product_id'))->keyBy('id');
         $contexts = $website ? [] : $preparation->forItems($products->pluck('catalogItems')->collapse());
-        $rows = $page->getCollection()->map(function ($row) use ($products, $website, $marketplace, $view, $drafts, $pricing, $catalogue, $contexts) {
+        $google = ! $website && ! $marketplace;
+        $statuses = $google ? app(GoogleMerchant::class)->statuses($view, $page->pluck('item_id')->all()) : [];
+        $snapshot = $marketplace ? ChannelApproval::snapshotTime($view) : null;
+        $live = $snapshot ? DB::table('channel_listings as l')
+            ->join('channel_candidate_offers as o', fn ($join) => $join->on('l.channel', '=', 'o.channel')->on('o.listing_id', '=', 'l.remote_listing_id'))
+            ->join('catalog_items as c', fn ($join) => $join->on('l.item_id', '=', 'c.id')->on('o.sku', '=', 'c.sku'))
+            ->where('l.channel', $view)->where('l.approved_account', ChannelApproval::account($view))
+            ->whereNotNull('l.approved_at')->where('o.live', true)->pluck('l.item_id')->flip() : collect();
+        $canApprove = ! $website && (! $marketplace || $snapshot) && ChannelApproval::enabled($view);
+        $rows = $page->getCollection()->map(function ($row) use ($products, $website, $marketplace, $view, $drafts, $pricing, $catalogue, $contexts, $statuses, $live, $snapshot, $canApprove) {
             $product = $products->get($row->product_id);
             $item = $product?->catalogItems->firstWhere('id', $row->item_id);
             $draft = $item?->channelDrafts->firstWhere('channel', $view);
@@ -76,32 +101,68 @@ class SalesChannelController extends Controller
                 $product->track_stock && $item->available() <= 0 => 'Out of stock',
                 default => 'On website',
             } : 'Draft';
+            if ($marketplace && $draft->approved_at) {
+                $status = $live->has($item->id) ? 'Live' : match ($draft->sync_state) {
+                    'synced' => $snapshot ? 'Inactive' : 'Check sync',
+                    'withdraw', 'closing' => 'Withdrawing',
+                    'closed' => 'Closed',
+                    'ready' => 'Approved',
+                    default => 'Pending',
+                };
+                if ($draft->approved_account !== ChannelApproval::account($view)) {
+                    $status = 'Account changed';
+                }
+                if ($draft->sync_issue) {
+                    array_unshift($issues, $draft->sync_issue);
+                }
+            } elseif (isset($statuses[$item?->id])) {
+                $external = $statuses[$item->id];
+                $status = $external['status'];
+                $issues = array_values(array_unique([...$external['issues'], ...$issues]));
+            }
             $units = match (true) {
                 ! $product->track_stock || ! $item || $item->on_hand === null => null,
-                $view === 'amazon-uk' => $item->amazon_allocated,
-                $view === 'ebay-uk' => $item->ebay_allocated,
+                $marketplace => $contexts[$item->id]['preparation'][explode('-', $view)[0].'_allocated'],
                 default => $item->available(),
             };
 
+            $action = null;
+            if (! $website && app()->environment('production')) {
+                if ($draft->approved_at && $draft->approved_account === ChannelApproval::account($view)) {
+                    $action = match ($draft->sync_state) {
+                        'closed' => 'release',
+                        'ready', 'pending', 'synced', null => 'withdraw',
+                        default => null,
+                    };
+                } elseif (! $draft->approved_at && $canApprove && ! $issues) {
+                    $action = 'approve';
+                }
+            }
+
             return [
+                'decision' => $action ? ['action' => $action, 'review' => ChannelApproval::reviewToken($draft, $product, $action)] : null,
                 'product_id' => $product->id, 'name' => $product->name, 'image' => $product->image,
                 'item_id' => $item?->id, 'sku' => $item?->sku ?? $product->product_code,
                 'size' => $item ? implode(' · ', $item->selection) : '',
                 'price_pence' => $marketplace ? ($draft->price_override_pence ?? $price) : $price, 'status' => $status,
-                'stock_units' => $units,
+                'stock_units' => $units, 'planned' => $marketplace && $draft->planned_units !== null && ! $draft->approved_at,
+                'approved' => (bool) $draft?->approved_at,
                 'issues' => $issues, 'checked_at' => $checked ? $draft->checked_at?->toIso8601String() : null,
             ];
         })->filter()->values();
 
+        // Catalogue editors need listing data only. Keep buyer references, sales and ad spend in the management view.
+        $summary = $request->user()->job_role === 'manager' ? $orders->summary($filters) : null;
         $connection = $website ? null : $this->connections->status($view);
 
         return response()->json([
             'view' => $view, 'connected' => $website || $connection['status'] === 'verified',
             'connection' => $connection, 'as_of' => now()->toIso8601String(),
-            'ads' => $view === 'google-ads' ? ['spend_pence' => null, 'roas' => null] : null,
-            'product_count' => $productCount, 'item_count' => $itemCount, 'live_count' => $website ? $itemCount : 0,
+            'ads' => $view === 'google-ads' && $summary !== null ? app(GoogleAds::class)->summary($filters, $summary['sales_pence']) : null,
+            'product_count' => $productCount, 'item_count' => $itemCount, 'live_count' => $website ? $itemCount : ($google ? app(GoogleMerchant::class)->liveCount($view) : $live->count()),
+            'offers_checked_at' => $snapshot ? CarbonImmutable::parse($snapshot, 'UTC')->toIso8601String() : null,
             'catalogue_counts' => $catalogue['counts'] ?? null,
-            'orders' => $orders->summary($filters), 'items' => $rows, 'total' => $page->total(),
+            'orders' => $summary, 'items' => $rows, 'total' => $page->total(),
             'page' => $page->currentPage(), 'last_page' => $page->lastPage(),
         ])->header('Cache-Control', 'private, no-store');
     }

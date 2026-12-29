@@ -1,7 +1,7 @@
 export const API_URL = import.meta.env.PUBLIC_API_URL || "/api";
 
 export class ApiError extends Error {
-    constructor(message: string, public readonly status: number) {
+    constructor(message: string, public readonly status: number, public readonly field?: string) {
         super(message);
         this.name = "ApiError";
     }
@@ -91,8 +91,18 @@ const ensureCsrfCookie = async () => {
     return csrfBootstrapPromise;
 };
 
-export const apiFetch = async <T = unknown>(endpoint: string, options: RequestInit = {}): Promise<T> => {
+export const apiFetch = async <T = unknown>(endpoint: string, options: RequestInit = {}, expectedStatus?: number): Promise<T> => {
     const method = (options.method || "GET").toUpperCase();
+    if (typeof window !== "undefined" && endpoint.startsWith("/admin/")) {
+        // Reject plaintext before sending the CSRF request, credentials or any order data.
+        const origin = window.location.origin;
+        const local = ["localhost", "127.0.0.1", "[::1]"];
+        for (const address of [new URL(origin), new URL(getResolvedApiUrl(), origin)]) {
+            if (address.protocol !== "https:" && !(address.protocol === "http:" && local.includes(address.hostname))) {
+                throw new ApiError("Admin access requires HTTPS.", 403);
+            }
+        }
+    }
     const shouldSendCsrf = isMutatingMethod(method);
 
     if (shouldSendCsrf) {
@@ -154,12 +164,15 @@ export const apiFetch = async <T = unknown>(endpoint: string, options: RequestIn
         if (response.status === 422 && errorData.errors) {
             const firstErrorList = Object.values(errorData.errors)[0] as string[];
             if (firstErrorList && firstErrorList.length > 0) {
-                throw new ApiError(firstErrorList[0], response.status);
+                throw new ApiError(firstErrorList[0], response.status, Object.keys(errorData.errors)[0]);
             }
         }
         
         throw new ApiError(errorData.message || "An error occurred", response.status);
     }
 
+    if (expectedStatus !== undefined && response.status !== expectedStatus) {
+        throw new ApiError("Unexpected server response.", response.status);
+    }
     return response.json() as Promise<T>;
 };

@@ -30,14 +30,18 @@ class DpdPickupService
                 return null;
             }
 
-            $error = null;
+            // A shared pickup can contain marketplace orders. Keep carrier exceptions and
+            // their request context out of both the stored error and the application log.
             try {
-                $window = $this->nextWindow($this->carrier->availableDates());
-            } catch (RuntimeException $e) {
+                $dates = $this->carrier->availableDates();
+            } catch (Throwable) {
                 // Availability is a read. No collection has been requested at this point.
-                $window = null;
-                $error = $e->getMessage();
+                $dates = null;
             }
+            $window = $dates === null ? null : $this->nextWindow($dates);
+            $error = $window ? null : ($dates === null
+                ? 'DPD collection dates could not be retrieved. Check the account connection and try again.'
+                : 'No available DPD pickup fits the workshop hours and existing bookings. Check availability before marking ready again.');
 
             // Re-read the marked orders under lock after the availability lookup. An admin
             // may have removed a ready mark while DPD was answering.
@@ -82,10 +86,10 @@ class DpdPickupService
             // must never cause a second POST for the same parcels.
             try {
                 $receipt = $this->carrier->book($window['date'], $window['ready'], $window['close'], $pickup->parcel_count, (float) $pickup->weight_kg);
-            } catch (BookingNotCreated $e) {
-                return $this->setState($pickup, 'failed', ['error' => $e->getMessage()]);
-            } catch (Throwable $e) {
-                report($e);
+            } catch (BookingNotCreated) {
+                return $this->setState($pickup, 'failed', ['error' => 'DPD pickup was not booked. Check the collection details and account settings before retrying.']);
+            } catch (Throwable) {
+                logger()->warning('DPD pickup booking could not be confirmed.', ['pickup_id' => (int) $pickup->id]);
 
                 return $this->setState($pickup, 'needs_review', ['error' => 'DPD may have received this pickup request. Check MyDPD before arranging another collection.']);
             }
@@ -99,7 +103,7 @@ class DpdPickupService
         });
     }
 
-    private function nextWindow(array $dates): array
+    private function nextWindow(array $dates): ?array
     {
         $now = CarbonImmutable::now('Europe/London');
         $occupied = DpdPickup::whereIn('status', ['booking', 'booked', 'cancelling', 'needs_review'])
@@ -124,7 +128,8 @@ class DpdPickupService
                 }
             }
         }
-        throw new RuntimeException('No available DPD pickup fits the workshop hours and existing bookings. Check availability before marking ready again.');
+
+        return null;
     }
 
     public function cancel(Order $order, string $expectedStatus, ?string $reference): void
@@ -178,14 +183,15 @@ class DpdPickupService
 
         try {
             $this->carrier->cancel($pickup->collection_code, $pickup->contact);
-        } catch (BookingNotCreated $e) {
-            $this->setState($pickup, 'booked', ['error' => $e->getMessage()]);
-            throw $e;
-        } catch (Throwable $e) {
-            report($e);
+        } catch (BookingNotCreated) {
+            $message = 'DPD pickup was not cancelled. Check the original account and existing pickup in MyDPD.';
+            $this->setState($pickup, 'booked', ['error' => $message]);
+            throw new BookingNotCreated($message);
+        } catch (Throwable) {
+            logger()->warning('DPD pickup cancellation could not be confirmed.', ['pickup_id' => (int) $pickup->id]);
             $message = 'DPD has not confirmed the cancellation. Check the existing pickup in MyDPD before arranging another.';
             $this->setState($pickup, 'needs_review', ['error' => $message]);
-            throw new RuntimeException($message, previous: $e);
+            throw new RuntimeException($message);
         }
 
         DB::transaction(function () use ($order, $pickup) {

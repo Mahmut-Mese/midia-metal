@@ -11,6 +11,7 @@
 import { lazy, Suspense, useCallback, useState, useEffect, useMemo, useRef } from "react";
 import { CreditCard, Building2, Lock, Plus } from "lucide-react";
 import { toast } from "sonner";
+import { shoppingAttribution } from "@/lib/shoppingAttribution";
 import { apiFetch } from "@/lib/api";
 import { useStore } from "@nanostores/react";
 import { $cart, $subtotal, $coupon, $couponState, clearCart } from "@/stores/cart";
@@ -334,7 +335,7 @@ function PaymentIsland() {
 
   const submitOrder = async (payload: Record<string, unknown>) => {
     const order = await apiFetch<{ confirmation: { order: string; token: string } }>("/v1/orders", {
-      method: "POST", body: JSON.stringify(payload),
+      method: "POST", body: JSON.stringify({ ...payload, shopping: shoppingAttribution() }),
     });
     sessionStorage.setItem("orderConfirmation", JSON.stringify(order.confirmation));
     if (method === "card") sessionStorage.removeItem("stripeCheckout");

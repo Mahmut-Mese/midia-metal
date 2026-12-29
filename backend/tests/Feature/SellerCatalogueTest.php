@@ -1,0 +1,172 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Channels\ChannelApproval;
+use App\Channels\ChannelConnections;
+use App\Channels\MarketplaceClient;
+use App\Channels\SellerCatalogue;
+use App\Channels\SellerListings;
+use App\Models\AdminUser;
+use App\Models\CatalogItem;
+use App\Models\ChannelListing;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Mockery;
+use Tests\TestCase;
+
+class SellerCatalogueTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const CHANNEL = 'amazon-uk';
+
+    private array $offers = [];
+
+    private CatalogItem $item;
+
+    private SellerListings $api;
+
+    private function setupSeller(): void
+    {
+        Http::preventStrayRequests();
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $product = $this->postJson('/api/admin/products', [
+            'name' => 'Steel filter', 'product_code' => 'STEEL', 'description' => 'Filter.',
+            'image' => '/images/filter.jpg', 'price' => '£16.00', 'active' => true, 'track_stock' => true,
+            'variants' => [['option' => 'Size', 'value' => '495', 'stock' => 5, 'safety_stock' => 1,
+                'shipping_weight_kg' => 2, 'shipping_length_cm' => 50, 'shipping_width_cm' => 50, 'shipping_height_cm' => 5]],
+        ])->assertCreated()->json();
+        $this->item = CatalogItem::sole();
+        $product['preparation_changes'] = [[
+            'item_id' => $this->item->id, 'brand' => 'Example', 'manufacturer' => 'Example Works',
+            'gtin' => '036000291452', 'amazon_category' => 'Filters', 'amazon_match' => 'new', 'amazon_allocated' => 3,
+        ]];
+        $product['channel_changes'] = [['item_id' => $this->item->id, 'channel' => self::CHANNEL, 'selected' => true]];
+        $this->putJson('/api/admin/products/'.$product['id'], $product)->assertOk();
+        $this->api = Mockery::mock(SellerListings::class);
+        $this->app->instance(SellerListings::class, $this->api);
+        $this->api->shouldReceive('snapshot')->andReturnUsing(fn () => $this->offers);
+        config(['marketplaces.catalogue.amazon-uk' => ['read' => true, 'write' => true], 'order_sync.amazon-uk' => true,
+            'marketplaces.checks_enabled' => true, 'marketplaces.amazon-uk' => [
+                'client_id' => 'example', 'client_secret' => 'example', 'refresh_token' => 'example', 'seller' => 'SELLER',
+            ], 'app.frontend_url' => 'https://shop.example']);
+        $this->assertSame('disabled', $this->sync());
+        $this->decision('approve', 1);
+        Http::assertNothingSent();
+        $this->app['env'] = 'production';
+        Http::fake([
+            'https://api.amazon.com/auth/o2/token' => Http::response(['access_token' => 'example']),
+            '*/sellers/v1/marketplaceParticipations' => Http::response(['payload' => [[
+                'marketplace' => ['id' => MarketplaceClient::UK], 'participation' => ['isParticipating' => true],
+            ]]]),
+            '*/listings/2021-08-01/items/*' => Http::response(['numberOfResults' => 0, 'items' => []]),
+        ]);
+        $this->assertSame('verified', app(ChannelConnections::class)->check(self::CHANNEL)['status']);
+        DB::table('marketplace_order_syncs')->insert([
+            'channel' => self::CHANNEL, 'stream' => 'orders', 'account' => ChannelApproval::account(self::CHANNEL),
+            'complete' => true, 'completed_through' => now()->subMinutes(3), 'window_start' => now()->subDay(), 'window_end' => now(),
+        ]);
+        $this->decision('approve', 1);
+        $this->sync();
+        $this->assertSame(4, $this->item->fresh()->available());
+        $this->decision('approve');
+        $this->assertSame(1, $this->item->fresh()->available());
+        $this->assertDatabaseHas('products', ['id' => $this->item->product_id, 'stock_quantity' => 1]);
+    }
+
+    private function decision(string $action, int $exit = 0): void
+    {
+        $this->artisan("channels:listing $action amazon-uk {$this->item->sku} --confirm")->assertExitCode($exit);
+    }
+
+    private function sync(): string
+    {
+        return app(SellerCatalogue::class)->run(self::CHANNEL);
+    }
+
+    private function offer(): array
+    {
+        return ['listing_id' => 'L1', 'sku' => $this->item->sku, 'gtin' => '036000291452', 'title' => 'Filter',
+            'live' => true, 'manageable' => true, 'price_pence' => 1600, 'quantity' => 3];
+    }
+
+    public function test_approval_reserves_then_sync_confirms_changes_and_releases_only_after_order_catchup(): void
+    {
+        $this->setupSeller();
+        $this->api->shouldReceive('publish')->once()->with(self::CHANNEL, Mockery::on(fn ($data) => $data['quantity'] === 3 && $data['price_pence'] === 1600 && $data['observed_quantity'] === null), null)->andReturn('L1');
+        $this->api->shouldReceive('publish')->once()->with(self::CHANNEL, Mockery::on(fn ($data) => $data['price_pence'] === 1995 && $data['observed_quantity'] === 3), 'L1')->andReturn('L1');
+        $this->sync();
+        $this->assertSame('pending', ChannelListing::sole()->sync_state);
+        $this->sync();
+        $this->offers = [$this->offer()];
+        $this->sync();
+        $this->assertSame('synced', ChannelListing::sole()->sync_state);
+        $this->getJson('/api/admin/sales-channels/amazon-uk')->assertOk()->assertJsonPath('live_count', 1)
+            ->assertJsonPath('items.0.status', 'Live');
+        ChannelListing::query()->update(['price_override_pence' => 1995]);
+        $this->sync();
+        $this->assertSame(1995, ChannelListing::sole()->sent_price);
+        $this->offers[0]['price_pence'] = 1995;
+        $this->sync();
+        $this->decision('withdraw');
+        $this->api->shouldReceive('withdraw')->once();
+        $this->sync();
+        $this->decision('release', 1);
+        $this->offers = [];
+        $this->sync();
+        $this->decision('release', 1);
+        $this->travel(4)->minutes();
+        DB::table('marketplace_order_syncs')->update(['completed_through' => now()->subMinutes(3)]);
+        $this->decision('release');
+        $this->assertSame(4, $this->item->fresh()->available());
+        $this->assertNull(ChannelListing::sole()->approved_at);
+    }
+
+    public function test_uncertain_create_never_replays_and_only_a_matching_remote_offer_can_be_adopted(): void
+    {
+        $this->setupSeller();
+        $this->api->shouldReceive('publish')->once()->andThrow(new \RuntimeException('private'));
+        $this->artisan('channels:sync-listings amazon-uk')->doesntExpectOutputToContain('private')->assertFailed();
+        $this->sync();
+        $this->decision('adopt', 1);
+        $this->offers = [$this->offer()];
+        $this->sync();
+        $this->decision('retry', 1);
+        $this->decision('adopt');
+        $this->sync();
+        $this->assertSame('synced', ChannelListing::sole()->sync_state);
+        $this->offers[0]['quantity'] = 2;
+        $this->sync();
+        $this->assertStringContainsString('stock reduction', ChannelListing::sole()->sync_issue);
+    }
+
+    public function test_admin_requires_explicit_confirmation_and_a_current_review_for_each_action(): void
+    {
+        $this->setupSeller();
+        $path = '/api/admin/sales-channels/amazon-uk';
+        $payload = $this->getJson($path)->assertOk()->json('items.0.decision') + ['sku' => $this->item->sku];
+        $this->assertSame('withdraw', $payload['action']);
+        $this->postJson($path.'/listing', $payload)->assertUnprocessable();
+        $payload['confirmed'] = true;
+        $this->postJson($path.'/listing', array_replace($payload, ['action' => 'release']))->assertUnprocessable();
+        $this->postJson($path.'/listing', $payload)->assertOk();
+        $this->postJson($path.'/listing', $payload)->assertUnprocessable();
+        $this->assertDatabaseHas('channel_events', ['action' => 'withdraw', 'admin_id' => auth()->id()]);
+    }
+
+    public function test_duplicate_snapshot_rolls_back_and_a_new_matching_offer_stops_publication(): void
+    {
+        $this->setupSeller();
+        $this->api->shouldNotReceive('publish');
+        $this->offers = [$this->offer()];
+        $this->sync();
+        $this->assertStringContainsString('duplicate', ChannelListing::sole()->sync_issue);
+        $this->offers = [['listing_id' => 'broken']];
+        $this->artisan('channels:sync-listings amazon-uk')->assertFailed();
+        $this->assertDatabaseHas('channel_candidate_offers', ['listing_id' => 'L1']);
+        $this->travel(16)->minutes();
+        $this->assertNull(ChannelApproval::snapshotTime(self::CHANNEL));
+    }
+}

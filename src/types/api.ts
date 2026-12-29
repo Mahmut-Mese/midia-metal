@@ -40,3 +40,24 @@ export interface ErrorResponse {
 export interface MessageResponse {
   message: string;
 }
+
+export interface AdminUser {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+  job_role?: 'manager' | 'catalogue' | 'fulfilment' | 'content' | null;
+}
+
+export type AdminChallenge = {
+  challenge: string;
+  password_change_required: boolean;
+} & (
+  | { step: 'activation' | 'verify' }
+  | { step: 'enrol'; qr_code?: string; setup_key?: string }
+);
+
+export interface AdminSession {
+  user: AdminUser;
+  recovery_codes?: string[];
+}

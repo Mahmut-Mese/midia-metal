@@ -22,6 +22,10 @@ class AdminUserFactory extends Factory
             'email' => fake()->unique()->safeEmail(),
             'password' => static::$password ??= Hash::make('password'),
             'role' => 'admin',
+            'job_role' => 'manager',
+            'password_changed_at' => now(),
+            'mfa_secret' => bin2hex(random_bytes(20)),
+            'mfa_last_step' => 0,
         ];
     }
 

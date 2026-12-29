@@ -1,7 +1,9 @@
-import { test, expect, API_BASE, hydrated, seedCheckout, mockCheckoutApi } from './support/fixtures';
+import { test, expect, API_BASE, loginAdmin, hydrated, seedCheckout, mockCheckoutApi } from './support/fixtures';
 import type { Page, BrowserContext, Request } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
+
+test.use({ trace: 'off' });
 
 const adminRoutes = [
   '/admin', '/admin/dashboard', '/admin/products', '/admin/product-categories', '/admin/blog',
@@ -33,20 +35,17 @@ async function catalog(endpoint: string): Promise<CatalogItem[]> {
   throw new Error(`Pagination did not terminate: ${endpoint}`);
 }
 
-async function login(kind: 'admin' | 'customer') {
-  const url = kind === 'admin' ? `${API_BASE.replace('/v1', '/admin')}/login` : `${API_BASE}/customer/login`;
-  const response = await fetch(url, {
+async function customerLogin() {
+  const response = await fetch(`${API_BASE}/customer/login`, {
     method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify(kind === 'admin'
-      ? { email: 'admin@midiametal.com', password: 'password' }
-      : { email: 'asd@asd.com', password: '12345678' }),
+    body: JSON.stringify({ email: 'asd@asd.com', password: '12345678' }),
   });
-  expect(response.ok, `Seeded ${kind} login: ${response.status}`).toBe(true);
+  expect(response.ok, `Seeded customer login: ${response.status}`).toBe(true);
   const cookies = response.headers.getSetCookie().map(header => {
     const pair = header.split(';')[0];
     const separator = pair.indexOf('=');
     return { name: pair.slice(0, separator), value: pair.slice(separator + 1), domain: '127.0.0.1', path: '/', httpOnly: true };
-  }).filter(cookie => cookie.name === `${kind}_token`);
+  }).filter(cookie => cookie.name === 'customer_token');
   expect(cookies).toHaveLength(1);
   return cookies;
 }
@@ -98,8 +97,12 @@ test('all discovered public and admin routes render without runtime errors', asy
     ...services.map(item => `/services/${item.slug}`),
     ...portfolio.map(item => `/portfolio/${item.slug}`),
   ])].sort();
-  const adminCookies = await login('admin');
-  const customerCookies = await login('customer');
+  const session = await browser.newContext();
+  await loginAdmin(session.request);
+  const adminCookies = (await session.cookies()).filter(cookie => cookie.name === 'admin_token');
+  await session.close();
+  expect(adminCookies).toHaveLength(1);
+  const customerCookies = await customerLogin();
   const results: { route: string; status: number; issues: string[] }[] = [];
   for (const route of routes) {
     await test.step(route, async () => {

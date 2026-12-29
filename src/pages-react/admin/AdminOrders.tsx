@@ -246,7 +246,7 @@ const getOrderStatusLabel = (status?: string) => ({
   cancelled: "Cancelled",
 }[status || ""] || status || "Pending");
 
-export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
+export default function AdminOrders({ route, canManagePayments = false }: { route?: AdminRoute; canManagePayments?: boolean } = {}) {
   const linkedId = route?.params.get("order");
   const [localView, setLocalView] = useState<OrderScope>("");
   const channel = route ? orderScope(route.params) : localView;
@@ -435,6 +435,7 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
 
   const handlePickup = async (action: "ready" | "cancel") => {
     if (!viewingOrder || shippingBusy) return;
+    if (action === "ready" && needsManager) return;
     if (action === "ready" && (!viewingOrder.can_mark_dpd_ready || viewingOrder.dpd_ready_warning)) {
       setShowReadyWarning(true);
       return;
@@ -805,8 +806,9 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
     : shippingMetadata?.booking_attempts?.palletways === "pending" ? "Check the previous booking with the depot before retrying."
     : !palletwaysMode || palletwaysMode === "disabled" ? "Palletways booking is disabled for this account."
     : null;
-  const canMarkPickupReady = !canRetrieveDpdTestLabels && Boolean(viewingOrder?.can_mark_dpd_ready && !viewingOrder.dpd_ready_warning);
-  const showReadyAction = viewingOrder && pickupNeedsRefresh !== viewingOrder.id
+  const needsManager = !canManagePayments && viewingOrder?.dpd_pickup_payment_confirmation_required === true;
+  const canMarkPickupReady = !needsManager && !canRetrieveDpdTestLabels && Boolean(viewingOrder?.can_mark_dpd_ready && !viewingOrder.dpd_ready_warning);
+  const showReadyAction = viewingOrder && !needsManager && pickupNeedsRefresh !== viewingOrder.id
     && (canMarkPickupReady || (!dpdTestShipment && viewingOrder.dpd_ready_warning));
   const pickupPaymentConfirmationRequired = !marketplace && showReadyAction && canMarkPickupReady && viewingOrder?.dpd_pickup_payment_confirmation_required === true;
   const readyWithPendingTransfer = viewingOrder?.dpd_pickup?.status === "ready" && pickupNeedsRefresh !== viewingOrder.id
@@ -932,7 +934,7 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
                         </span>
                       )}
                     </div>
-                    {order.customer_requests_count > 0 && (
+                    {canManagePayments && order.customer_requests_count > 0 && (
                       <div className="mt-1 flex items-center gap-2">
                         <span className="inline-flex items-center rounded-full bg-orange-100 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-orange">
                           {order.customer_requests_count} request{order.customer_requests_count > 1 ? "s" : ""}
@@ -1071,7 +1073,7 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
                         </div>
                       )}
                     </div>
-                    {!marketplace && viewingOrder.billing_address && (
+                    {!marketplace && canManagePayments && viewingOrder.billing_address && (
                       <div className="sm:col-span-2">
                         <dt className="text-sm font-medium text-gray-500">Billing Address</dt>
                         <dd className="mt-1 text-sm text-gray-900">{viewingOrder.billing_address}</dd>
@@ -1119,7 +1121,7 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
                       </dd>
                     </div>
                   </dl>
-                  {marketplace ? <MarketplaceOrderDetails order={viewingOrder} /> : <>
+                  {marketplace ? <MarketplaceOrderDetails order={viewingOrder} /> : canManagePayments && <>
                   {viewingOrder.can_confirm_bank_payment && (
                     <Button type="button" variant="outline" onClick={confirmBankPayment} disabled={shippingDisabled}>
                       Confirm bank payment received
@@ -1163,7 +1165,7 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
                   pickupBusy={shippingDisabled} needsRefresh={pickupNeedsRefresh === viewingOrder.id}
                   onPickup={handlePickup} onUpdate={handleDispatchUpdate} />
               ) : <>
-              {viewingOrder.bank_transfer_details && (
+              {canManagePayments && viewingOrder.bank_transfer_details && (
                 <section className="rounded-xl border border-[#fed7aa] bg-[#fff7ed] p-6">
                   <h3 className="text-lg font-semibold text-[#10275c] mb-3">Bank transfer details</h3>
                   {viewingOrder.bank_transfer_details.test_only && (
@@ -1181,7 +1183,7 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
                 </section>
               )}
 
-              {viewingOrder.customer_requests?.length > 0 && (
+              {canManagePayments && viewingOrder.customer_requests?.length > 0 && (
                 <section className="rounded-xl border border-[#fed7aa] bg-[#fff7ed] p-6 space-y-5">
                   <div className="flex items-start gap-3">
                     <div className="rounded-full bg-white p-2 text-[#eb5c10]">
@@ -1325,6 +1327,11 @@ export default function AdminOrders({ route }: { route?: AdminRoute } = {}) {
                             : "Marking ready queues a test pickup only."}
                         </>
                       )}
+                    </p>
+                  )}
+                  {needsManager && (
+                    <p role="status" className="mx-4 mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 sm:mx-5">
+                      A manager must confirm payment before you can mark this order ready for pickup.
                     </p>
                   )}
                   {pickupPaymentConfirmationRequired && (

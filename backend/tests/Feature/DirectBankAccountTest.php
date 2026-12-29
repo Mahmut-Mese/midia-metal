@@ -160,7 +160,7 @@ class DirectBankAccountTest extends TestCase
         $this->getJson('/api/v1/settings')->assertOk()->assertDontSee('bank_transfer_accounts')
             ->assertDontSee('Fixture Fabrication Ltd')->assertDontSee('Fixture Bank')
             ->assertDontSee('00123456')->assertDontSee('011203')->assertDontSee('01-12-03');
-        $url = '/api/admin/settings/bank-transfer';
+        $url = 'https://localhost/api/admin/settings/bank-transfer';
         $this->getJson($url)->assertUnauthorized();
         $this->actingAs(Customer::factory()->create(), 'sanctum')->getJson($url)->assertForbidden();
         $this->actingAs(AdminUser::factory()->create(), 'sanctum')->getJson($url)

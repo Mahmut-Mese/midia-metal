@@ -1,5 +1,7 @@
 import type { Page } from '@playwright/test';
-import { expect, seededAdmin, test as appTest } from './support/fixtures';
+import { expect, test as appTest, loginAdmin } from './support/fixtures';
+
+appTest.use({ trace: 'off' });
 
 const test = appTest.extend<{ reader: Page; recordsToDelete: string[] }>({
   reader: async ({ browser, baseURL }, provide) => {
@@ -24,7 +26,7 @@ const test = appTest.extend<{ reader: Page; recordsToDelete: string[] }>({
 });
 
 test.beforeEach(async ({ page }) => {
-  expect((await page.request.post('/api/admin/login', { data: seededAdmin })).ok()).toBeTruthy();
+  await loginAdmin(page.request);
 });
 
 test('category editors can save, edit and clear a search summary independently of the overview', async ({ page, reader, recordsToDelete }) => {

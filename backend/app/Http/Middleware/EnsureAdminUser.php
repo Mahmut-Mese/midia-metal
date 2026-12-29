@@ -20,10 +20,12 @@ class EnsureAdminUser
             abort(403, 'Admin access is required.');
         }
 
-        if ($user->currentAccessToken() && ! $user->tokenCan('admin')) {
-            abort(403, 'Admin access is required.');
+        $token = $user->currentAccessToken();
+        if (! $token || ! in_array('admin', $token->abilities ?? [], true)
+            || ! in_array('mfa', $token->abilities ?? [], true)
+            || $user->mfa_last_step === null || $user->needsPasswordChange()) {
+            abort(401, 'Sign in again with your authenticator.');
         }
-
         $order = $request->route('order');
         if ($order instanceof Order && $order->order_channel !== 'website'
             && ! $request->routeIs('admin.channel-dispatch', 'admin.channel-label')

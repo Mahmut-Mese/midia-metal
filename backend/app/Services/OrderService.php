@@ -17,6 +17,7 @@ use App\Support\CheckoutCalculator;
 use App\Support\ProductVariantResolver;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -47,7 +48,7 @@ class OrderService
      *
      * @throws PaymentVerificationException If Stripe verification fails
      */
-    public function place(array $validated, ?Customer $authenticatedCustomer = null): Order
+    public function place(array $validated, ?Customer $authenticatedCustomer = null, mixed $shopping = null): Order
     {
         $paymentMethod = $validated['payment_method'];
         $bank = $paymentMethod === 'bank_transfer';
@@ -115,7 +116,7 @@ class OrderService
             $order = DB::transaction(function () use (
                 $validated, $totals, $orderNumber, $subtotal, $shipping,
                 $discountAmount, $taxAmount, $total, $paymentStatus, $authenticatedCustomer, $receiptUrl, $bankTransferDetails,
-                $attemptHash, $requestHash
+                $attemptHash, $requestHash, $shopping
             ) {
                 if ($totals['coupon']) {
                     $totals['coupon']->increment('used_count');
@@ -165,6 +166,21 @@ class OrderService
                     'stripe_payment_intent_id' => $validated['stripe_payment_intent_id'] ?? null,
                     'stripe_receipt_url' => $receiptUrl,
                 ]);
+
+                // Untrusted marketing metadata never participates in payment verification,
+                // checkout retries, prices or fulfilment. Only the first placement can set it.
+                if (is_array($shopping) && ($shopping['consent'] ?? false) === true
+                    && in_array($shopping['source'] ?? null, ['google_free', 'google_ads_shopping'], true)) {
+                    $order->order_attribution = $shopping['source'];
+                    $order->saveQuietly();
+                    $click = $shopping['gclid'] ?? null;
+                    if ($order->order_attribution === 'google_ads_shopping' && is_string($click)
+                        && preg_match('/^[A-Za-z0-9_-]{1,256}$/D', $click)) {
+                        DB::table('google_clicks')->insert([
+                            'order_id' => $order->id, 'gclid' => Crypt::encryptString($click), 'created_at' => now(),
+                        ]);
+                    }
+                }
 
                 $snapshots = $this->inventory->reserveOrder($order, $totals['items']);
                 foreach ($totals['items'] as $index => $item) {

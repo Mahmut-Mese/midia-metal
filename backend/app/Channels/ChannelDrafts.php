@@ -74,6 +74,9 @@ class ChannelDrafts
             if ($before === $after) {
                 continue;
             }
+            if (! $after && ($old->approved_at || $old->sync_state)) {
+                throw ValidationException::withMessages(['channel_changes' => 'Withdraw the approved listing before removing its draft.']);
+            }
             if (! $after) {
                 $query->delete();
             } elseif ($old) {
@@ -123,14 +126,17 @@ class ChannelDrafts
             'ebay-uk' => 'ebay',
             default => null,
         };
+        $context ??= $channel ? $this->preparation->forItems([$item])[$item->id] : null;
         $issues = [];
         if (! $product->active) {
             $issues[] = 'Activate the product.';
         }
         if (! $product->track_stock || $item->on_hand === null) {
             $issues[] = 'Count stock and enable Track Stock.';
-        } elseif ($market && $item->{$market.'_allocated'} < 1) {
+        } elseif ($market && $context['preparation'][$market.'_allocated'] < 1) {
             $issues[] = 'Allocate stock to '.($market === 'amazon' ? 'Amazon UK' : 'eBay UK').'.';
+        } elseif ($market && $context['preparation'][$market.'_allocated'] > $item->available() + $item->{$market.'_allocated'}) {
+            $issues[] = 'Stock changed. Reduce the planned quantity before approval.';
         } elseif (! $market && $item->available() <= 0) {
             $issues[] = 'No available stock.';
         }
@@ -166,7 +172,6 @@ class ChannelDrafts
             return $issues;
         }
 
-        $context ??= $this->preparation->forItems([$item])[$item->id];
         $profile = $context['preparation'];
         if (blank($profile['brand'])) {
             $issues[] = 'Add the brand.';
@@ -189,12 +194,30 @@ class ChannelDrafts
         }
         $matches = $context['matches'][$channel] ?? [];
         $decision = $profile[$market.'_match'];
+        if ($decision === 'new') {
+            if ($market === 'amazon' && blank($profile['gtin'])) {
+                $issues[] = 'Supply the GTIN to match an existing UK ASIN or create the product in Seller Central.';
+            }
+            if ($market === 'ebay') {
+                if (! ctype_digit((string) $profile['ebay_category'])) {
+                    $issues[] = 'Enter a numeric eBay UK category ID.';
+                }
+                if (strlen((string) $profile['gtin']) === 14 || (! $profile['gtin'] && blank($profile['mpn']))) {
+                    $issues[] = 'Use an EAN or UPC, or an exemption with a manufacturer part number.';
+                }
+                if (mb_strlen(trim($product->name.' '.implode(' ', $item->selection))) > 80) {
+                    $issues[] = 'Shorten the eBay title including size to 80 characters.';
+                }
+            }
+        }
         if ($decision === 'external') {
             $issues[] = 'This listing is managed outside Midia.';
         } elseif ($decision === 'link') {
             $linked = collect($matches)->firstWhere('listing_id', '===', $profile[$market.'_listing_id']);
             if (! $linked || ! empty($linked['conflict'])) {
                 $issues[] = 'Recheck the linked listing. Its details no longer match.';
+            } elseif (! empty($linked['read_only'])) {
+                $issues[] = 'This offer is read-only. Review the seller portal before requesting sync.';
             }
         } elseif ($decision !== 'new' || $matches) {
             $issues[] = $matches ? 'Review possible existing listings.' : 'Review whether this needs a new listing.';

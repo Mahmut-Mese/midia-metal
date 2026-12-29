@@ -36,21 +36,21 @@ class ChannelReadinessTest extends TestCase
         return $this->putJson('/api/admin/products/'.$product['id'], $product)->assertOk()->json();
     }
 
-    public function test_one_size_can_be_ready_for_amazon_with_no_website_units_and_an_unfinished_ebay_draft(): void
+    public function test_one_size_can_be_ready_for_amazon_without_reserving_website_units_and_an_unfinished_ebay_draft(): void
     {
         $product = $this->prepared();
         $checks = $product['channel_items'][0]['readiness'];
         $this->assertSame([], $checks['amazon-uk']);
         $this->assertContains('Allocate stock to eBay UK.', $checks['ebay-uk']);
         $this->assertContains('Choose a marketplace category.', $checks['ebay-uk']);
-        $this->assertSame(['No available stock.'], $checks['google-shopping']);
+        $this->assertSame([], $checks['google-shopping']);
         $this->assertSame($checks['google-shopping'], $checks['google-ads']);
         $this->assertSame(4, app(ChannelDrafts::class)->checkPending());
         foreach ($checks as $channel => $issues) {
             $this->getJson('/api/admin/sales-channels/'.$channel)->assertOk()
                 ->assertJsonPath('items.0.issues', $issues)->assertJsonPath('items.0.status', 'Draft')
                 ->assertJsonPath('items.0.checked_at', fn ($time) => is_string($time))
-                ->assertJsonPath('items.0.stock_units', $channel === 'amazon-uk' ? 4 : 0)
+                ->assertJsonPath('items.0.stock_units', $channel === 'ebay-uk' ? 0 : 4)
                 ->assertJsonPath('live_count', 0);
         }
         // A later offline snapshot invalidates an earlier decision to create.

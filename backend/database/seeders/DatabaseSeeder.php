@@ -2,7 +2,6 @@
 
 namespace Database\Seeders;
 
-use App\Models\AdminUser;
 use App\Models\BlogPost;
 use App\Models\Customer;
 use App\Models\HeroSlide;
@@ -21,13 +20,10 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        // Admin User
-        AdminUser::create([
-            'name' => 'Admin',
-            'email' => 'admin@midiametal.com',
-            'password' => Hash::make('password'),
-            'role' => 'admin',
-        ]);
+        // The sample catalogue has no administrator or reusable production credentials.
+        if (! app()->environment('local', 'testing')) {
+            throw new \RuntimeException('Sample data is for local development and tests only.');
+        }
 
         Customer::create([
             'name' => 'Playwright Customer',

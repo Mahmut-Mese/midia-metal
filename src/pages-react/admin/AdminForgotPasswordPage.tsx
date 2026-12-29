@@ -39,17 +39,13 @@ export default function AdminForgotPasswordPage() {
     setIsSubmitting(true);
     try {
       await apiFetch('/admin/forgot-password', {
-        method: 'POST',
+        method: 'POST', cache: 'no-store', redirect: 'error',
         body: JSON.stringify(data),
       });
 
       setIsSubmitted(true);
-    } catch (error: any) {
-      if (error.status === 422 && error.data?.email) {
-        form.setError('email', { message: error.data.email });
-      } else {
-        toast.error('Failed to send reset link. Please try again.');
-      }
+    } catch {
+      toast.error('Unable to request a reset link. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -72,8 +68,8 @@ export default function AdminForgotPasswordPage() {
         <div className="bg-white py-8 px-4 shadow sm:rounded-lg sm:px-10">
           {isSubmitted ? (
             <div className="text-center space-y-6">
-              <div className="bg-primary/10 text-primary p-4 rounded-lg">
-                We have emailed your password reset link. Please check your inbox.
+              <div role="status" className="bg-primary/10 text-primary p-4 rounded-lg">
+                If an admin account matches that email, you’ll receive a reset link. You’ll still need your second factor to sign in.
               </div>
               <Button asChild className="w-full">
                 <Link to="/admin/login">Return to Login</Link>
@@ -81,7 +77,7 @@ export default function AdminForgotPasswordPage() {
             </div>
           ) : (
             <Form {...form}>
-              <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+              <form method="post" onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
                 <FormField
                   control={form.control}
                   name="email"
@@ -119,14 +115,14 @@ export default function AdminForgotPasswordPage() {
             </Form>
           )}
 
-          <div className="mt-6 text-center">
+          {!isSubmitted && <div className="mt-6 text-center">
             <Link
               to="/admin/login"
               className="font-medium text-primary hover:text-primary/80"
             >
               Back to Login
             </Link>
-          </div>
+          </div>}
         </div>
       </div>
     </div>

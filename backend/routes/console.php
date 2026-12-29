@@ -2,6 +2,7 @@
 
 use App\Channels\ChannelConnections;
 use App\Channels\ChannelDrafts;
+use App\Channels\GoogleSync;
 use App\Channels\MarketplaceShipping;
 use App\Inventory\CardHolds;
 use Illuminate\Foundation\Inspiring;
@@ -37,6 +38,21 @@ Schedule::call(fn () => app(MarketplaceShipping::class)->maintain())
 Schedule::call(fn () => app(ChannelConnections::class)->checkNext())
     ->name('channels:check-accounts')->cron('2,12,22,32,42,52 * * * *')->withoutOverlapping(5)
     ->when(fn () => app(ChannelConnections::class)->enabled());
+
+// Complete the order import before checking quantities against seller offers.
+// Offset the longer tasks from the UK pickup at 13:55 and from each other.
+foreach (['channels:sync-orders' => '1-59/5', 'channels:sync-listings' => '3-59/5'] as $command => $minutes) {
+    Schedule::call(static function () use ($command) {
+        if (Artisan::call($command) !== 0) {
+            Log::error($command.' incomplete. Review channel status and seller portals.');
+        }
+    })->name($command)->cron($minutes.' * * * *')->withoutOverlapping(20)
+        ->when(fn () => app()->environment('production'));
+}
+
+Schedule::call(fn () => app(GoogleSync::class)->run())
+    ->name('channels:google')->cron('4-59/5 * * * *')->withoutOverlapping(15)
+    ->when(fn () => app()->environment('production'));
 
 // Run in-process on hosts where PHP cannot start a subprocess.
 Schedule::call(static function (): bool {

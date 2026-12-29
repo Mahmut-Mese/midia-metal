@@ -2,9 +2,12 @@
 
 namespace App\Channels;
 
+use App\Models\AdminUser;
 use App\Models\MarketplaceDispatch;
 use App\Models\Order;
+use App\Security\AdminAudit;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
@@ -95,6 +98,19 @@ class MarketplaceClient
             && ($amazon ? data_get($data, 'salesChannel.marketplaceId') === self::UK
                 : ($data['sellerId'] ?? null) === config('marketplaces.ebay-uk.seller')),
             'Unable to verify the UK seller order. Check the seller portal.');
+
+        if ($amazon && ($recipient || $buyer)) {
+            // Scheduled recipient checks have no staff actor. Never include a seller reference or response.
+            $actor = Auth::user();
+            $event = match (true) {
+                $buyer && $recipient => 'amazon.buyer_recipient_read',
+                $buyer => 'amazon.buyer_read',
+                default => 'amazon.recipient_read',
+            };
+            AdminAudit::record($event, $actor instanceof AdminUser ? (int) $actor->getKey() : null, [
+                'order_id' => (int) $order->getKey(),
+            ]);
+        }
 
         return $data;
     }

@@ -41,10 +41,24 @@ class ChannelPreparation
         }
         $profiles = $this->profiles($items->keys()->all());
         $matches = $this->candidates($items->pluck('sku')->all(), array_column($profiles, 'gtin'));
+        $drafts = DB::table('channel_listings')->whereIn('item_id', $items->keys())
+            ->whereIn('channel', array_values(self::MARKETS))->get()->groupBy('item_id');
         $result = [];
         foreach ($items as $id => $item) {
+            $balances = $item->only('amazon_allocated', 'ebay_allocated');
+            $planned = $balances;
+            $approved = [];
+            foreach ($drafts->get($id, []) as $draft) {
+                $market = array_search($draft->channel, self::MARKETS, true);
+                if ($draft->approved_at) {
+                    $approved[] = $market;
+                } elseif ($draft->planned_units !== null) {
+                    $planned[$market.'_allocated'] = (int) $draft->planned_units;
+                }
+            }
             $result[$id] = [
-                'preparation' => $profiles[$id] + $item->only('amazon_allocated', 'ebay_allocated'),
+                'preparation' => $profiles[$id] + $planned,
+                'reserved' => $balances, 'approved' => $approved,
                 'matches' => $matches($item->sku, $profiles[$id]['gtin']),
             ];
         }
@@ -83,6 +97,13 @@ class ChannelPreparation
             $matches = array_fill_keys(array_values(self::MARKETS), []);
             foreach (($bySku[$sku] ?? []) + ($byGtin[$gtin] ?? []) as $offer) {
                 $match = Arr::only((array) $offer, ['listing_id', 'sku', 'title']);
+                if ($offer->created_at && (! $offer->manageable || ($offer->channel === 'ebay-uk' && ! $offer->live))) {
+                    $match['read_only'] = true;
+                }
+                if ($offer->sku !== $sku) {
+                    $match['conflict'] = true;
+                    $match['sku_mismatch'] = true;
+                }
                 if ($gtin !== null && filled($offer->gtin) && $offer->gtin !== $gtin) {
                     // A matching SKU is still a duplicate risk, but a conflicting
                     // barcode must be resolved before attaching that listing.
@@ -97,8 +118,9 @@ class ChannelPreparation
 
     public function assertUnlinked(CatalogItem $item): void
     {
-        if (DB::table('channel_item_profiles')->where('item_id', $item->id)
-            ->where(fn ($query) => $query->whereNotNull('amazon_listing_id')->orWhereNotNull('ebay_listing_id'))->exists()) {
+        if ($item->channelDrafts()->whereNotNull('approved_at')->exists()
+            || DB::table('channel_item_profiles')->where('item_id', $item->id)
+                ->where(fn ($query) => $query->whereNotNull('amazon_listing_id')->orWhereNotNull('ebay_listing_id'))->exists()) {
             throw ValidationException::withMessages(['preparation_changes' => "Remove the listing link for {$item->sku} before changing or retiring this item."]);
         }
     }
@@ -106,10 +128,23 @@ class ChannelPreparation
     /** Called before recording a single combined, locked stock adjustment. */
     public function allocate(CatalogItem $item, array $patch): void
     {
-        foreach (array_keys(self::MARKETS) as $market) {
+        foreach (self::MARKETS as $market => $channel) {
             $field = $market.'_allocated';
-            if (array_key_exists($field, $patch)) {
-                $item->$field = (int) $patch[$field];
+            if (! array_key_exists($field, $patch)) {
+                continue;
+            }
+            $units = (int) $patch[$field];
+            $draft = $item->channelDrafts->firstWhere('channel', $channel);
+            if ($draft?->approved_at) {
+                if ($units < $item->$field || ($units !== $item->$field && ! in_array($draft->sync_state, ['synced', 'pending'], true))) {
+                    throw ValidationException::withMessages(['preparation_changes' => 'Withdraw the listing and confirm closure before releasing reserved units. Only active or pending listings can be restocked.']);
+                }
+                $item->$field = $units;
+            } elseif ($units === 0) {
+                // Pre-sync reservations remain protected until explicitly released.
+                $item->$field = 0;
+            } elseif ($item->$field && $units !== $item->$field) {
+                throw ValidationException::withMessages(['preparation_changes' => 'Release the existing reservation before changing the draft quantity.']);
             }
         }
         if ($item->amazon_allocated < 0 || $item->ebay_allocated < 0 ||
@@ -131,10 +166,28 @@ class ChannelPreparation
             throw ValidationException::withMessages(['preparation_changes' => 'Edit each existing item on this product once.']);
         }
         foreach ($items as $item) {
+            $planned = 0;
+            $patch = $patches[$item->id] ?? [];
+            $planning = false;
             foreach (self::MARKETS as $market => $channel) {
-                if ($item->{$market.'_allocated'} && ! $item->channelDrafts->contains('channel', $channel)) {
+                $draft = $item->channelDrafts->firstWhere('channel', $channel);
+                $field = $market.'_allocated';
+                if (($item->$field || ($patch[$field] ?? 0)) && ! $draft) {
                     throw ValidationException::withMessages(['preparation_changes' => "Select the $channel draft or release its allocation for {$item->sku}."]);
                 }
+                if (! $draft || $draft->approved_at) {
+                    continue;
+                }
+                $units = (int) ($patch[$field] ?? $draft->planned_units ?? $item->$field);
+                $planned += max(0, $units - $item->$field);
+                if (isset($patch[$field])) {
+                    $planning = $planning || $units > 0;
+                    $draft->planned_units = $units;
+                    $draft->save();
+                }
+            }
+            if ($planning && ($item->on_hand === null || $planned > $item->available())) {
+                throw ValidationException::withMessages(['preparation_changes' => "Check stock for {$item->sku} before planning marketplace units."]);
             }
         }
         if (! $patches) {
@@ -156,7 +209,12 @@ class ChannelPreparation
                 $decision = $after[$market.'_match'];
                 $listing = $market.'_listing_id';
                 $offers = $matches[$channel];
-                if ($decision === 'external' && $item->{$market.'_allocated'}) {
+                $draft = $item->channelDrafts->firstWhere('channel', $channel);
+                if ($draft?->approved_at && ($decision !== $before[$market.'_match'] || $before[$listing] !== $after[$listing]
+                    || $before['gtin'] !== $after['gtin'])) {
+                    throw ValidationException::withMessages(['preparation_changes' => 'Withdraw this listing before changing its identity.']);
+                }
+                if ($decision === 'external' && ($item->{$market.'_allocated'} || $draft?->planned_units)) {
                     throw ValidationException::withMessages(['preparation_changes' => "Release the $channel allocation before leaving {$item->sku} externally managed."]);
                 }
                 // A changed snapshot must never trap allocated units. Allow
@@ -175,7 +233,7 @@ class ChannelPreparation
                         throw ValidationException::withMessages(['preparation_changes' => "Select an existing $channel offer matching {$item->sku} or its GTIN."]);
                     }
                     if (! empty($candidate['conflict'])) {
-                        throw ValidationException::withMessages(['preparation_changes' => "The $channel listing for {$item->sku} has a different GTIN. Check both barcodes before linking."]);
+                        throw ValidationException::withMessages(['preparation_changes' => "The $channel listing for {$item->sku} has a different SKU or GTIN. Check both identifiers before linking."]);
                     }
                 } elseif (isset($patch[$listing])) {
                     throw ValidationException::withMessages(['preparation_changes' => 'A listing ID is only valid when linking an existing offer.']);

@@ -129,6 +129,22 @@
     "database/migrations/2026_12_26_030000_create_channel_preparation.php": {
       "sha256": "837b1dff0976ec85a6ae096b242dad5b1fe2f9c0f2503d2ea68f50394b0c912f",
       "rationale": "Adds empty private tables for item preparation and offline listing candidates. Existing allocations and stock are unchanged. Earlier code already subtracts allocations and ignores these tables. Retain both tables when rolling back."
+    },
+    "database/migrations/2026_12_26_060000_create_marketplace_order_syncs.php": {
+      "sha256": "f81124203683fc014bc922df35ce9d4720b8885afb604a6b8d7b69ae6f8a59e8",
+      "rationale": "Adds an empty table for per-account order and finance checkpoints. Existing orders and balances are untouched. Retain checkpoints when reverting to prevent missed changes."
+    },
+    "database/migrations/2026_12_27_010000_add_channel_sync.php": {
+      "sha256": "b9fc4f3e2a06c952f72f2b873018ef164dddd865ea719c278af42ab32836f341",
+      "rationale": "Approval, sync and planning columns default to null. Existing allocations remain protected. Offer flags default to false. New snapshot and consent tables are empty. Existing writers can omit the new columns. Keep all tables and stop external sync before reverting."
+    },
+    "database/migrations/2026_12_27_040000_google_channel_results.php": {
+      "sha256": "68f282cedeab5600fcba609deccb54565e756039c70267f44b3eccaafe06cb83",
+      "rationale": "Adds empty tables for Merchant decisions, account costs and conversion receipts. Older releases ignore them. Retain conversion history on rollback to avoid duplicate uploads."
+    },
+    "database/migrations/2026_12_29_010000_admin_security.php": {
+      "sha256": "8fc4db8ec53afa389726774295eb37cebc636f998d4e829f114ea6c0c7225b51",
+      "rationale": "Adds nullable administrator role, MFA, expiry and challenge fields plus an empty separate admin reset table. Existing accounts require operator activation. Earlier code ignores these columns. Block admin traffic before rollback to prevent restoring password-only access."
     }
   }
 }

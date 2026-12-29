@@ -45,6 +45,30 @@ describe("Sales Channels catalogue review", () => {
         expect(screen.queryByLabelText("Catalogue review")).toBeNull();
     });
 
+    it("requires a separate confirmation of the exact review before posting approval", async () => {
+        const draft = { ...result, view: "ebay-uk", items: [
+            { ...item, item_id: "sku-id", status: "Draft", price_pence: 1299, stock_units: 2, planned: true,
+                issues: [], decision: { action: "approve", review: "saved-version" } },
+        ] };
+        request.mockResolvedValueOnce(draft).mockResolvedValueOnce({ recorded: true })
+            .mockResolvedValueOnce({ ...draft, items: [{ ...item, status: "Approved" }] });
+        render(<MemoryRouter initialEntries={["/admin/sales-channels?view=ebay-uk"]}>
+            <AdminSalesChannels />
+        </MemoryRouter>);
+        expect(await screen.findByText("2 planned")).toBeVisible();
+        fireEvent.click(screen.getByText("Approve sync"));
+        expect(screen.getByText(/SINK · £12.99 · 2 units/)).toBeVisible();
+        fireEvent.click(screen.getByText("Cancel"));
+        expect(request).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getByText("Approve sync"));
+        fireEvent.click(screen.getByText("Confirm approve sync"));
+        expect(await screen.findByText("Approved")).toBeVisible();
+        expect(request.mock.calls[1][0]).toBe("/admin/sales-channels/ebay-uk/listing");
+        expect(JSON.parse(request.mock.calls[1][1]?.body as string)).toEqual({
+            action: "approve", sku: "SINK", confirmed: true, review: "saved-version",
+        });
+    });
+
     it.each([["amazon-uk", "2 allocated"], ["google-ads", "2 shared with website"]])(
         "shows %s stock as a draft and keeps the normal size link", async (view, stock) => {
             request.mockResolvedValueOnce({ ...result, view, catalogue_counts: null, items: [

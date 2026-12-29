@@ -1,11 +1,11 @@
-import { test, expect, API_BASE, seededAdmin } from './support/fixtures';
+import { test, expect, loginAdmin } from './support/fixtures';
+
+test.use({ trace: 'off' });
 
 test('admin separates Tuffnells cancellation from manual carriers and retrieves Palletways labels', async ({ page }) => {
   // UI contract test: order and carrier responses are fixtures. No real shipment
   // or cancellation is created; HTTP integration is covered by backend tests.
-  const adminApi = API_BASE.replace(/\/v1$/, '/admin');
-  const login = await page.request.post(`${adminApi}/login`, { data: { email: 'admin@midiametal.com', password: 'password' } });
-  expect(login.ok()).toBeTruthy();
+  await loginAdmin(page.request);
   const order = {
     id: 987654, order_number: 'CARRIER-UI-TEST', customer_name: 'Carrier UI Test', customer_email: 'qa@example.com',
     created_at: '2026-12-04T10:00:00Z', status: 'processing', payment_status: 'paid',
@@ -83,9 +83,7 @@ test('admin separates Tuffnells cancellation from manual carriers and retrieves 
 });
 
 test('Palletways label recovery and refunds do not dispatch or open a cancellation form', async ({ page }) => {
-  const adminApi = API_BASE.replace(/\/v1$/, '/admin');
-  const login = await page.request.post(`${adminApi}/login`, { data: { email: 'admin@midiametal.com', password: 'password' } });
-  expect(login.ok()).toBeTruthy();
+  await loginAdmin(page.request);
   const task = {
     required: true, token: 'a'.repeat(64), consignments: [{ reference: 'MM-TEST', draft: true, uncertain: false }],
     response: null, recorded_at: null,
@@ -178,9 +176,7 @@ for (const scenario of ['confirm', 'delete', 'refunded draft'] as const) {
   test(`Palletways checks uncertain drafts automatically and requires approval for changes (${scenario})`, async ({ page }) => {
     const refunded = scenario === 'refunded draft';
     const action = scenario === 'confirm' ? 'confirm' : 'delete';
-    const adminApi = API_BASE.replace(/\/v1$/, '/admin');
-    const login = await page.request.post(`${adminApi}/login`, { data: seededAdmin });
-    expect(login.ok()).toBeTruthy();
+    await loginAdmin(page.request);
 
     const reference = 'MM0123456789abcdef0123';
     const draft = {

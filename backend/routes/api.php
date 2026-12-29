@@ -1,7 +1,10 @@
 <?php
 
+use App\Channels\GoogleMerchant;
 use App\Http\Controllers\Admin;
 use App\Http\Controllers\Api;
+use App\Http\Middleware\AdminJobAccess;
+use App\Http\Middleware\SecureAdminTransport;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
@@ -28,6 +31,8 @@ Route::get('/health', function () {
         'timestamp' => now()->toIso8601String(),
     ], $dbOk ? 200 : 503);
 });
+
+Route::get('/google/merchant.xml', [GoogleMerchant::class, 'feed'])->middleware('throttle:12,1');
 
 // Public API Routes (Frontend)
 Route::prefix('v1')->group(function () {
@@ -110,13 +115,15 @@ Route::prefix('v1')->group(function () {
 });
 
 // Admin Auth
-Route::prefix('admin')->group(function () {
+Route::prefix('admin')->middleware(SecureAdminTransport::class)->group(function () {
     Route::post('/login', [Admin\AuthController::class, 'login'])->middleware('throttle:5,1');
+    Route::post('/login/activate', [Admin\AuthController::class, 'activate'])->middleware('throttle:5,1,activation:');
+    Route::post('/login/verify', [Admin\AuthController::class, 'verify'])->middleware('throttle:5,1,mfa:');
     Route::post('/forgot-password', [Admin\AuthController::class, 'forgotPassword'])->middleware('throttle:3,1');
     Route::post('/reset-password', [Admin\AuthController::class, 'resetPassword'])->middleware('throttle:3,1');
 
     // Protected Admin Routes
-    Route::middleware(['admin.cookie', 'auth:sanctum', 'admin.only', 'throttle:120,1'])->group(function () {
+    Route::middleware(['admin.cookie', 'auth:sanctum', 'admin.only', AdminJobAccess::class, 'throttle:120,1'])->group(function () {
         Route::get('/me', [Admin\AuthController::class, 'me']);
         Route::post('/logout', [Admin\AuthController::class, 'logout']);
 
@@ -127,6 +134,8 @@ Route::prefix('admin')->group(function () {
         Route::get('/sales-channels/{view}', Admin\SalesChannelController::class);
         Route::post('/sales-channels/{view}/check-connection', [Admin\SalesChannelController::class, 'checkConnection'])
             ->middleware('throttle:6,1,channel-access:');
+        Route::post('/sales-channels/{view}/listing', [Admin\SalesChannelController::class, 'listing'])
+            ->middleware('throttle:12,1,channel-listing:');
         Route::get('/product-code-recommendation', [Admin\ProductController::class, 'recommendCode']);
         Route::post('/products/{product}/duplicate', [Admin\ProductController::class, 'duplicate']);
         Route::apiResource('/products', Admin\ProductController::class);

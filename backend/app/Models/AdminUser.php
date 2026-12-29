@@ -11,9 +11,37 @@ class AdminUser extends Authenticatable
 {
     use HasApiTokens, HasFactory, Notifiable;
 
+    public const JOBS = ['manager', 'catalogue', 'fulfilment', 'content'];
+
     protected $fillable = ['name', 'email', 'password', 'role'];
 
-    protected $hidden = ['password', 'remember_token'];
+    protected $hidden = ['password', 'remember_token', 'mfa_secret', 'mfa_last_step',
+        'mfa_recovery_hashes', 'mfa_activation_hash', 'mfa_activation_expires_at',
+        'challenge_hash', 'challenge_expires_at', 'challenge_failures'];
 
-    protected $casts = ['password' => 'hashed'];
+    protected $casts = [
+        'password' => 'hashed',
+        'password_changed_at' => 'immutable_datetime',
+        'mfa_secret' => 'encrypted',
+        'mfa_last_step' => 'integer',
+        'mfa_recovery_hashes' => 'array',
+        'mfa_activation_expires_at' => 'immutable_datetime',
+        'challenge_expires_at' => 'immutable_datetime',
+    ];
+
+    public function needsPasswordChange(): bool
+    {
+        return ! $this->password_changed_at || $this->password_changed_at->addDays(365)->lte(now());
+    }
+
+    public function clearChallenge(): void
+    {
+        $this->challenge_hash = null;
+        $this->challenge_expires_at = null;
+        $this->challenge_failures = 0;
+        // An unconfirmed authenticator must never become a login factor.
+        if ($this->mfa_last_step === null) {
+            $this->mfa_secret = null;
+        }
+    }
 }

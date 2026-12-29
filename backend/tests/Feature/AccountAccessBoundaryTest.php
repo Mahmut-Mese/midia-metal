@@ -123,7 +123,7 @@ class AccountAccessBoundaryTest extends TestCase
             'email' => 'admin-login-fixture@example.test',
             'password' => 'AuditFixturePassword123!',
         ]);
-        $existingSession = $admin->createToken('existing-admin-session', ['admin'], now()->addHour());
+        $existingSession = $admin->createToken('existing-admin-session', ['admin', 'mfa'], now()->addHour());
         $existingToken = $existingSession->accessToken;
 
         if ($withExistingSession) {

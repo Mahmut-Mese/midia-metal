@@ -13,7 +13,9 @@ export type PreparedItem = {
     item_id: string;
     sku: string;
     preparation?: Preparation;
-    matches?: Partial<Record<`${Marketplace}-uk`, { listing_id: string; sku: string; title: string; conflict?: boolean }[]>>;
+    reserved?: Record<Allocation, number>;
+    approved?: Marketplace[];
+    matches?: Partial<Record<`${Marketplace}-uk`, { listing_id: string; sku: string; title: string; conflict?: boolean; sku_mismatch?: boolean }[]>>;
     readiness?: Partial<Record<Destination, string[]>>;
 };
 export type Edit = Partial<Record<keyof Preparation, string>>;
@@ -44,6 +46,18 @@ export function allocationTotal(item: PreparedItem, edit: Edit) {
     const amazon = allocation(item, edit, "amazon");
     const ebay = allocation(item, edit, "ebay");
     return amazon == null || ebay == null ? null : amazon + ebay;
+}
+
+export function reservedUnits(item: PreparedItem, edit: Edit) {
+    if (!item.reserved) return allocationTotal(item, edit);
+    let total = 0;
+    for (const market of marketplaces) {
+        const units = allocation(item, edit, market);
+        if (units == null) return null;
+        const held = item.reserved[`${market}_allocated`];
+        total += item.approved?.includes(market) ? Math.max(held, units) : units ? held : 0;
+    }
+    return total;
 }
 
 export function preparationChanges(items: PreparedItem[], edits: PreparationEdits) {

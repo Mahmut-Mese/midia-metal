@@ -1,4 +1,6 @@
-import { test, expect, API_BASE } from './support/fixtures';
+import { test, expect, API_BASE, loginAdmin } from './support/fixtures';
+
+test.use({ trace: 'off' });
 
 test('a newly published product appears first after refreshing the default shop', async ({ page, request }) => {
   const initial = await page.goto('/shop');
@@ -6,8 +8,7 @@ test('a newly published product appears first after refreshing the default shop'
   await expect(page.locator('select[name="sort"]')).toHaveValue('latest');
 
   const admin = API_BASE.replace(/\/v1$/, '/admin');
-  const login = await request.post(`${admin}/login`, { data: { email: 'admin@midiametal.com', password: 'password' } });
-  expect(login.ok()).toBeTruthy();
+  await loginAdmin(request);
   const saved = await request.post(`${admin}/products`, { data: {
     name: 'Latest publishing regression', product_code: 'QA-PUBLISH-01', price: '£11.00', active: true, order: 9999,
     product_category_id: 1, image: '/images/baffle-filter.jpg',

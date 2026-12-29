@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
     LayoutDashboard,
     Package,
@@ -21,6 +21,8 @@ import {
     X
 } from "lucide-react";
 import { ApiError, apiFetch } from "@/lib/api";
+import { adminHome, assignedRole, canVisit, type AdminJobRole } from "@/lib/adminAccess";
+import type { AdminUser } from "@/types/api";
 import { useModalFocus } from "@/hooks/use-modal-focus";
 
 const navigation = [
@@ -39,12 +41,13 @@ const navigation = [
     { name: "Product Reviews", href: "/admin/product-reviews", icon: Star },
     { name: "Customers", href: "/admin/customers", icon: Users },
     { name: "FAQs", href: "/admin/faq", icon: HelpCircle },
+    { name: "Hero Slides", href: "/admin/hero-slides", icon: Image },
     { name: "Settings", href: "/admin/settings", icon: Settings },
 ];
 
 export default function AdminLayout() {
     const [sidebarOpen, setSidebarOpen] = useState(false);
-    const [authChecked, setAuthChecked] = useState(false);
+    const [jobRole, setJobRole] = useState<AdminJobRole | null>();
     const [authError, setAuthError] = useState(false);
     const [authAttempt, setAuthAttempt] = useState(0);
     const [loggingOut, setLoggingOut] = useState(false);
@@ -72,8 +75,8 @@ export default function AdminLayout() {
 
         const verifyAdminSession = async () => {
             try {
-                await apiFetch("/admin/me", { signal: controller.signal });
-                if (!cancelled) setAuthChecked(true);
+                const admin = await apiFetch<AdminUser>("/admin/me", { signal: controller.signal, cache: "no-store" });
+                if (!cancelled) setJobRole(assignedRole(admin?.job_role));
             } catch (error) {
                 if (cancelled) return;
                 if (error instanceof ApiError && error.status === 401) {
@@ -106,7 +109,7 @@ export default function AdminLayout() {
         }
     };
 
-    if (!authChecked) {
+    if (jobRole === undefined) {
         return (
             <div className="flex min-h-screen items-center justify-center bg-[#f4f5f7]">
                 {authError ? (
@@ -124,6 +127,24 @@ export default function AdminLayout() {
             </div>
         );
     }
+
+    if (jobRole === null) {
+        return (
+            <main className="flex min-h-screen items-center justify-center bg-[#f4f5f7]">
+                <div className="max-w-md space-y-4 p-6 text-center">
+                    <h1 className="text-xl font-semibold text-[#10275c]">Access pending</h1>
+                    <p className="text-gray-600">Ask your administrator to assign a job role, then sign in again.</p>
+                    {logoutError && <p role="alert" className="text-sm text-red-700">Could not log out. Please try again.</p>}
+                    <button type="button" onClick={handleLogout} disabled={loggingOut} className="rounded-md bg-[#10275c] px-4 py-2 text-white">
+                        {loggingOut ? "Logging out..." : "Logout"}
+                    </button>
+                </div>
+            </main>
+        );
+    }
+
+    // Redirect before mounting a restricted page or running its data loaders.
+    if (!canVisit(jobRole, activePath)) return <Navigate replace to={adminHome(jobRole)} />;
 
     return (
         <div className="flex bg-[#f4f5f7] min-h-screen">
@@ -143,7 +164,7 @@ export default function AdminLayout() {
                 </div>
                 <nav aria-label="Admin navigation" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6">
                     <ul className="space-y-1">
-                        {navigation.map((item) => {
+                        {navigation.filter(item => canVisit(jobRole, item.href)).map((item) => {
                             const isActive = activePath === item.href;
                             return (
                                 <li key={item.name}>
@@ -195,7 +216,7 @@ export default function AdminLayout() {
                 </header>
 
                 <main className="flex-1 overflow-y-auto bg-[#f8f9fa] p-4 md:p-8">
-                    <Outlet />
+                    <Outlet context={jobRole} />
                 </main>
             </div>
 

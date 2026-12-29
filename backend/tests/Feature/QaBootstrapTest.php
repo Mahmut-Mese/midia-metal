@@ -40,7 +40,10 @@ class QaBootstrapTest extends TestCase
         $this->assertDatabaseCount('portfolio_projects', 1);
         $this->assertDatabaseHas('site_settings', ['key' => 'qa_bootstrap_version', 'value' => '1']);
         $this->getJson('/api/v1/settings')->assertOk()->assertJsonMissing(['key' => 'qa_bootstrap_version']);
-        $this->actingAs($admin, 'sanctum')->getJson('/api/admin/settings')
+        $this->assertNull($admin->job_role);
+        $this->assertNull($admin->mfa_secret);
+        $this->actingAs($admin, 'sanctum')->getJson('/api/admin/settings')->assertUnauthorized();
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum')->getJson('/api/admin/settings')
             ->assertOk()->assertJsonMissing(['key' => 'qa_bootstrap_version']);
     }
 

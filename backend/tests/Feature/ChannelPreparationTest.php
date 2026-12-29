@@ -43,19 +43,20 @@ class ChannelPreparationTest extends TestCase
         return $this->putJson('/api/admin/products/'.$product['id'], $product);
     }
 
-    public function test_marketplace_allocations_limit_checkout_and_keep_held_and_safety_units_protected(): void
+    public function test_draft_plans_leave_checkout_stock_available_and_respect_holds_and_safety_stock(): void
     {
         $product = $this->product();
         $id = $product['variants'][0]['item_id'];
         $drafts = ['amazon-uk' => true, 'ebay-uk' => true, 'google-shopping' => true, 'google-ads' => true];
         $patch = ['amazon_allocated' => 4, 'ebay_allocated' => 3, 'unit_cost_pence' => 0];
         $saved = $this->save($product, $patch, $drafts)->assertOk()
-            ->assertJsonPath('variants.0.stock', 10)->assertJsonPath('variants.0.available_stock', 2)
-            ->assertJsonPath('variants.1.available_stock', 2)->assertJsonPath('stock_quantity', 4)->json();
+            ->assertJsonPath('variants.0.stock', 10)->assertJsonPath('variants.0.available_stock', 9)
+            ->assertJsonPath('variants.1.available_stock', 2)->assertJsonPath('stock_quantity', 11)->json();
         $this->getJson('/api/v1/products/'.$product['id'])->assertOk()
-            ->assertJsonPath('variants.0.stock', 2)->assertJsonPath('variants.1.stock', 2)
+            ->assertJsonPath('variants.0.stock', 9)->assertJsonPath('variants.1.stock', 2)
             ->assertJsonMissingPath('channel_items')->assertJsonMissing(['unit_cost_pence' => 0]);
-        $this->assertDatabaseHas('inventory_movements', ['item_id' => $id, 'reason' => 'admin_adjustment']);
+        $this->assertDatabaseHas('channel_listings', ['item_id' => $id, 'channel' => 'amazon-uk', 'planned_units' => 4]);
+        $this->assertDatabaseHas('channel_listings', ['item_id' => $id, 'channel' => 'ebay-uk', 'planned_units' => 3]);
         $this->assertDatabaseHas('channel_item_profiles', ['item_id' => $id, 'unit_cost_pence' => 0]);
         $this->assertDatabaseHas('channel_events', ['item_id' => $id, 'action' => 'save_preparation', 'revision' => $saved['inventory_version']]);
 
@@ -63,20 +64,20 @@ class ChannelPreparationTest extends TestCase
         $inventory = app(InventoryReservations::class);
         $this->assertTrue($inventory->reserveCard([$line + ['quantity' => 2]], 'attempt-1', 'intent-1'));
         try {
-            $inventory->reserveCard([$line + ['quantity' => 1]], 'attempt-2', 'intent-2');
-            $this->fail('Checkout must not use marketplace allocations.');
+            $inventory->reserveCard([$line + ['quantity' => 8]], 'attempt-2', 'intent-2');
+            $this->fail('Checkout must respect held and safety stock.');
         } catch (ValidationException $exception) {
             $this->assertArrayHasKey('items', $exception->errors());
         }
         $this->save($saved, ['amazon_allocated' => 1])->assertConflict();
         $current = $this->getJson('/api/admin/products/'.$product['id'])->assertOk()->json();
         $this->save($current, ['amazon_allocated' => 5])->assertUnprocessable();
-        $this->save($current, ['brand' => 'Filter Co'], ['ebay-uk' => false])->assertUnprocessable();
+        $this->assertSame(7, $current['variants'][0]['available_stock']);
         $this->save($current, ['amazon_match' => 'external'])->assertUnprocessable();
-        $this->assertDatabaseHas('catalog_items', ['id' => $id, 'held' => 2, 'amazon_allocated' => 4, 'ebay_allocated' => 3]);
+        $this->assertDatabaseHas('catalog_items', ['id' => $id, 'held' => 2, 'amazon_allocated' => 0, 'ebay_allocated' => 0]);
         $this->assertDatabaseHas('channel_listings', ['item_id' => $id, 'channel' => 'ebay-uk']);
         $current['variants'][0]['stock'] = 8;
-        $this->save($current, ['ebay_allocated' => 0], ['ebay-uk' => false])->assertOk()->assertJsonPath('variants.0.available_stock', 1);
+        $this->save($current, ['ebay_allocated' => 0], ['ebay-uk' => false])->assertOk()->assertJsonPath('variants.0.available_stock', 5);
         $this->assertDatabaseMissing('channel_listings', ['item_id' => $id, 'channel' => 'ebay-uk']);
         Http::assertNothingSent();
     }
@@ -181,7 +182,7 @@ class ChannelPreparationTest extends TestCase
         $this->putJson('/api/admin/products/'.$product['id'], array_replace($linked, ['product_code' => 'NEW']))->assertUnprocessable();
         $this->save($linked, ['amazon_match' => 'external'])->assertOk();
         $this->assertDatabaseHas('channel_item_profiles', ['item_id' => $id, 'amazon_listing_id' => null]);
-        $this->save($other, $link + ['gtin' => $gtin])->assertOk();
+        $this->save($other, $link + ['gtin' => $gtin])->assertUnprocessable();
         DB::table('channel_candidate_offers')->where('listing_id', 'A1')->delete();
         $this->save($this->getJson('/api/admin/products/'.$product['id'])->json(), $link)->assertUnprocessable();
         Http::assertNothingSent();

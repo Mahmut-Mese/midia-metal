@@ -5,7 +5,7 @@ async function mockAdminApi(page: import('@playwright/test').Page, dashboard = {
   await page.route('**/api/admin/me', async route => {
     await route.fulfill({
       status: 200,
-      json: { id: 1, name: 'Admin', email: 'admin@midiametal.com' }
+      json: { id: 1, job_role: 'manager', name: 'Admin', email: 'admin@midiametal.com' }
     });
   });
 

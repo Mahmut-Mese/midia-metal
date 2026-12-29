@@ -5,112 +5,92 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Mail\AdminPasswordReset;
 use App\Models\AdminUser;
+use App\Security\AdminAudit;
+use App\Security\AdminPassword;
+use App\Security\AdminSignIn;
 use Illuminate\Auth\Events\PasswordReset;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
-use Symfony\Component\HttpFoundation\Cookie;
 
 class AuthController extends Controller
 {
-    public function login(Request $request)
+    public function login(Request $request, AdminSignIn $signIn): JsonResponse
     {
-        $request->validate([
-            'email' => 'required|email',
-            'password' => 'required|string',
-        ]);
-
-        $user = AdminUser::where('email', $request->email)->first();
-
-        if (! $user || ! Hash::check($request->password, $user->password)) {
-            throw ValidationException::withMessages([
-                'email' => ['The provided credentials are incorrect.'],
-            ]);
-        }
-
-        $user->tokens()->delete();
-        $token = $user->createToken('admin-token', ['admin'], now()->addHours(8))->plainTextToken;
-
-        return response()->json([
-            'user' => $user->only(['id', 'name', 'email', 'role']),
-        ])->cookie($this->adminTokenCookie($request, $token));
+        return $signIn->start($request);
     }
 
-    public function logout(Request $request)
+    public function activate(Request $request, AdminSignIn $signIn): JsonResponse
     {
-        if ($request->user()?->currentAccessToken()) {
-            $request->user()->currentAccessToken()->delete();
-        }
+        return $signIn->activate($request);
+    }
+
+    public function verify(Request $request, AdminSignIn $signIn): JsonResponse
+    {
+        return $signIn->verify($request);
+    }
+
+    public function logout(Request $request): JsonResponse
+    {
+        $request->user()->currentAccessToken()?->delete();
+        AdminAudit::record('admin.logout', $request->user()->id);
 
         return response()->json(['message' => 'Logged out successfully'])
             ->withoutCookie('admin_token', '/');
     }
 
-    public function me(Request $request)
+    public function me(Request $request): JsonResponse
     {
-        return response()->json($request->user()->only(['id', 'name', 'email', 'role']));
+        return response()->json($request->user()->only(AdminSignIn::PROFILE));
     }
 
-    private function adminTokenCookie(Request $request, string $token): Cookie
+    public function forgotPassword(Request $request): JsonResponse
     {
-        return cookie(
-            'admin_token',
-            $token,
-            60 * 8,
-            '/',
-            null,
-            $request->isSecure(),
-            true,
-            false,
-            'lax'
-        );
-    }
-
-    public function forgotPassword(Request $request)
-    {
-        $request->validate(['email' => 'required|email']);
-
-        $status = Password::broker('admin_users')->sendResetLink(
+        $request->validate(['email' => 'required|email|max:255']);
+        // The stock failover mailer falls back to logs and would persist a usable reset link.
+        $transport = config('mail.mailers.'.config('mail.default').'.transport');
+        if (! app()->environment('testing') && ! in_array($transport,
+            ['smtp', 'sendmail', 'mailgun', 'ses', 'ses-v2', 'postmark', 'resend'], true)) {
+            abort(503, 'A secure mail transport is required.');
+        }
+        Password::broker('admin_users')->sendResetLink(
             $request->only('email'),
             function ($user, $token) {
-                Mail::to($user->email)->send(
-                    new AdminPasswordReset($user, $token)
-                );
+                Mail::to($user->email)->send(new AdminPasswordReset($user, $token));
+                AdminAudit::record('admin.reset_requested', $user->id);
             }
         );
 
-        return $status === Password::RESET_LINK_SENT
-            ? response()->json(['message' => __($status)])
-            : response()->json(['email' => __($status)], 422);
+        return response()->json(['message' => 'If the account is eligible, a reset link will be sent.']);
     }
 
-    public function resetPassword(Request $request)
+    public function resetPassword(Request $request): JsonResponse
     {
         $request->validate([
             'token' => 'required|string',
-            'email' => 'required|email',
-            'password' => 'required|string|min:8|confirmed',
+            'email' => 'required|email|max:255',
+            'password' => AdminPassword::rules(),
         ]);
+        $status = DB::transaction(function () use ($request) {
+            // Serialise use of the reset link with login, recovery and other password changes.
+            AdminUser::where('email', $request->email)->lockForUpdate()->first();
 
-        $status = Password::broker('admin_users')->reset(
-            $request->only('email', 'password', 'password_confirmation', 'token'),
-            function ($user, $password) {
-                $user->forceFill([
-                    'password' => Hash::make($password),
-                ])->setRememberToken(Str::random(60));
-
-                $user->save();
-                $user->tokens()->delete();
-
-                event(new PasswordReset($user));
-            }
-        );
+            return Password::broker('admin_users')->reset(
+                $request->only('email', 'password', 'password_confirmation', 'token'),
+                function (AdminUser $user, $password) {
+                    AdminPassword::change($user, $password, 'password');
+                    $user->setRememberToken(Str::random(60));
+                    $user->save();
+                    event(new PasswordReset($user));
+                }
+            );
+        });
 
         return $status === Password::PASSWORD_RESET
             ? response()->json(['message' => __($status)])
-            : response()->json(['email' => __($status)], 422);
+            : response()->json(['message' => 'Invalid or expired reset link.'], 422);
     }
 }

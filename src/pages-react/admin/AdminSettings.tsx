@@ -291,12 +291,12 @@ function BankTransferSettings() {
     );
 }
 
-export default function AdminSettings() {
+export default function AdminSettings({ slidesOnly = false }: { slidesOnly?: boolean }) {
     const [settings, setSettings] = useState<SettingRecord[]>([]);
     const [services, setServices] = useState<ServiceDestination[]>([]);
     const [heroSlides, setHeroSlides] = useState<HeroSlideRecord[]>([]);
     const [loading, setLoading] = useState(true);
-    const [activeTab, setActiveTab] = useState("general");
+    const [activeTab, setActiveTab] = useState(slidesOnly ? "hero-slides" : "general");
     const [saving, setSaving] = useState(false);
     const [openGeneralSection, setOpenGeneralSection] = useState<string | null>(null);
     const savedValues = useRef<Record<string, string>>({});
@@ -305,9 +305,9 @@ export default function AdminSettings() {
         const loadData = async () => {
             try {
                 const [settingsRes, slidesRes, serviceRows] = await Promise.all([
-                    apiFetch<SiteSetting[]>("/admin/settings"),
+                    slidesOnly ? [] : apiFetch<SiteSetting[]>("/admin/settings"),
                     apiFetch<HeroSlide[]>("/admin/hero-slides"),
-                    apiFetch<ServiceDestination[]>("/v1/services").catch(() => []),
+                    slidesOnly ? [] : apiFetch<ServiceDestination[]>("/v1/services").catch(() => []),
                 ]);
                 setSettings(settingsRes.filter((setting) => setting.key !== "bank_transfer_accounts"));
                 savedValues.current = Object.fromEntries(settingsRes.map(s => [s.key, s.value]));
@@ -321,11 +321,12 @@ export default function AdminSettings() {
         };
 
         loadData();
-    }, []);
+    }, [slidesOnly]);
 
     const displaySettings = useMemo(() => normalizeSettingsForDisplay(settings), [settings]);
 
     const tabs = useMemo(() => {
+        if (slidesOnly) return ["hero-slides"];
         const seen = new Set(displaySettings.map((setting) => setting.group || "general"));
         seen.delete("faq"); // Explicitly remove faq group
         seen.add("bank-transfer");
@@ -340,7 +341,7 @@ export default function AdminSettings() {
         });
 
         return [...ordered, "hero-slides"];
-    }, [displaySettings]);
+    }, [displaySettings, slidesOnly]);
 
     useEffect(() => {
         if (!loading && !tabs.includes(activeTab)) {
@@ -533,7 +534,7 @@ export default function AdminSettings() {
     return (
         <div className="space-y-6 max-w-6xl">
             <div className="flex justify-between items-center">
-                <h1 className="text-3xl font-bold font-sans text-[#10275c]">Site Management</h1>
+                <h1 className="text-3xl font-bold font-sans text-[#10275c]">{slidesOnly ? "Hero Slides" : "Site Management"}</h1>
                 {activeTab === "hero-slides" && (
                     <button
                         type="button"
@@ -546,7 +547,7 @@ export default function AdminSettings() {
                 )}
             </div>
 
-            <div className="flex gap-4 border-b border-gray-200 overflow-x-auto">
+            {!slidesOnly && <div className="flex gap-4 border-b border-gray-200 overflow-x-auto">
                 {tabs.map((tab) => (
                     <button
                         key={tab}
@@ -559,7 +560,7 @@ export default function AdminSettings() {
                         )}
                     </button>
                 ))}
-            </div>
+            </div>}
 
             {activeTab === "bank-transfer" ? (
                 <BankTransferSettings />

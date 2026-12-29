@@ -128,7 +128,11 @@ responses must still identify the exact release and commit.
 
 The exact existing migration baseline is allowed only for the initial empty
 database. The first deployment then runs `QaBootstrapSeeder` once, creating
-labeled sample content and a unique administrator. Routine deployments preserve
+labeled sample content and a unique administrator. The bootstrap password must
+be 20–72 bytes and include a punctuation mark or symbol. Allow maintenance access
+for [staff enrolment](../../../docs/amazon-security-rollout.md) before switching
+versions. Existing users also require job assignment and MFA enrolment.
+Routine deployments preserve
 data and never run `migrate:fresh`, generic seeders, or database restores.
 
 For a future migration, add its file hash and an explanation to
