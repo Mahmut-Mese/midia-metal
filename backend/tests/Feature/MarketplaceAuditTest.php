@@ -46,15 +46,25 @@ class MarketplaceAuditTest extends TestCase
 
         $events = AuditLog::orderBy('id')->get();
         $this->assertCount(7, $events);
-        $this->assertSame(['status' => 'pending', 'payment_status' => 'pending'], $events[0]->changes);
-        $this->assertSame(['message_type' => 'order_request', 'request_type' => 'cancel', 'request_status' => 'pending', 'read' => false], $events[1]->changes);
+        $this->assertAuditChanges(['status' => 'pending', 'payment_status' => 'pending'], $events[0]->changes);
+        $this->assertAuditChanges(['message_type' => 'order_request', 'request_type' => 'cancel', 'request_status' => 'pending', 'read' => false], $events[1]->changes);
         $this->assertNull($events[2]->changes);
-        $this->assertSame(['before' => ['payment_status' => 'pending'], 'after' => ['payment_status' => 'paid']], $events[3]->changes);
-        $this->assertSame(['before' => ['request_status' => 'pending'], 'after' => ['request_status' => 'approved']], $events[4]->changes);
+        $this->assertAuditChanges(['before' => ['payment_status' => 'pending'], 'after' => ['payment_status' => 'paid']], $events[3]->changes);
+        $this->assertAuditChanges(['before' => ['request_status' => 'pending'], 'after' => ['request_status' => 'approved']], $events[4]->changes);
         $this->assertSame('approved', $events[5]->changes['request_status']);
-        $this->assertSame(['status' => 'pending', 'payment_status' => 'paid'], $events[6]->changes);
+        $this->assertAuditChanges(['status' => 'pending', 'payment_status' => 'paid'], $events[6]->changes);
         $this->assertTrue($events->every(fn ($event) => $event->ip_address === null));
         $this->assertStringNotContainsStringIgnoringCase('private', $events->toJson());
+    }
+
+    private function assertAuditChanges(array $expected, ?array $actual): void
+    {
+        // MySQL can reorder JSON object keys. Keep the values and their types strict.
+        $this->assertIsArray($actual);
+        ksort($expected);
+        ksort($actual);
+
+        $this->assertSame($expected, $actual);
     }
 
     public function test_only_verified_amazon_personal_data_requests_are_logged_for_staff_and_scheduled_reads(): void
