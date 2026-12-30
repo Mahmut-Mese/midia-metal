@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AdminUser;
 use App\Models\Order;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
@@ -23,8 +24,10 @@ final class AdminJobAccessTest extends TestCase
 
     private function loginAsJob(?string $job): AdminUser
     {
-        $admin = AdminUser::factory()->superAdmin()->create(['job_role' => $job]);
-        $this->actingAs($admin, 'sanctum');
+        // Include old database values exactly as stored, independent of model write validation.
+        $admin = AdminUser::factory()->legacySuperAdmin()->create();
+        DB::table('admin_users')->where('id', $admin->id)->update(['job_role' => $job]);
+        $this->actingAs($admin->refresh(), 'sanctum');
 
         return $admin;
     }
@@ -39,36 +42,40 @@ final class AdminJobAccessTest extends TestCase
         ]);
     }
 
-    private function assertNoOrderAccess(Order $order): void
+    public function test_admin_cannot_request_super_admin_only_pages_or_spoof_a_role(): void
     {
-        foreach (['orders', "orders/$order->id", "orders/$order->id/channel-customer",
-            "orders/$order->id/channel-label", "orders/$order->id/shipping/label/download",
-            'stats/top-products', 'stats/sales-overview', 'dashboard', 'settings', 'settings/bank-transfer',
-            'customers', 'product-reviews', 'quotes', 'messages', 'portfolio'] as $route) {
-            $this->getJson('/api/admin/'.$route.'?job_role=manager')->assertForbidden()->assertDontSee('PRIVATE-');
+        $this->marketplace();
+        $this->loginAsJob('admin');
+        $this->getJson('/api/admin/me')->assertOk()->assertJsonPath('job_role', 'admin');
+        foreach (['stats/top-products', 'stats/sales-overview', 'dashboard', 'settings', 'settings/bank-transfer',
+            'customers', 'product-reviews', 'quotes', 'messages', 'portfolio', 'staff'] as $route) {
+            $this->getJson('/api/admin/'.$route.'?job_role=super_admin')->assertForbidden()->assertDontSee('PRIVATE-');
         }
-        $this->postJson("/api/admin/orders/$order->id/channel-dispatch", ['action' => 'book', 'confirmed' => true])->assertForbidden();
-        $this->assertDatabaseEmpty('marketplace_dispatches');
     }
 
-    public function test_legacy_super_admin_and_unrecognised_jobs_have_only_identity_and_logout(): void
+    public function test_legacy_super_admin_flag_cannot_grant_access_to_unassigned_retired_or_unknown_roles(): void
     {
-        foreach ([null, 'unassigned'] as $job) {
+        $order = $this->marketplace();
+        foreach ([null, 'unassigned', 'catalogue', 'fulfilment', 'content'] as $job) {
             $admin = $this->loginAsJob($job);
-            $this->getJson('/api/admin/me')->assertOk()->assertJsonPath('id', $admin->id);
-            foreach (['orders', 'sales-channels/amazon-uk', 'products', 'blog', 'settings', 'dashboard'] as $route) {
-                $this->getJson('/api/admin/'.$route)->assertForbidden();
+            $this->getJson('/api/admin/me')->assertOk()->assertJsonPath('id', $admin->id)
+                ->assertJsonPath('job_role', null);
+            foreach (['orders', "orders/$order->id", "orders/$order->id/channel-customer",
+                "orders/$order->id/channel-label", "orders/$order->id/shipping/label/download",
+                'sales-channels/amazon-uk', 'products', 'blog', 'settings', 'dashboard', 'staff'] as $route) {
+                $this->getJson('/api/admin/'.$route)->assertForbidden()->assertDontSee('PRIVATE-');
             }
+            $this->postJson("/api/admin/orders/$order->id/channel-dispatch", ['action' => 'book', 'confirmed' => true])->assertForbidden();
             $this->postJson('/api/admin/upload')->assertForbidden();
             $this->postJson('/api/admin/logout')->assertOk();
         }
+        $this->assertDatabaseEmpty('marketplace_dispatches');
     }
 
-    public function test_catalogue_gets_listings_without_order_references_spend_or_any_sales_summary(): void
+    public function test_admin_can_manage_listings_without_sales_or_ad_spend_summaries(): void
     {
-        $order = $this->marketplace();
-        $this->loginAsJob('catalogue');
-        $this->assertNoOrderAccess($order);
+        $this->marketplace();
+        $this->loginAsJob('admin');
         foreach (['products', 'product-category-list', 'product-categories'] as $path) {
             $this->getJson('/api/admin/'.$path)->assertOk();
         }
@@ -82,36 +89,29 @@ final class AdminJobAccessTest extends TestCase
         // Publication is independently disabled in the test environment.
         $this->postJson('/api/admin/sales-channels/amazon-uk/listing')->assertNotFound();
         $this->postJson('/api/admin/upload')->assertUnprocessable();
-        $this->postJson('/api/admin/blog')->assertForbidden();
         Http::assertNothingSent();
     }
 
-    public function test_content_allows_public_editor_actions_but_no_customer_or_marketplace_actions(): void
+    public function test_admin_can_edit_public_content_but_cannot_change_site_settings(): void
     {
-        $order = $this->marketplace();
-        $this->loginAsJob('content');
-        $this->assertNoOrderAccess($order);
+        $this->loginAsJob('admin');
         foreach (['hero-slides', 'services', 'faqs', 'blog'] as $route) {
             $this->getJson('/api/admin/'.$route)->assertOk();
         }
         $this->postJson('/api/admin/faqs', ['question' => 'Hours?', 'answer' => 'Weekdays', 'active' => false])->assertCreated();
         $this->postJson('/api/admin/upload-video')->assertUnprocessable();
-        $this->getJson('/api/admin/sales-channels/amazon-uk')->assertForbidden();
-        $this->postJson('/api/admin/sales-channels/amazon-uk/listing')->assertForbidden();
-        $this->postJson('/api/admin/sales-channels/amazon-uk/check-connection')->assertForbidden();
-        $this->getJson('/api/admin/products')->assertForbidden();
         $this->putJson('/api/admin/settings', ['settings' => ['site_name' => 'Changed']])->assertForbidden();
         Http::assertNothingSent();
     }
 
-    public function test_fulfilment_sees_eligible_order_details_without_billing_or_financial_actions(): void
+    public function test_admin_sees_eligible_order_details_without_billing_or_financial_actions(): void
     {
         $seller = $this->marketplace();
         $web = Order::factory()->processing()->create([
             'bank_transfer_details' => ['provider' => 'manual', 'account_number' => 'PRIVATE-BANK'],
             'billing_address' => 'PRIVATE-BILLING', 'stripe_receipt_url' => 'https://example.invalid/PRIVATE-RECEIPT',
         ]);
-        $this->loginAsJob('fulfilment');
+        $this->loginAsJob('admin');
         $this->getJson('/api/admin/orders')->assertOk()->assertJsonCount(2, 'data')
             ->assertDontSee('PRIVATE-BANK')->assertDontSee('PRIVATE-BILLING')->assertDontSee('PRIVATE-RECEIPT')
             ->assertDontSee('Private Recipient');
@@ -135,14 +135,10 @@ final class AdminJobAccessTest extends TestCase
         $this->assertSame('pending', $web->refresh()->payment_status);
         $this->assertSame('Pack separately', $web->notes);
         $this->assertDatabaseEmpty('dpd_pickup_orders');
-        foreach (['messages', 'customers', 'settings', 'dashboard', 'stats/sales-overview', 'sales-channels/amazon-uk', 'products'] as $route) {
-            $this->getJson('/api/admin/'.$route)->assertForbidden();
-        }
-        $this->postJson('/api/admin/sales-channels/amazon-uk/check-connection')->assertForbidden();
         Http::assertNothingSent();
     }
 
-    public function test_fulfilment_can_queue_a_paid_pickup_with_a_restricted_embedded_order(): void
+    public function test_admin_can_queue_a_paid_pickup_with_a_restricted_embedded_order(): void
     {
         Storage::fake('local');
         $web = Order::factory()->processing()->paid()->create(['billing_address' => 'Private billing data']);
@@ -153,7 +149,7 @@ final class AdminJobAccessTest extends TestCase
             'shipments' => [['provider' => 'dpd', 'parcel_reference' => 'p1', 'shipment_id' => 'TEST',
                 'tracking_number' => 'P11', 'status' => 'pre_transit', 'label_path' => $path, 'label_disk' => 'local']],
         ]]);
-        $this->loginAsJob('fulfilment');
+        $this->loginAsJob('admin');
         $this->postJson("/api/admin/orders/$web->id/shipping/pickup/ready")->assertOk()
             ->assertJsonPath('order.dpd_pickup.status', 'ready')->assertJsonMissingPath('order.stripe_payment_intent_id')
             ->assertJsonMissingPath('order.customer_requests')->assertDontSee('Private billing data');
@@ -161,10 +157,10 @@ final class AdminJobAccessTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_manager_keeps_financial_views_and_existing_marketplace_safeguards(): void
+    public function test_super_admin_keeps_financial_views_and_existing_marketplace_safeguards(): void
     {
         $order = $this->marketplace();
-        $this->loginAsJob('manager');
+        $this->loginAsJob('super_admin');
         $this->getJson('/api/admin/sales-channels/amazon-uk')->assertOk()
             ->assertJsonPath('orders.total', 1)->assertJsonPath('orders.recent.0.number', $order->order_number);
         $this->getJson('/api/admin/settings')->assertOk();

@@ -135,7 +135,7 @@ export default function AdminLayout() {
             <main className="flex min-h-screen items-center justify-center bg-[#f4f5f7]">
                 <div className="max-w-md space-y-4 p-6 text-center">
                     <h1 className="text-xl font-semibold text-[#10275c]">Access pending</h1>
-                    <p className="text-gray-600">Ask your administrator to assign a job role, then sign in again.</p>
+                    <p className="text-gray-600">Ask a Super Admin to assign you a role, then sign in again.</p>
                     {logoutError && <p role="alert" className="text-sm text-red-700">Could not log out. Please try again.</p>}
                     <button type="button" onClick={handleLogout} disabled={loggingOut} className="rounded-md bg-[#10275c] px-4 py-2 text-white">
                         {loggingOut ? "Logging out..." : "Logout"}

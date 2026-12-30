@@ -58,7 +58,7 @@ function ProductsRoute() {
 function OrdersRoute() {
   const route = useAdminRoute();
   const role = useOutletContext<AdminJobRole>();
-  return <AdminOrders route={route} canManagePayments={role === "manager"} />;
+  return <AdminOrders route={route} canManagePayments={role === "super_admin"} />;
 }
 
 export default function AdminApp() {

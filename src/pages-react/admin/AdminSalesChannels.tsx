@@ -126,7 +126,7 @@ function SummaryPanel({ result, update }: {result: Result; update: (patch: Recor
     const [params] = useSearchParams();
     const [editing, setEditing] = useState(false);
     const role = useOutletContext<AdminJobRole>();
-    if (role !== "manager" || !orders) return null;
+    if (role !== "super_admin" || !orders) return null;
     const { from, through } = orders.filters;
     const url = "/admin/orders?" + new URLSearchParams(orders.filters);
     const shopping = isShopping(view);

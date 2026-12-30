@@ -26,15 +26,19 @@ if (! $app->environment('testing') || $connection->getDriverName() !== 'sqlite'
     throw new RuntimeException('The Laravel fixture environment does not match the browser test launcher.');
 }
 
-$email = 'manager-'.bin2hex(random_bytes(10)).'@example.test';
+$role = $argv[2] ?? null;
+if (! in_array($role, AdminUser::JOBS, true)) {
+    throw new RuntimeException('A valid staff role is required.');
+}
+$email = 'staff-'.bin2hex(random_bytes(10)).'@example.test';
 $password = bin2hex(random_bytes(20)).'!';
 $invited = ($argv[1] ?? '') === 'invited';
 $pending = $invited || ($argv[1] ?? '') === 'pending';
 $activationCode = $pending ? bin2hex(random_bytes(16)) : null;
 $secret = $pending ? null : bin2hex(random_bytes(20));
 AdminUser::forceCreate([
-    'name' => 'Browser test manager', 'email' => $email, 'password' => $password,
-    'role' => 'admin', 'job_role' => 'manager', 'password_changed_at' => $pending ? null : now(),
+    'name' => 'Browser test user', 'email' => $email, 'password' => $password,
+    'role' => 'admin', 'job_role' => $role, 'password_changed_at' => $pending ? null : now(),
     'invitation_pending' => $invited,
     'mfa_secret' => $secret, 'mfa_last_step' => $pending ? null : 0,
     'mfa_activation_hash' => $pending ? hash('sha256', $activationCode) : null,

@@ -95,7 +95,7 @@ final class AdminSignInTest extends TestCase
         $this->postJson(self::VERIFY, $this->verifyFields($challenge, '279037', 'Short!'))
             ->assertUnprocessable()->assertJsonValidationErrors('new_password');
         $response = $this->postJson(self::VERIFY, $this->verifyFields($challenge, '279037'))
-            ->assertOk()->assertCookie('admin_token')->assertJsonPath('user.job_role', 'manager')
+            ->assertOk()->assertCookie('admin_token')->assertJsonPath('user.job_role', 'super_admin')
             ->assertJsonCount(8, 'recovery_codes')->assertJsonMissingPath('user.mfa_secret');
         $first = $response->json('recovery_codes.0');
         $admin->refresh();
@@ -190,7 +190,7 @@ final class AdminSignInTest extends TestCase
         $cookie = $response->getCookie('admin_token', false);
         $this->assertTrue($cookie->isSecure());
         $this->assertTrue($admin->tokens()->sole()->expires_at->eq(now()->addMinute()));
-        $this->withToken($cookie->getValue())->getJson('/api/admin/me')->assertOk()->assertJsonPath('job_role', 'manager');
+        $this->withToken($cookie->getValue())->getJson('/api/admin/me')->assertOk()->assertJsonPath('job_role', 'super_admin');
         $this->app['auth']->forgetGuards();
         $this->travel(1)->minute();
         $this->getJson('/api/admin/me')->assertUnauthorized();
@@ -223,28 +223,39 @@ final class AdminSignInTest extends TestCase
 
     public function test_preflight_flags_incomplete_access_without_disclosing_secrets(): void
     {
+        AdminUser::factory()->create(['job_role' => 'admin']);
         $admin = $this->newAdmin();
         $this->artisan('admin:security-check')
-            ->expectsOutputToContain('REVIEW  Enrolled manager available')
+            ->expectsOutputToContain('REVIEW  Enrolled Super Admin available')
             ->doesntExpectOutputToContain($admin->email)
             ->doesntExpectOutputToContain($admin->mfa_activation_hash)
             ->assertFailed();
         $admin->forceFill(['mfa_secret' => bin2hex(random_bytes(20)), 'mfa_last_step' => 123, 'password_changed_at' => now()])->save();
         $this->artisan('admin:security-check')
-            ->expectsOutputToContain('PASS    Enrolled manager available')
+            ->expectsOutputToContain('PASS    Enrolled Super Admin available')
             ->expectsOutputToContain('PASS    Assigned accounts have readable encrypted authenticator keys')
             ->doesntExpectOutputToContain($admin->mfa_secret)
             ->assertFailed(); // The isolated test environment cannot pass as hosted.
     }
 
-    public function test_console_job_changes_and_loss_recovery_revoke_sessions_and_old_codes(): void
+    public function test_console_does_not_assign_legacy_or_unknown_roles(): void
     {
+        $admin = AdminUser::factory()->create(['job_role' => 'admin']);
+        foreach (['manager', 'catalogue', 'fulfilment', 'content', 'owner'] as $role) {
+            $this->artisan("admin:access assign $admin->id $role")->assertExitCode(2);
+        }
+        $this->assertSame('admin', $admin->refresh()->job_role);
+    }
+
+    public function test_console_role_changes_and_loss_recovery_revoke_sessions_and_old_codes(): void
+    {
+        AdminUser::factory()->create();
         $admin = AdminUser::factory()->create(['mfa_recovery_hashes' => ['example']]);
         $admin->createToken('admin', ['admin', 'mfa']);
         $this->begin($admin);
-        $this->artisan("admin:access assign $admin->id content")
-            ->expectsConfirmation('Have you verified this person and authorised assign content for this account?', 'yes')->assertSuccessful();
-        $this->assertSame('content', $admin->refresh()->job_role);
+        $this->artisan("admin:access assign $admin->id admin")
+            ->expectsConfirmation('Have you verified this person and authorised assign admin for this account?', 'yes')->assertSuccessful();
+        $this->assertSame('admin', $admin->refresh()->job_role);
         $this->assertNull($admin->challenge_hash);
         $this->assertDatabaseEmpty('personal_access_tokens');
         $this->assertNotNull($admin->mfa_secret);

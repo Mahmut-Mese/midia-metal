@@ -5,7 +5,7 @@ async function mockAdminApi(page: import('@playwright/test').Page, dashboard = {
   await page.route('**/api/admin/me', async route => {
     await route.fulfill({
       status: 200,
-      json: { id: 1, job_role: 'manager', name: 'Admin', email: 'admin@midiametal.com' }
+      json: { id: 1, job_role: 'super_admin', name: 'Super Admin', email: 'admin@midiametal.com' }
     });
   });
 
@@ -44,7 +44,7 @@ async function mockAdminApi(page: import('@playwright/test').Page, dashboard = {
   });
 }
 
-test('authenticated admin can open dashboard route', async ({ page }) => {
+test('Super Admin can open dashboard route', async ({ page }) => {
   await mockAdminApi(page);
 
   await page.goto('/admin');
@@ -54,7 +54,7 @@ test('authenticated admin can open dashboard route', async ({ page }) => {
   await expect(page.getByText('£125.00', { exact: true })).toBeVisible();
 });
 
-test('authenticated admin can open nested dashboard route', async ({ page }) => {
+test('Super Admin can open nested dashboard route', async ({ page }) => {
   await mockAdminApi(page);
 
   await page.goto('/admin/dashboard');

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -11,7 +12,11 @@ class AdminUser extends Authenticatable
 {
     use HasApiTokens, HasFactory, Notifiable;
 
-    public const JOBS = ['manager', 'catalogue', 'fulfilment', 'content'];
+    public const SUPER_ADMIN = 'super_admin';
+
+    public const ADMIN = 'admin';
+
+    public const JOBS = [self::SUPER_ADMIN, self::ADMIN];
 
     protected $fillable = ['name', 'email', 'password', 'role'];
 
@@ -30,6 +35,17 @@ class AdminUser extends Authenticatable
         'invitation_pending' => 'boolean',
         'disabled_at' => 'immutable_datetime',
     ];
+
+    protected function jobRole(): Attribute
+    {
+        // Preserve existing managers across a release rollback. Narrow legacy roles
+        // need explicit approval before they gain the wider Admin permissions.
+        return Attribute::get(static fn (?string $value) => match ($value) {
+            'manager', self::SUPER_ADMIN => self::SUPER_ADMIN,
+            self::ADMIN => self::ADMIN,
+            default => null,
+        });
+    }
 
     public function needsPasswordChange(): bool
     {

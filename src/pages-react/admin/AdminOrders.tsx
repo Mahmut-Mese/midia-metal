@@ -435,7 +435,7 @@ export default function AdminOrders({ route, canManagePayments = false }: { rout
 
   const handlePickup = async (action: "ready" | "cancel") => {
     if (!viewingOrder || shippingBusy) return;
-    if (action === "ready" && needsManager) return;
+    if (action === "ready" && needsSuperAdmin) return;
     if (action === "ready" && (!viewingOrder.can_mark_dpd_ready || viewingOrder.dpd_ready_warning)) {
       setShowReadyWarning(true);
       return;
@@ -806,9 +806,9 @@ export default function AdminOrders({ route, canManagePayments = false }: { rout
     : shippingMetadata?.booking_attempts?.palletways === "pending" ? "Check the previous booking with the depot before retrying."
     : !palletwaysMode || palletwaysMode === "disabled" ? "Palletways booking is disabled for this account."
     : null;
-  const needsManager = !canManagePayments && viewingOrder?.dpd_pickup_payment_confirmation_required === true;
-  const canMarkPickupReady = !needsManager && !canRetrieveDpdTestLabels && Boolean(viewingOrder?.can_mark_dpd_ready && !viewingOrder.dpd_ready_warning);
-  const showReadyAction = viewingOrder && !needsManager && pickupNeedsRefresh !== viewingOrder.id
+  const needsSuperAdmin = !canManagePayments && viewingOrder?.dpd_pickup_payment_confirmation_required === true;
+  const canMarkPickupReady = !needsSuperAdmin && !canRetrieveDpdTestLabels && Boolean(viewingOrder?.can_mark_dpd_ready && !viewingOrder.dpd_ready_warning);
+  const showReadyAction = viewingOrder && !needsSuperAdmin && pickupNeedsRefresh !== viewingOrder.id
     && (canMarkPickupReady || (!dpdTestShipment && viewingOrder.dpd_ready_warning));
   const pickupPaymentConfirmationRequired = !marketplace && showReadyAction && canMarkPickupReady && viewingOrder?.dpd_pickup_payment_confirmation_required === true;
   const readyWithPendingTransfer = viewingOrder?.dpd_pickup?.status === "ready" && pickupNeedsRefresh !== viewingOrder.id
@@ -1329,9 +1329,9 @@ export default function AdminOrders({ route, canManagePayments = false }: { rout
                       )}
                     </p>
                   )}
-                  {needsManager && (
+                  {needsSuperAdmin && (
                     <p role="status" className="mx-4 mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 sm:mx-5">
-                      A manager must confirm payment before you can mark this order ready for pickup.
+                      A Super Admin must confirm payment before you can mark this order ready for pickup.
                     </p>
                   )}
                   {pickupPaymentConfirmationRequired && (

@@ -169,7 +169,7 @@ function ChallengeForm({ challenge, loading, cancel, submit, report, sendEmail, 
     if (activation && challenge.activation_allowed === false) {
         return (
             <div className="space-y-5 text-sm text-slate-700">
-                <p>Your account needs a job role before you can set up your authenticator. Ask a manager to approve your access and send your activation email.</p>
+                <p>Ask a Super Admin to assign you a role and send your activation email. Then you can set up your authenticator.</p>
                 <button type="button" className={primary} onClick={cancel}>Back to sign in</button>
             </div>
         );
@@ -201,7 +201,7 @@ function ChallengeForm({ challenge, loading, cancel, submit, report, sendEmail, 
                     onClick={() => { setRecovery(!recovery); report(""); }}>
                     {recovery ? "Use my authenticator app" : "Use a recovery code"}
                 </button>}
-                {recovery && <p className="mt-3 text-sm text-slate-600">Lost your authenticator and recovery codes? Contact your manager to verify your identity and request a new setup link.</p>}
+                {recovery && <p className="mt-3 text-sm text-slate-600">Lost your authenticator and recovery codes? Contact a Super Admin to verify your identity and request a new setup link.</p>}
             </div>
             {rotate && <fieldset disabled={loading} className="space-y-3">
                 <legend className="font-semibold text-[#10275c]">{challenge.step === "enrol" ? "Choose a new password" : "Update your password to continue"}</legend>
@@ -282,7 +282,7 @@ export default function AdminLogin() {
             pending.current?.abort();
             pending.current = null;
             setLoading(false);
-            restart(next ? "" : "This email link is incomplete. Open the latest email or ask your manager for a new link.");
+            restart(next ? "" : "This email link is incomplete. Open the latest email or ask a Super Admin for a new link.");
             setProof(next);
         }
         consumeLink();
@@ -348,7 +348,7 @@ export default function AdminLogin() {
                 if (proof?.kind !== "invite") return;
                 const response = await post<AdminChallenge>("/admin/login/accept-invite", { activation_code: proof.code }, 202);
                 if (!validChallenge(response, true) || !response.password_change_required) {
-                    return restart("Unable to start setup. Ask your manager for a new invitation.");
+                    return restart("Unable to start setup. Ask a Super Admin for a new invitation.");
                 }
                 setProof(null);
                 setAcceptedInvite(true);
@@ -388,12 +388,12 @@ export default function AdminLogin() {
             if (data === "send") setEmailState(sentPreviously ? "sent" : "idle");
             if (status === 429) setError("Too many attempts. Wait a moment before trying again.");
             else if (data === "invite" && (status === 410 || status === 422)) {
-                restart("This invitation is invalid or expired. Ask your manager for a new one.");
+                restart("This invitation is invalid or expired. Ask a Super Admin for a new one.");
             } else if (status === 410) restart(acceptedInvite
-                ? "Setup expired. Ask your manager for a new invitation." : "This sign-in has expired. Please start again.");
-            else if (data === "send") setError("We couldn’t send your activation email. Try again later or contact your manager.");
+                ? "Setup expired. Ask a Super Admin for a new invitation." : "This sign-in has expired. Please start again.");
+            else if (data === "send") setError("We couldn’t send your activation email. Try again later or contact a Super Admin.");
             else if (status === 503 && !challenge && data !== "invite" && !activating) {
-                setError("We couldn’t send your activation email. Sign in again shortly or contact your manager.");
+                setError("We couldn’t send your activation email. Sign in again shortly or contact a Super Admin.");
             } else if (status === 422 || status === 401) {
                 if (activating) setError("This activation code is invalid or expired. Use the latest email or request a new one.");
                 else if (!challenge) setError("Check your email address and password.");
@@ -423,7 +423,7 @@ export default function AdminLogin() {
                     step === "invite" ? <Invitation loading={loading} accept={() => submit("invite")} cancel={() => restart()} /> :
                     challenge ? <ChallengeForm key={challenge.step} challenge={challenge} loading={loading} report={setError}
                         emailState={emailState} sendEmail={() => submit("send")}
-                        cancel={() => restart(acceptedInvite ? "Setup cancelled. Ask your manager for a new invitation." : "")} submit={submit} /> :
+                        cancel={() => restart(acceptedInvite ? "Setup cancelled. Ask a Super Admin for a new invitation." : "")} submit={submit} /> :
                         <Credentials loading={loading} submit={(email, password) => submit({ email, password })} />}
             </div>
         </main>

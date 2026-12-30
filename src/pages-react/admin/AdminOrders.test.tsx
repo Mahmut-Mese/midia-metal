@@ -832,7 +832,7 @@ describe('admin shipping and DPD pickup', () => {
   };
   const confirmPayment = ['/admin/orders/1/shipping/pickup/ready', { method: 'POST', body: JSON.stringify({ payment_received: true }) }];
 
-  it('hides manager controls and financial details while retaining fulfilment access', async () => {
+  it('hides Super Admin controls and financial details while retaining fulfilment access', async () => {
     const record = {
       ...pendingTransfer, can_confirm_bank_payment: true, billing_address: 'Private billing',
       bank_transfer_details: { account_number: 'Private bank' }, stripe_receipt_url: '/receipt',
@@ -842,7 +842,7 @@ describe('admin shipping and DPD pickup', () => {
     render(<AdminOrders canManagePayments={false} />);
     fireEvent.click(await screen.findByRole('button', { name: 'View order ORDER-1' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Order #ORDER-1' }));
-    expect(dialog.getByText(/manager must confirm payment/)).toBeVisible();
+    expect(dialog.getByText(/Super Admin must confirm payment/)).toBeVisible();
     expect(dialog.queryByRole('button', { name: /Confirm bank|Mark ready|refund|request/i })).toBeNull();
     expect(dialog.queryByText(/Private|Stripe Receipt/)).toBeNull();
     expect(dialog.getByRole('region', { name: 'Shipping' })).toBeVisible();

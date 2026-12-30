@@ -16,7 +16,7 @@ const data = (view: string, status?: string) => ({
 const open = (view: string, status?: string) => {
     fetchMock.mockResolvedValueOnce(data(view, status));
     render(<MemoryRouter initialEntries={['/admin/sales-channels?view=' + view]}>
-        <Routes><Route path="/admin" element={<Outlet context="manager" />}>
+        <Routes><Route path="/admin" element={<Outlet context="super_admin" />}>
             <Route path="sales-channels" element={<AdminSalesChannels />} />
         </Route></Routes>
     </MemoryRouter>);
@@ -40,10 +40,10 @@ describe('sales channel account checks', () => {
     });
 
     it.each([
-        ['catalogue', false, false],
-        ['catalogue', true, false],
-        ['manager', true, true],
-    ] as const)('shows order data only to managers (%s, summary supplied %s)', async (role, supplied, visible) => {
+        ['admin', false, false],
+        ['admin', true, false],
+        ['super_admin', true, true],
+    ] as const)('shows financial summaries only to Super Admins (%s, summary supplied %s)', async (role, supplied, visible) => {
         const response = data('google-ads', 'verified');
         fetchMock.mockResolvedValueOnce(supplied ? response : { ...response, orders: null, ads: null });
         render(<MemoryRouter initialEntries={['/admin/sales-channels?view=google-ads']}>

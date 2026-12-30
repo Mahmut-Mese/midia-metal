@@ -10,7 +10,8 @@ vi.mock('@/lib/api', async importOriginal => ({
 }));
 
 const fetchMock = vi.mocked(apiFetch);
-const manager = { id: 1, job_role: 'manager' };
+const superAdmin = { id: 1, job_role: 'super_admin' };
+const admin = { id: 2, job_role: 'admin' };
 const renderLayout = (path = '/admin') => render(
     <MemoryRouter initialEntries={[path]}>
         <Routes>
@@ -38,7 +39,7 @@ describe('admin session and navigation recovery', () => {
         ['gateway failure', new ApiError('Bad gateway', 502)],
         ['rate limit', new ApiError('Too many requests', 429)],
     ])('keeps a %s separate from an expired session and recovers on retry', async (_, error) => {
-        fetchMock.mockRejectedValueOnce(error).mockResolvedValueOnce(manager);
+        fetchMock.mockRejectedValueOnce(error).mockResolvedValueOnce(superAdmin);
         renderLayout();
         await screen.findByRole('heading', { name: 'Unable to check your session' });
         expect(screen.queryByText('Admin login')).not.toBeInTheDocument();
@@ -50,51 +51,49 @@ describe('admin session and navigation recovery', () => {
         expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
-    it.each([
-        ['catalogue', 'Products', ['Products', 'Sales Channels', 'Product Categories']],
-        ['fulfilment', 'Orders', ['Orders']],
-        ['content', 'Blog', ['Services', 'Blog', 'FAQs', 'Hero Slides']],
-    ] as const)('takes %s to a permitted home with only its own navigation', async (job_role, home, links) => {
-        fetchMock.mockResolvedValueOnce({ id: 1, job_role });
+    it('takes Admins to Products and shows only the permitted navigation', async () => {
+        fetchMock.mockResolvedValueOnce(admin);
         renderLayout();
-        await screen.findByRole('heading', { name: home + ' content' });
+        await screen.findByRole('heading', { name: 'Products content' });
         expect(screen.queryByText('Dashboard content')).toBeNull();
-        expect(screen.getAllByRole('link').map(link => link.textContent)).toEqual(links);
-        expect(screen.getByRole('link', { name: home })).toHaveAttribute('aria-current', 'page');
+        expect(screen.getAllByRole('link').map(link => link.textContent)).toEqual([
+            'Products', 'Sales Channels', 'Product Categories', 'Services', 'Blog', 'Orders', 'FAQs', 'Hero Slides',
+        ]);
+        expect(screen.getByRole('link', { name: 'Products' })).toHaveAttribute('aria-current', 'page');
         expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
-    it('lets managers open staff access from the menu', async () => {
-        fetchMock.mockResolvedValueOnce(manager);
+    it('lets Super Admins open staff access from the menu', async () => {
+        fetchMock.mockResolvedValueOnce(superAdmin);
         renderLayout();
         fireEvent.click(await screen.findByRole('link', { name: 'Staff access' }));
         await screen.findByText('Staff access content');
         expect(screen.getByRole('link', { name: 'Staff access' })).toHaveAttribute('aria-current', 'page');
     });
 
-    it.each(['catalogue', 'content', 'fulfilment'])('keeps %s out of staff access on direct navigation', async job_role => {
-        fetchMock.mockResolvedValueOnce({ id: 2, job_role });
+    it('keeps Admins out of staff access on direct navigation', async () => {
+        fetchMock.mockResolvedValueOnce(admin);
         renderLayout('/admin/staff');
-        await screen.findByRole('heading', { name: /^(Products|Blog|Orders) content$/ });
+        await screen.findByRole('heading', { name: 'Products content' });
         expect(screen.queryByText('Staff access content')).toBeNull();
         expect(screen.queryByRole('link', { name: 'Staff access' })).toBeNull();
     });
 
     it('redirects an unauthorised deep link before the protected page mounts', async () => {
-        fetchMock.mockResolvedValueOnce({ id: 1, job_role: 'fulfilment' });
+        fetchMock.mockResolvedValueOnce(admin);
         const restricted = vi.fn(() => <h1>Restricted content</h1>);
         const Restricted = restricted;
         render(<MemoryRouter initialEntries={['/admin/settings?view=bank-transfer']}>
             <Routes><Route path="/admin" element={<AdminLayout />}>
-                <Route path="orders" element={<h1>Orders</h1>} />
+                <Route path="products" element={<h1>Products</h1>} />
                 <Route path="settings" element={<Restricted />} />
             </Route></Routes>
         </MemoryRouter>);
-        await screen.findByRole('heading', { name: 'Orders' });
+        await screen.findByRole('heading', { name: 'Products' });
         expect(restricted).not.toHaveBeenCalled();
     });
 
-    it.each([null, undefined, 'owner', 'constructor'])('allows logout only for an unassigned or invalid role (%s)', async job_role => {
+    it.each([null, undefined, 'owner', 'constructor', 'manager', 'catalogue', 'fulfilment', 'content'])('allows logout only for an unassigned or invalid role (%s)', async job_role => {
         fetchMock.mockResolvedValueOnce({ id: 1, role: 'admin', job_role }).mockResolvedValueOnce({});
         renderLayout('/admin/orders');
         await screen.findByRole('heading', { name: 'Access pending' });
@@ -126,7 +125,7 @@ describe('admin session and navigation recovery', () => {
     });
 
     it('navigates to Settings without checking or logging out of an already verified session', async () => {
-        fetchMock.mockResolvedValue(manager);
+        fetchMock.mockResolvedValue(superAdmin);
         renderLayout();
         await screen.findByText('Dashboard content');
         fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
@@ -136,7 +135,7 @@ describe('admin session and navigation recovery', () => {
     });
 
     it('retains the admin screen after a failed logout and leaves only after a successful retry', async () => {
-        fetchMock.mockResolvedValueOnce(manager)
+        fetchMock.mockResolvedValueOnce(superAdmin)
             .mockRejectedValueOnce(new ApiError('Bad gateway', 502))
             .mockResolvedValueOnce({ message: 'Logged out' });
         renderLayout();
@@ -151,7 +150,7 @@ describe('admin session and navigation recovery', () => {
     });
 
     it('opens a labelled mobile dialog and closes it with Escape, restoring focus', async () => {
-        fetchMock.mockResolvedValue(manager);
+        fetchMock.mockResolvedValue(superAdmin);
         renderLayout();
         await screen.findByText('Dashboard content');
         const opener = screen.getByRole('button', { name: 'Open navigation menu' });

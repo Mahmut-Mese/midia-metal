@@ -11,10 +11,10 @@ vi.mock("@/lib/api", async original => ({
 
 const request = vi.mocked(apiFetch);
 const own: StaffMember = {
-    id: 1, name: "Alex Manager", email: "alex@example.test", job_role: "manager", status: "active",
+    id: 1, name: "Alex Cole", email: "alex@example.test", job_role: "super_admin", status: "active",
     password_change_required: false, activation_pending: false,
 };
-const colleague: StaffMember = { ...own, id: 2, name: "Sam Cole", email: "sam@example.test", job_role: "content" };
+const colleague: StaffMember = { ...own, id: 2, name: "Sam Cole", email: "sam@example.test", job_role: "admin" };
 const directory = (member = colleague) => ({ current_id: own.id, staff: [own, member] });
 const confirmation = { identity_verified: true, current_password: "fixture-password" };
 
@@ -35,7 +35,7 @@ async function manage(member: StaffMember) {
 function confirmChange(label: string) {
     const dialog = within(screen.getByRole("dialog"));
     fireEvent.click(dialog.getByRole("checkbox"));
-    fireEvent.change(dialog.getByLabelText("Your manager password"), { target: { value: confirmation.current_password } });
+    fireEvent.change(dialog.getByLabelText("Your Super Admin password"), { target: { value: confirmation.current_password } });
     fireEvent.click(dialog.getByRole("button", { name: label }));
 }
 
@@ -47,6 +47,8 @@ describe("Staff access", () => {
         request.mockResolvedValueOnce(directory());
         render(<StaffAccess />);
         await screen.findByText("alex@example.test");
+        expect(screen.getByText("Super Admin")).toBeVisible();
+        expect(screen.getByText("Admin")).toBeVisible();
         expect(request).toHaveBeenCalledWith("/admin/staff", expect.objectContaining({ cache: "no-store" }));
         expect(screen.queryByRole("button", { name: "Manage alex@example.test" })).toBeNull();
         fireEvent.change(screen.getByRole("searchbox"), { target: { value: "SAM@" } });
@@ -56,21 +58,26 @@ describe("Staff access", () => {
         expect(screen.getByText("No staff match your search.")).toBeInTheDocument();
     });
 
-    it("requires a deliberate role, identity check and manager password before inviting", async () => {
+    it("requires a deliberate role, identity check and Super Admin password before inviting", async () => {
         request.mockResolvedValueOnce(directory()).mockResolvedValueOnce({ message: "Invitation sent." }).mockResolvedValueOnce(directory());
         render(<StaffAccess />);
         await screen.findByText("alex@example.test");
         fireEvent.click(screen.getByRole("button", { name: "Invite staff" }));
         const dialog = within(screen.getByRole("dialog"));
-        expect(dialog.getByRole("combobox", { name: "Job role" })).toHaveValue("");
+        const role = dialog.getByRole("combobox", { name: "Role" });
+        expect(role).toHaveValue("");
+        expect(within(role).getAllByRole("option").map(option => option.textContent)).toEqual([
+            "Select a role", "Admin", "Super Admin",
+        ]);
         fireEvent.change(dialog.getByLabelText("Full name"), { target: { value: "  Pat Smith " } });
         fireEvent.change(dialog.getByLabelText("Work email"), { target: { value: "pat@example.test" } });
-        fireEvent.change(dialog.getByRole("combobox"), { target: { value: "catalogue" } });
+        fireEvent.change(role, { target: { value: "admin" } });
+        expect(dialog.getByText(/Manage products, sales channels, orders/)).toBeVisible();
         fireEvent.click(dialog.getByRole("button", { name: "Send invitation" }));
         expect(request).toHaveBeenCalledTimes(1);
         confirmChange("Send invitation");
         await screen.findByText("Invitation sent.");
-        expectPost("/admin/staff", { ...confirmation, name: "Pat Smith", email: "pat@example.test", job_role: "catalogue" });
+        expectPost("/admin/staff", { ...confirmation, name: "Pat Smith", email: "pat@example.test", job_role: "admin" });
         expect(screen.queryByRole("dialog")).toBeNull();
         expect(request).toHaveBeenCalledTimes(3);
     });
@@ -78,13 +85,13 @@ describe("Staff access", () => {
     it.each([
         ["active", "Change role"], ["unassigned", "Assign role"], ["disabled", "Restore access"],
     ] as const)("updates the role for %s staff separately from email activation", async (status, submit) => {
-        const dialog = await manage({ ...colleague, status, job_role: status === "active" ? "content" : null });
-        request.mockResolvedValueOnce({ message: "Job updated." }).mockResolvedValueOnce(directory());
-        fireEvent.change(dialog.getByRole("combobox", { name: "Job role" }), { target: { value: "manager" } });
+        const dialog = await manage({ ...colleague, status, job_role: status === "active" ? "admin" : null });
+        request.mockResolvedValueOnce({ message: "Role updated." }).mockResolvedValueOnce(directory());
+        fireEvent.change(dialog.getByRole("combobox", { name: "Role" }), { target: { value: "super_admin" } });
         expect(dialog.getByText(/Full admin access/)).toBeInTheDocument();
         confirmChange(submit);
-        await screen.findByText("Job updated.");
-        expectPost("/admin/staff/2/assign", { ...confirmation, job_role: "manager" });
+        await screen.findByText("Role updated.");
+        expectPost("/admin/staff/2/assign", { ...confirmation, job_role: "super_admin" });
         expect(request).toHaveBeenCalledTimes(3);
     });
 
@@ -110,7 +117,7 @@ describe("Staff access", () => {
         fireEvent.change(action, { target: { value: "recover" } });
         confirmChange("Reset authenticator");
         expect(await dialog.findByRole("alert")).toHaveTextContent("Incorrect password.");
-        expect(dialog.getByLabelText("Your manager password")).toHaveValue("");
+        expect(dialog.getByLabelText("Your Super Admin password")).toHaveValue("");
         fireEvent.change(action, { target: { value: "disable" } });
         expect(dialog.getByRole("checkbox")).not.toBeChecked();
         expect(dialog.queryByRole("alert")).toBeNull();

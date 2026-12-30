@@ -11,6 +11,7 @@ use App\Channels\ChannelPreparation;
 use App\Channels\GoogleAds;
 use App\Channels\GoogleMerchant;
 use App\Http\Controllers\Controller;
+use App\Models\AdminUser;
 use App\Models\Product;
 use App\Support\CheckoutCalculator;
 use Carbon\CarbonImmutable;
@@ -152,7 +153,7 @@ class SalesChannelController extends Controller
         })->filter()->values();
 
         // Catalogue editors need listing data only. Keep buyer references, sales and ad spend in the management view.
-        $summary = $request->user()->job_role === 'manager' ? $orders->summary($filters) : null;
+        $summary = $request->user()->job_role === AdminUser::SUPER_ADMIN ? $orders->summary($filters) : null;
         $connection = $website ? null : $this->connections->status($view);
 
         return response()->json([

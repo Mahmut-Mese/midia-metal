@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { Page } from '@playwright/test';
-import { test, expect, hydrated, freshAdmin, authenticatorCode } from './support/fixtures';
+import { test, expect, hydrated, freshAdmin, authenticatorCode, loginAdmin, API_BASE } from './support/fixtures';
 
 test.use({ trace: 'off', screenshot: 'off' });
 
@@ -28,7 +28,7 @@ test('an emailed activation link still requires the existing password before QR 
   expect((await page.context().cookies()).some(cookie => cookie.name === 'admin_token')).toBe(false);
 });
 
-test('an invitation is consumed on acceptance and MFA gates the staff directory', async ({ page }) => {
+test('an invited Super Admin completes MFA before choosing between two staff roles', async ({ page }) => {
   const admin = freshAdmin('invited');
   await page.goto('/admin/login#invite=' + admin.activationCode);
   await hydrated(page);
@@ -47,10 +47,32 @@ test('an invitation is consumed on acceptance and MFA gates the staff directory'
   await page.getByRole('button', { name: 'Continue to dashboard' }).click();
   await page.getByRole('link', { name: /Staff access/i }).click();
   await expect(page).toHaveURL(/\/admin\/staff$/);
-  await expect(page.getByRole('button', { name: /invite staff/i })).toBeVisible();
+  await page.getByRole('button', { name: /invite staff/i }).click();
+  const roles = page.getByRole('dialog').getByRole('combobox', { name: 'Role' });
+  await expect(roles).toHaveValue('');
+  await expect(roles.getByRole('option')).toHaveText(['Select a role', 'Admin', 'Super Admin']);
+  await roles.selectOption({ label: 'Admin' });
+  await expect(roles).toHaveValue('admin');
+  await roles.selectOption({ label: 'Super Admin' });
+  await expect(roles).toHaveValue('super_admin');
 });
 
-test('admin requires an authenticator code before a dashboard session starts', async ({ page }) => {
+test('Admin sees products, orders and content but cannot open staff access', async ({ page }) => {
+  await loginAdmin(page.request, 'admin');
+  await page.goto('/admin/staff');
+  await expect(page).toHaveURL(/\/admin\/products$/);
+  const menu = page.getByRole('navigation', { name: 'Admin navigation' });
+  for (const name of ['Products', 'Orders', 'Blog']) {
+    await expect(menu.getByRole('link', { name, exact: true })).toBeVisible();
+  }
+  for (const name of ['Staff access', 'Settings', 'Dashboard']) {
+    await expect(menu.getByRole('link', { name, exact: true })).toHaveCount(0);
+  }
+  const staff = await page.request.get(API_BASE.replace(/\/v1$/, '/admin/staff'));
+  expect(staff.status()).toBe(403);
+});
+
+test('Super Admin requires an authenticator code before a dashboard session starts', async ({ page }) => {
   const admin = freshAdmin();
   await passwordLogin(page, admin);
   const code = page.getByLabel('Authenticator code', { exact: true });

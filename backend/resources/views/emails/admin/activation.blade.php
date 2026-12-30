@@ -2,7 +2,7 @@
 # {{ $invitation ? 'Welcome to Midia Metal' : 'Set up your authenticator' }}
 
 @if ($invitation)
-Your manager invited you to Midia Metal Admin. Open the link below to choose your password and connect your authenticator app.
+A Super Admin invited you to Midia Metal Admin. Open the link below to choose your password and connect your authenticator app.
 @else
 Sign in with your existing email and password to connect your authenticator app.
 @endif
@@ -19,5 +19,5 @@ If you already have the activation screen open, enter this code there instead.
 
 This link works once and expires in 15 minutes. Use only the most recent email. Keep it private.
 
-If you did not expect this email, contact your manager before continuing.
+If you did not expect this email, contact a Super Admin before continuing.
 </x-mail::message>

@@ -22,14 +22,14 @@ class AdminUserFactory extends Factory
             'email' => fake()->unique()->safeEmail(),
             'password' => static::$password ??= Hash::make('password'),
             'role' => 'admin',
-            'job_role' => 'manager',
+            'job_role' => 'super_admin',
             'password_changed_at' => now(),
             'mfa_secret' => bin2hex(random_bytes(20)),
             'mfa_last_step' => 0,
         ];
     }
 
-    public function superAdmin(): static
+    public function legacySuperAdmin(): static
     {
         return $this->state(fn (array $attributes) => [
             'role' => 'super_admin',

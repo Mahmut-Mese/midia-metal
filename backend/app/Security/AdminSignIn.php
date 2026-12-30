@@ -57,7 +57,7 @@ final class AdminSignIn
 
         return DB::transaction(function () use ($data) {
             $admin = $this->pending($data['challenge']);
-            abort_if($admin->invitation_pending, 403, 'Ask your manager for a new invitation.');
+            abort_if($admin->invitation_pending, 403, 'Ask a Super Admin for a new invitation.');
             AdminActivation::send($admin);
 
             return response()->json(['message' => 'Check your email for a new activation link and code.']);
@@ -73,7 +73,7 @@ final class AdminSignIn
             $admin = AdminUser::where('mfa_activation_hash', $digest)->where('invitation_pending', true)
                 ->lockForUpdate()->first();
             abort_unless($admin && $admin->canEnrol() && $admin->hasActivationCode() && $admin->mfa_secret === null
-                && hash_equals($admin->mfa_activation_hash, $digest), 422, 'This invitation is invalid or expired. Ask your manager for a new one.');
+                && hash_equals($admin->mfa_activation_hash, $digest), 422, 'This invitation is invalid or expired. Ask a Super Admin for a new one.');
 
             return $this->beginSetup($admin);
         });
@@ -140,7 +140,7 @@ final class AdminSignIn
                 $request->validate(['new_password' => AdminPassword::rules()]);
             }
             $enrol = $admin->mfa_last_step === null;
-            abort_if($enrol && ! $admin->canEnrol(), 403, 'Ask your manager to approve access.');
+            abort_if($enrol && ! $admin->canEnrol(), 403, 'Ask a Super Admin to approve access.');
             $step = Authenticator::match($admin->mfa_secret, $data['code'], $admin->mfa_last_step);
             if ($step !== null) {
                 $admin->mfa_last_step = $step;

@@ -4,9 +4,11 @@ The changes cover the staff application. They do not establish that the hosting 
 
 ## Before deploying
 
-**Plan a staffed maintenance window.** The new API rejects older admin sessions. Existing administrators start without a job or an authenticator. The first login after activation requires a fresh password when the previous password date is unknown. No default manager is created. Customer sign-in is separate.
+**Plan a staffed maintenance window.** When first adding MFA, the API rejects older admin sessions. Existing administrators start without a role or an authenticator. The first login after activation requires a fresh password when the previous password date is unknown. No default Super Admin is created. Customer sign-in is separate.
 
-1. Confirm access to the QA maintenance terminal, a named manager and a second authorised recovery operator. The restricted automated deploy key cannot run staff commands. Verify ownership of each staff account before assigning access.
+When upgrading an existing MFA installation, check the [role assignments](admin-access.md). Existing managers keep their access as Super Admins. Review former specialist accounts individually before granting the broader Admin role.
+
+1. Confirm access to the QA maintenance terminal, a named Super Admin and a second authorised recovery operator. The restricted automated deploy key cannot run staff commands. Verify ownership of each staff account before assigning access.
 2. Back up the database and the stable Laravel application key separately in access-controlled encrypted storage. Test restoration in isolation. Keep environment files, configuration caches and backups outside the public directory. Use owner-only file permissions and keep debug off. Changing the encryption key without preserving decryption access will invalidate enrolled authenticators.
 3. Verify the web server enforces HTTPS before the browser loads the login page. Check valid certificates for the website and API, HTTP redirection at the edge, secure cookies, trusted reverse-proxy configuration, clock synchronisation and encryption on every remote database, queue and backup connection. Set the application and frontend URLs to the correct HTTPS site. Set secure session cookies and use persistent shared rate-limit storage.
 4. Use the QA deployment process with the reviewed migration manifest. Deploy the frontend and backend together. The new migration adds nullable administrator security columns and a separate password-reset table. Older reset links stop working. Keep live marketplace credentials and live synchronisation disabled in QA.
@@ -14,23 +16,23 @@ The changes cover the staff application. They do not establish that the hosting 
 
 ## Enrol staff
 
-Use [Staff access](admin-access.md#staff-access) to manage staff after the first manager is enrolled.
+Use [Staff access](admin-access.md#staff-access) to manage staff after the first Super Admin is enrolled.
 
-For the first manager, confirm the account owner's identity and control of the work mailbox. Run these commands in the deployed Laravel `backend` directory from a trusted private terminal. Substitute the verified numeric account ID. The confirmation prompt shows the account before a change.
+For the first Super Admin, confirm the account owner's identity and control of the work mailbox. Run these commands in the deployed Laravel `backend` directory from a trusted private terminal. Substitute the verified numeric account ID. The confirmation prompt shows the account before a change.
 
 ```sh
 php artisan admin:access status
-php artisan admin:access assign <id> manager
+php artisan admin:access assign <id> super_admin
 php artisan admin:access email <id>
 ```
 
-- If no staff account exists yet, first run `php artisan admin:access add`. In local and QA environments this asks privately for a temporary password. In production, assign the job, then have the named user request a password reset. After they set a password, their next login sends the activation email automatically.
+- If no staff account exists yet, first run `php artisan admin:access add`. In local and QA environments this asks privately for a temporary password. In production, assign the role, then have the named user request a password reset. After they set a password, their next login sends the activation email automatically.
 - Configure a private mail transport and the correct HTTPS frontend origin. The email action sends a link directly to the saved address. When mail delivery is unavailable, an authorised operator can use `php artisan admin:access enrol <id>` for an existing password-bearing account. Avoid terminal recording or CI output for activation commands.
-- Replace `manager` with `catalogue`, `fulfilment` or `content` for staff who need narrower access. See [job permissions](admin-access.md). Legacy role names do not grant access.
+- For staff who need the Admin role, use `php artisan admin:access assign <id> admin`. See [role permissions](admin-access.md).
 - Deliver the activation code directly to the verified staff member. It expires in 15 minutes. Sign in with email and password, enter the activation code and scan the locally generated QR in an authenticator app. The manual key is an alternative. Enter the six-digit code and any required password change. A new password must differ from the current password, contain at least 12 characters and a punctuation mark or symbol, and fit in 72 UTF-8 bytes.
 - Save the eight single-use recovery codes privately, separate from the device. Do not screenshot the QR or save codes in a shared folder. Starting another login replaces any unfinished challenge. A challenge lasts five minutes. If setup is interrupted after the activation code is used, issue a new activation code with `enrol` after checking identity.
 - Subsequent sign-ins require a password and a fresh code. A session lasts at most eight hours and expires no later than the 365-day password deadline. An expired password must be changed during sign-in. A password reset does not remove MFA.
-- If a device is lost, use one recovery code with the password. After verifying the report and identity through a second trusted channel, the operator can run `php artisan admin:access recover <id>`. This revokes sessions, removes the old authenticator and recovery codes, requires a password change and issues a new activation code. Use `disable <id>` when someone leaves. Confirm another manager can sign in before disabling or recovering the last manager.
+- If a device is lost, use one recovery code with the password. After verifying the report and identity through a second trusted channel, the operator can run `php artisan admin:access recover <id>`. This revokes sessions, removes the old authenticator and recovery codes, requires a password change and issues a new activation code. Use `disable <id>` when someone leaves. Confirm another Super Admin can sign in before disabling or recovering a Super Admin account.
 
 ## Acceptance and evidence
 

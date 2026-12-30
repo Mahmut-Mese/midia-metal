@@ -96,7 +96,7 @@ final class AdminEmailActivationTest extends TestCase
     public function test_one_use_invitation_requires_both_first_password_and_mfa(): void
     {
         $this->travelTo(Carbon::createFromTimestampUTC(2000000000));
-        $admin = $this->pending(['invitation_pending' => true]);
+        $admin = $this->pending(['invitation_pending' => true, 'job_role' => 'admin']);
         $this->artisan("admin:access email $admin->id")
             ->expectsConfirmation('Have you verified this person and authorised email for this account?', 'yes')
             ->assertSuccessful();
@@ -116,7 +116,7 @@ final class AdminEmailActivationTest extends TestCase
         $password = 'A-New-Long-Password!';
         $this->postJson(self::LOGIN.'/verify', $verify + [
             'new_password' => $password, 'new_password_confirmation' => $password,
-        ])->assertOk()->assertCookie('admin_token')->assertJsonCount(8, 'recovery_codes');
+        ])->assertOk()->assertCookie('admin_token')->assertJsonPath('user.job_role', 'admin')->assertJsonCount(8, 'recovery_codes');
         $this->assertFalse($admin->refresh()->invitation_pending);
         $this->assertTrue(Hash::check($password, $admin->password));
     }

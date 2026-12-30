@@ -46,7 +46,7 @@ export interface AdminUser {
   name: string;
   email: string;
   role: string;
-  job_role?: 'manager' | 'catalogue' | 'fulfilment' | 'content' | null;
+  job_role?: 'super_admin' | 'admin' | null;
 }
 
 export type AdminChallenge = {

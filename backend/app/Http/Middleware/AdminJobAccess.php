@@ -11,34 +11,27 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
 
-/** Require an assigned job for every protected action except account identification and logout. */
+/** Require an assigned role for every protected action except account identification and logout. */
 final class AdminJobAccess
 {
     private const EDIT = ['index', 'show', 'store', 'update', 'destroy'];
 
     // Explicit controller actions keep new routes private until their data and effects are reviewed.
-    private const ACTIONS = [
-        'catalogue' => [
-            Admin\ProductController::class => [...self::EDIT, 'recommendCode', 'categories', 'duplicate'],
-            Admin\ProductCategoryController::class => self::EDIT,
-            Admin\SalesChannelController::class => ['__invoke', 'checkConnection', 'listing'],
-            Admin\UploadController::class => ['upload', 'video'],
+    private const ADMIN_ACTIONS = [
+        Admin\ProductController::class => [...self::EDIT, 'recommendCode', 'categories', 'duplicate'],
+        Admin\ProductCategoryController::class => self::EDIT,
+        Admin\SalesChannelController::class => ['__invoke', 'checkConnection', 'listing'],
+        Admin\UploadController::class => ['upload', 'video'],
+        Admin\OrderController::class => ['index', 'show', 'update', 'marketplaceCustomer', 'recordPalletwaysCancellation'],
+        Admin\OrderShippingController::class => [
+            'createLabel', 'downloadLabel', 'markDpdReady', 'cancelDpdPickup', 'refreshTracking',
+            'confirmTuffnells', 'voidShipment', 'retrievePalletwaysLabels', 'managePalletwaysDraft',
         ],
-        'fulfilment' => [
-            Admin\OrderController::class => ['index', 'show', 'update', 'marketplaceCustomer', 'recordPalletwaysCancellation'],
-            Admin\OrderShippingController::class => [
-                'createLabel', 'downloadLabel', 'markDpdReady', 'cancelDpdPickup', 'refreshTracking',
-                'confirmTuffnells', 'voidShipment', 'retrievePalletwaysLabels', 'managePalletwaysDraft',
-            ],
-            Admin\MarketplaceShippingController::class => ['update', 'download'],
-        ],
-        'content' => [
-            Admin\BlogController::class => self::EDIT,
-            Admin\ServiceController::class => self::EDIT,
-            Admin\FaqController::class => self::EDIT,
-            Admin\SettingsController::class => ['heroSlides', 'storeHeroSlide', 'updateHeroSlide', 'destroyHeroSlide'],
-            Admin\UploadController::class => ['upload', 'video'],
-        ],
+        Admin\MarketplaceShippingController::class => ['update', 'download'],
+        Admin\BlogController::class => self::EDIT,
+        Admin\ServiceController::class => self::EDIT,
+        Admin\FaqController::class => self::EDIT,
+        Admin\SettingsController::class => ['heroSlides', 'storeHeroSlide', 'updateHeroSlide', 'destroyHeroSlide'],
     ];
 
     public function handle(Request $request, Closure $next): Response
@@ -54,7 +47,7 @@ final class AdminJobAccess
         $adminId = $admin instanceof AdminUser ? (int) $admin->getKey() : null;
         if (! $adminId || ! $this->allows($request, $admin->job_role)) {
             AdminAudit::record('admin.access_denied', $adminId, $context + ['status' => 403]);
-            abort(403, 'Your assigned job does not allow this action.');
+            abort(403, 'Your role does not allow this action.');
         }
 
         $response = $next($request);
@@ -64,9 +57,9 @@ final class AdminJobAccess
         return $response;
     }
 
-    private function allows(Request $request, ?string $job): bool
+    private function allows(Request $request, ?string $role): bool
     {
-        if ($job === 'manager') {
+        if ($role === AdminUser::SUPER_ADMIN) {
             return true;
         }
         $uses = $request->route()->getAction('uses');
@@ -77,7 +70,7 @@ final class AdminJobAccess
         if ($controller === Admin\AuthController::class && in_array($action, ['me', 'logout'], true)) {
             return true;
         }
-        if (! in_array($action, self::ACTIONS[$job][$controller] ?? [], true)) {
+        if ($role !== AdminUser::ADMIN || ! in_array($action, self::ADMIN_ACTIONS[$controller] ?? [], true)) {
             return false;
         }
         if ($controller === Admin\OrderController::class && $action === 'update') {

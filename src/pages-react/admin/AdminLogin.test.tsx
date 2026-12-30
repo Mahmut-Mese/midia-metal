@@ -163,7 +163,7 @@ describe('admin second factor', () => {
         fetchMock.mockResolvedValueOnce({ ...verify, password_change_required: true }).mockResolvedValueOnce(session);
         submitLogin();
         fireEvent.click(await screen.findByRole('button', { name: 'Use a recovery code' }));
-        expect(screen.getByText(/Contact your manager to verify your identity/)).toBeVisible();
+        expect(screen.getByText(/Contact a Super Admin to verify your identity/)).toBeVisible();
         enter(screen.getByLabelText('Recovery code'), 'old-recovery-code');
         const password = screen.getByLabelText('New password');
         const confirmation = screen.getByLabelText('Confirm new password');
@@ -310,6 +310,7 @@ describe('admin activation email and staff invitations', () => {
         fetchMock.mockResolvedValueOnce({ ...activation, activation_allowed: false });
         submitLogin();
         await screen.findByRole('heading', { name: 'Approval required' });
+        expect(screen.getByText(/Ask a Super Admin to assign you a role/)).toBeVisible();
         expect(screen.queryByLabelText('Activation code')).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /send activation/i })).not.toBeInTheDocument();
         expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -340,12 +341,12 @@ describe('admin activation email and staff invitations', () => {
         }), 200);
     });
 
-    it('clears an expired invitation and directs the user to a manager', async () => {
+    it('clears an expired invitation and directs the user to a Super Admin', async () => {
         openLink('invite=' + token);
         fetchMock.mockRejectedValueOnce({ status: 410 });
         renderLogin();
         fireEvent.click(screen.getByRole('button', { name: 'Accept invitation' }));
-        expect(await screen.findByRole('alert')).toHaveTextContent('Ask your manager');
+        expect(await screen.findByRole('alert')).toHaveTextContent('Ask a Super Admin');
         expect(screen.getByLabelText('Email Address')).toBeVisible();
         expect(screen.queryByRole('img')).not.toBeInTheDocument();
     });
@@ -363,7 +364,7 @@ describe('admin activation email and staff invitations', () => {
         enter(screen.getByLabelText('New password'), 'New passphrase!');
         enter(screen.getByLabelText('Confirm new password'), 'New passphrase!');
         confirmCode();
-        expect(await screen.findByRole('alert')).toHaveTextContent('Ask your manager for a new invitation.');
+        expect(await screen.findByRole('alert')).toHaveTextContent('Ask a Super Admin for a new invitation.');
         expect(screen.queryByRole('img')).not.toBeInTheDocument();
         expect(screen.queryByText(enrol.setup_key)).not.toBeInTheDocument();
     });

@@ -28,11 +28,12 @@ export const test = base.extend<{ isolateRateLimits: void }>({
 
 // Keep trace collection off for callers. A fresh disposable user prevents TOTP replay across tests.
 type Login = { email: string; password: string };
-export function freshAdmin(): Login & { secret: string };
-export function freshAdmin(mode: 'pending' | 'invited'): Login & { activationCode: string };
-export function freshAdmin(mode: 'pending' | 'invited' | 'enrolled' = 'enrolled') {
+type StaffRole = 'admin' | 'super_admin';
+export function freshAdmin(mode?: 'enrolled', role?: StaffRole): Login & { secret: string };
+export function freshAdmin(mode: 'pending' | 'invited', role?: StaffRole): Login & { activationCode: string };
+export function freshAdmin(mode: 'pending' | 'invited' | 'enrolled' = 'enrolled', role: StaffRole = 'super_admin') {
   const runtime = JSON.parse(fs.readFileSync('output/e2e/runtime.json', 'utf8'));
-  const result = execFileSync(runtime.phpPath, [...runtime.phpArgs, path.resolve('tests/support/create-admin.php'), mode], {
+  const result = execFileSync(runtime.phpPath, [...runtime.phpArgs, path.resolve('tests/support/create-admin.php'), mode, role], {
     cwd: path.resolve('backend'), windowsHide: true, stdio: 'pipe', encoding: 'utf8',
     env: {
       ...process.env, APP_ENV: 'testing', APP_DEBUG: 'false', DB_CONNECTION: 'sqlite', DB_DATABASE: runtime.database,
@@ -52,8 +53,8 @@ export function authenticatorCode(secret: string) {
   return String(value % 1000000).padStart(6, '0');
 }
 
-export async function loginAdmin(request: APIRequestContext) {
-  const { email, password, secret } = freshAdmin();
+export async function loginAdmin(request: APIRequestContext, role: StaffRole = 'super_admin') {
+  const { email, password, secret } = freshAdmin('enrolled', role);
   const url = 'http://127.0.0.1:8013/api/admin/login';
   const first = await request.post(url, { data: { email, password }, maxRedirects: 0 });
   expect(first.status()).toBe(202);
@@ -61,7 +62,7 @@ export async function loginAdmin(request: APIRequestContext) {
   expect(step).toBe('verify');
   const session = await request.post(url + '/verify', { data: { challenge, code: authenticatorCode(secret) }, maxRedirects: 0 });
   expect(session.status()).toBe(200);
-  expect((await session.json()).user.job_role).toBe('manager');
+  expect((await session.json()).user.job_role).toBe(role);
   return first;
 }
 

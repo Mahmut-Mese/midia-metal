@@ -48,8 +48,9 @@ final class AdminSecurityCheck extends Command
                 return self::FAILURE;
             }
             $active = AdminUser::whereNotNull('job_role')->get();
-            $check('Enrolled manager available', $active->contains(fn ($user) => $user->job_role === 'manager' && $user->mfa_last_step !== null));
-            $check('Assigned accounts have known jobs and current passwords', $active->isNotEmpty() && $active->every(
+            $check('Enrolled Super Admin available', $active->contains(fn ($user) => $user->job_role === AdminUser::SUPER_ADMIN
+                && ! $user->disabled_at && ! $user->invitation_pending && $user->mfa_last_step !== null));
+            $check('Assigned accounts have known roles and current passwords', $active->isNotEmpty() && $active->every(
                 fn ($user) => in_array($user->job_role, AdminUser::JOBS, true) && ! $user->needsPasswordChange()
             ));
             $check('Assigned accounts have readable encrypted authenticator keys', $active->isNotEmpty() && $active->every(

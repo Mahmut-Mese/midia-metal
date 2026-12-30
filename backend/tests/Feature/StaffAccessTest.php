@@ -6,6 +6,7 @@ use App\Mail\AdminActivationLink;
 use App\Models\AdminUser;
 use App\Models\AuditLog;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Password;
@@ -19,29 +20,55 @@ final class StaffAccessTest extends TestCase
 
     private const CONFIRM = ['current_password' => 'password', 'identity_verified' => true];
 
-    private const INVITE = ['name' => 'New Editor', 'email' => 'editor@example.test', 'job_role' => 'content'];
+    private const INVITE = ['name' => 'New Editor', 'email' => 'editor@example.test', 'job_role' => 'admin'];
 
-    private AdminUser $manager;
+    private AdminUser $superAdmin;
 
     protected function setUp(): void
     {
         parent::setUp();
         Mail::fake();
         config(['app.frontend_url' => 'https://shop.example.test']);
-        $this->manager = AdminUser::factory()->create();
-        $this->actingAs($this->manager, 'sanctum');
+        $this->superAdmin = AdminUser::factory()->create();
+        $this->actingAs($this->superAdmin, 'sanctum');
     }
 
-    public function test_staff_management_is_private_even_for_legacy_super_admins(): void
+    public function test_staff_management_requires_super_admin_access_even_with_the_legacy_flag(): void
     {
-        foreach (['content', 'catalogue', 'fulfilment', null] as $role) {
-            $this->actingAs(AdminUser::factory()->superAdmin()->create(['job_role' => $role]), 'sanctum');
-            $this->getJson(self::STAFF)->assertForbidden()->assertDontSee($this->manager->email);
+        foreach (['admin', null] as $role) {
+            $this->actingAs(AdminUser::factory()->legacySuperAdmin()->create(['job_role' => $role]), 'sanctum');
+            $this->getJson(self::STAFF)->assertForbidden()->assertDontSee($this->superAdmin->email);
             $this->postJson(self::STAFF, self::CONFIRM + self::INVITE)->assertForbidden();
-            $this->postJson(self::STAFF.'/'.$this->manager->id.'/disable', self::CONFIRM)->assertForbidden();
+            $this->postJson(self::STAFF.'/'.$this->superAdmin->id.'/assign', ['job_role' => 'admin'] + self::CONFIRM)->assertForbidden();
+            $this->postJson(self::STAFF.'/'.$this->superAdmin->id.'/disable', self::CONFIRM)->assertForbidden();
         }
         Mail::assertNothingSent();
-        $this->assertSame('manager', $this->manager->refresh()->job_role);
+        $this->assertSame('super_admin', $this->superAdmin->refresh()->job_role);
+    }
+
+    public function test_existing_manager_keeps_access_and_can_invite_another_super_admin(): void
+    {
+        DB::table('admin_users')->where('id', $this->superAdmin->id)->update(['job_role' => 'manager']);
+        $this->superAdmin->refresh();
+        $this->getJson('/api/admin/me')->assertOk()->assertJsonPath('job_role', 'super_admin');
+        $this->getJson(self::STAFF)->assertOk()->assertJsonPath('staff.0.job_role', 'super_admin');
+        $this->postJson(self::STAFF, ['job_role' => 'super_admin'] + self::CONFIRM + self::INVITE)->assertCreated();
+        $this->assertDatabaseHas('admin_users', ['email' => self::INVITE['email'], 'job_role' => 'super_admin']);
+        $this->assertDatabaseHas('admin_users', ['id' => $this->superAdmin->id, 'job_role' => 'manager']);
+        Mail::assertSentCount(1);
+    }
+
+    public function test_invites_and_role_changes_reject_retired_or_unknown_roles(): void
+    {
+        $target = AdminUser::factory()->create(['job_role' => 'admin']);
+        foreach (['manager', 'catalogue', 'fulfilment', 'content', 'owner'] as $role) {
+            $payload = ['job_role' => $role] + self::CONFIRM;
+            $this->postJson(self::STAFF, $payload + self::INVITE)->assertUnprocessable()->assertJsonValidationErrors('job_role');
+            $this->postJson(self::STAFF."/$target->id/assign", $payload)->assertUnprocessable()->assertJsonValidationErrors('job_role');
+        }
+        $this->assertSame('admin', $target->refresh()->job_role);
+        $this->assertDatabaseCount('admin_users', 2);
+        Mail::assertNothingSent();
     }
 
     public function test_invitation_has_no_known_password_and_does_not_expose_tokens_or_accept_a_supplied_password(): void
@@ -56,14 +83,14 @@ final class StaffAccessTest extends TestCase
         $this->assertNull($staff->mfa_last_step);
         Mail::assertSent(AdminActivationLink::class, fn ($mail) => $mail->hasTo($staff->email)
             && str_starts_with($mail->activationUrl, 'https://shop.example.test/admin/login#invite='));
-        $this->getJson(self::STAFF)->assertOk()->assertJsonPath('current_id', $this->manager->id)
+        $this->getJson(self::STAFF)->assertOk()->assertJsonPath('current_id', $this->superAdmin->id)
             ->assertJsonPath('staff.0.status', 'active')->assertJsonPath('staff.1.status', 'invited')
-            ->assertJsonPath('staff.1.job_role', 'content')->assertJsonPath('staff.1.activation_pending', true)
+            ->assertJsonPath('staff.1.job_role', 'admin')->assertJsonPath('staff.1.activation_pending', true)
             ->assertJsonPath('staff.1.password_change_required', true)
             ->assertJsonMissingPath('staff.1.mfa_activation_hash')->assertJsonMissingPath('staff.0.mfa_secret')
             ->assertJsonMissingPath('staff.1.password')->assertDontSee($staff->mfa_activation_hash);
         $audit = AuditLog::where('action', 'admin.staff_invited')->sole();
-        $this->assertSame($this->manager->id, $audit->admin_user_id);
+        $this->assertSame($this->superAdmin->id, $audit->admin_user_id);
         $this->assertSame($staff->id, $audit->changes['target_admin_id']);
         $this->assertStringNotContainsString($staff->email, $audit->toJson());
         $this->assertStringNotContainsString($staff->mfa_activation_hash, $audit->toJson());
@@ -74,29 +101,29 @@ final class StaffAccessTest extends TestCase
         Mail::assertSentCount(1);
     }
 
-    public function test_role_changes_require_manager_password_identity_approval_and_valid_role(): void
+    public function test_promotion_requires_super_admin_password_and_identity_approval(): void
     {
-        $target = AdminUser::factory()->create(['job_role' => 'content']);
+        $target = AdminUser::factory()->create(['job_role' => 'admin']);
         $url = self::STAFF."/$target->id/assign";
-        $this->postJson($url, ['current_password' => 'password', 'job_role' => 'manager'])
+        $this->postJson($url, ['current_password' => 'password', 'job_role' => 'super_admin'])
             ->assertUnprocessable()->assertJsonValidationErrors('identity_verified');
-        $this->postJson($url, ['current_password' => 'wrong', 'identity_verified' => true, 'job_role' => 'manager'])
+        $this->postJson($url, ['current_password' => 'wrong', 'identity_verified' => true, 'job_role' => 'super_admin'])
             ->assertUnprocessable()->assertJsonValidationErrors('current_password');
-        $this->postJson($url, ['job_role' => 'super_admin'] + self::CONFIRM)
-            ->assertUnprocessable()->assertJsonValidationErrors('job_role');
         $this->postJson(self::STAFF, self::INVITE)->assertUnprocessable();
-        $this->assertSame('content', $target->fresh()->job_role);
+        $this->assertSame('admin', $target->fresh()->job_role);
+        $this->postJson($url, ['job_role' => 'super_admin'] + self::CONFIRM)->assertOk();
+        $this->assertSame('super_admin', $target->refresh()->getRawOriginal('job_role'));
         Mail::assertNothingSent();
     }
 
-    public function test_current_manager_cannot_revoke_their_own_access_or_factor(): void
+    public function test_current_super_admin_cannot_revoke_their_own_access_or_factor(): void
     {
         foreach (['disable', 'recover', 'assign', 'activate'] as $action) {
-            $this->postJson(self::STAFF.'/'.$this->manager->id.'/'.$action, ['job_role' => 'content'] + self::CONFIRM)
+            $this->postJson(self::STAFF.'/'.$this->superAdmin->id.'/'.$action, ['job_role' => 'admin'] + self::CONFIRM)
                 ->assertUnprocessable();
         }
-        $this->assertSame('manager', $this->manager->fresh()->job_role);
-        $this->assertNotNull($this->manager->fresh()->mfa_secret);
+        $this->assertSame('super_admin', $this->superAdmin->fresh()->job_role);
+        $this->assertNotNull($this->superAdmin->fresh()->mfa_secret);
         Mail::assertNothingSent();
     }
 
@@ -140,25 +167,25 @@ final class StaffAccessTest extends TestCase
         Mail::assertNothingSent();
     }
 
-    public function test_manager_authority_and_session_are_rechecked_under_lock(): void
+    public function test_super_admin_authority_and_session_are_rechecked_under_lock(): void
     {
-        $session = $this->manager->createToken('staff', ['admin', 'mfa'])->accessToken;
-        $this->manager->withAccessToken($session);
-        $this->manager->tokens()->delete();
+        $session = $this->superAdmin->createToken('staff', ['admin', 'mfa'])->accessToken;
+        $this->superAdmin->withAccessToken($session);
+        $this->superAdmin->tokens()->delete();
         $this->postJson(self::STAFF, self::CONFIRM + self::INVITE)->assertUnauthorized();
-        AdminUser::whereKey($this->manager->id)->update(['job_role' => 'content']);
+        AdminUser::whereKey($this->superAdmin->id)->update(['job_role' => 'admin']);
         $this->postJson(self::STAFF, self::CONFIRM + self::INVITE)->assertForbidden();
         Mail::assertNothingSent();
         $this->assertDatabaseCount('admin_users', 1);
     }
 
-    public function test_unassigned_account_needs_approval_before_a_manager_can_send_activation(): void
+    public function test_unassigned_account_needs_approval_before_a_super_admin_can_send_activation(): void
     {
         $target = AdminUser::factory()->create(['job_role' => null, 'mfa_secret' => null, 'mfa_last_step' => null]);
         $url = self::STAFF."/$target->id";
         $this->getJson(self::STAFF)->assertJsonPath('staff.1.status', 'unassigned');
         $this->postJson("$url/activate", self::CONFIRM)->assertUnprocessable();
-        $this->postJson("$url/assign", ['job_role' => 'catalogue'] + self::CONFIRM)->assertOk();
+        $this->postJson("$url/assign", ['job_role' => 'admin'] + self::CONFIRM)->assertOk();
         $this->getJson(self::STAFF)->assertJsonPath('staff.1.status', 'pending');
         $this->postJson("$url/recover", self::CONFIRM)->assertUnprocessable();
         Mail::assertNothingSent();
@@ -178,8 +205,8 @@ final class StaffAccessTest extends TestCase
         $token = Password::broker('admin_users')->createToken($target);
         $url = self::STAFF."/$target->id";
         $this->postJson("$url/activate", self::CONFIRM)->assertUnprocessable();
-        $this->postJson("$url/assign", self::CONFIRM + ['job_role' => 'fulfilment'])->assertOk();
-        $this->assertSame('fulfilment', $target->refresh()->job_role);
+        $this->postJson("$url/assign", self::CONFIRM + ['job_role' => 'admin'])->assertOk();
+        $this->assertSame('admin', $target->refresh()->job_role);
         $this->assertSame($secret, $target->mfa_secret);
         $this->assertSame(['recovery'], $target->mfa_recovery_hashes);
         $this->assertNull($target->challenge_hash);
@@ -219,7 +246,7 @@ final class StaffAccessTest extends TestCase
         $this->assertFalse(Hash::check('password', $target->password));
         $this->getJson(self::STAFF)->assertJsonPath('staff.1.status', 'disabled');
         $this->postJson("$url/activate", self::CONFIRM)->assertUnprocessable();
-        $this->postJson("$url/assign", self::CONFIRM + ['job_role' => 'content'])->assertOk();
+        $this->postJson("$url/assign", self::CONFIRM + ['job_role' => 'admin'])->assertOk();
         $this->assertNull($target->refresh()->disabled_at);
         $this->assertTrue($target->invitation_pending);
         $this->postJson("$url/activate", self::CONFIRM)->assertOk();

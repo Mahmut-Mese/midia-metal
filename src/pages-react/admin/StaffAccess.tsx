@@ -6,10 +6,8 @@ import { ApiError } from "@/lib/api";
 import { getStaff, inviteStaff, updateStaff, type StaffAction, type StaffDirectory, type StaffMember } from "@/lib/adminStaff";
 
 const roles: Record<AdminJobRole, { name: string; scope: string }> = {
-    catalogue: { name: "Catalogue", scope: "Products, categories, stock and sales channels." },
-    fulfilment: { name: "Fulfilment", scope: "Orders, labels, pickups and tracking." },
-    content: { name: "Content", scope: "Blog, services, FAQs, media and hero slides." },
-    manager: { name: "Manager", scope: "Full admin access, including staff permissions and payments." },
+    admin: { name: "Admin", scope: "Manage products, sales channels, orders, shipping and site content." },
+    super_admin: { name: "Super Admin", scope: "Full admin access, including staff permissions, payments and settings." },
 };
 
 const statuses = {
@@ -136,7 +134,7 @@ function StaffEditor({ member, onClose, onSuccess }: EditorProps) {
                         )}
                         {needsRole && (
                             <div>
-                                <label className="block font-medium">Job role
+                                <label className="block font-medium">Role
                                     <select className={field} required value={role ?? ""} onChange={event => setRole(assignedRole(event.target.value))}>
                                         <option value="">Select a role</option>
                                         {Object.entries(roles).map(([key, option]) => (
@@ -156,7 +154,7 @@ function StaffEditor({ member, onClose, onSuccess }: EditorProps) {
                                 {action === "recover" ? "I verified this person’s identity and lost device report through a second trusted channel."
                                     : "I verified this person’s identity and approve this change."}
                             </label>
-                            <label className="block font-medium">Your manager password
+                            <label className="block font-medium">Your Super Admin password
                                 <input className={field} name="current_password" type="password" autoComplete="current-password" required />
                             </label>
                         </div>
@@ -264,7 +262,7 @@ export default function StaffAccess() {
                                         <p className="font-semibold text-[#10275c]">{member.name} {own && <span className="text-sm font-normal text-slate-500">(you)</span>}</p>
                                         <p className="text-sm text-slate-600">{member.email}</p>
                                     </div>
-                                    <p className="text-sm font-medium text-slate-700">{member.job_role ? roles[member.job_role].name : "Unassigned"}</p>
+                                    <p className="text-sm font-medium text-slate-700">{assignedRole(member.job_role) ? roles[member.job_role].name : "Unassigned"}</p>
                                     <div>
                                         <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${status.colour}`}>{status.label}</span>
                                         {note && <p className="mt-1 text-xs text-slate-600">{note}</p>}

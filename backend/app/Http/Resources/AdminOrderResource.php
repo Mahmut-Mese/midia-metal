@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Channels\MarketplaceShipping;
+use App\Models\AdminUser;
 use App\Models\Order;
 use App\Shipping\DpdPickupOrders;
 use App\Shipping\DpdSandboxLabels;
@@ -61,9 +62,9 @@ class AdminOrderResource extends JsonResource
         $lastEvent = last($meta['palletways_history'] ?? []);
         $cancellation = PalletwaysCancellation::forOrder($order);
 
-        $manager = $request->user()?->job_role === 'manager';
+        $superAdmin = $request->user()?->job_role === AdminUser::SUPER_ADMIN;
         $data = $order->toArray();
-        if (! $manager) {
+        if (! $superAdmin) {
             // Use the same restricted projection for lists, details and embedded carrier responses.
             $data = Arr::only($data, [
                 'id', 'order_number', 'status', 'created_at', 'payment_method', 'payment_status',
@@ -104,7 +105,7 @@ class AdminOrderResource extends JsonResource
                 default => 'draft',
             } : null,
             'can_book_palletways' => $hasPalletways && PalletwaysGateway::canBook($order),
-            'can_confirm_bank_payment' => $manager && $order->canConfirmBankPayment(),
+            'can_confirm_bank_payment' => $superAdmin && $order->canConfirmBankPayment(),
             'can_retrieve_dpd_test_labels' => DpdSandboxLabels::canRetrieve($meta),
         ], $this->pickupDetails($order, false));
     }

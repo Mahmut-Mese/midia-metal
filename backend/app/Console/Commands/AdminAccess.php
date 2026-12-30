@@ -16,7 +16,7 @@ final class AdminAccess extends Command
     protected $signature = 'admin:access
         {action : status, add, assign, email, enrol, recover or disable}
         {id? : Numeric ID of an existing admin}
-        {job? : manager, catalogue, fulfilment or content}';
+        {job? : super_admin or admin}';
 
     protected $description = 'Manage individual staff access from a trusted private terminal';
 
@@ -24,7 +24,7 @@ final class AdminAccess extends Command
     {
         $action = $this->argument('action');
         if ($action === 'status') {
-            $this->table(['ID', 'Job', 'Authenticator', 'Password'], AdminUser::orderBy('id')->get()->map(
+            $this->table(['ID', 'Role', 'Authenticator', 'Password'], AdminUser::orderBy('id')->get()->map(
                 fn (AdminUser $admin) => [
                     $admin->id, $admin->job_role ?: 'unassigned',
                     $admin->mfa_last_step !== null ? 'enrolled' : 'pending',
@@ -66,7 +66,7 @@ final class AdminAccess extends Command
 
                 return $admin->id;
             });
-            $this->info("Created admin ID $id. Assign a job before enrolment.");
+            $this->info("Created admin ID $id. Assign a role before enrolment.");
             if ($temporary === null) {
                 $this->line('The user must set a password via Forgot password before enrolment.');
             }
@@ -77,7 +77,7 @@ final class AdminAccess extends Command
         $job = $this->argument('job');
         if (! ctype_digit((string) $id) || ! in_array($action, ['assign', 'email', 'enrol', 'recover', 'disable'], true)
             || ($action === 'assign' && ! in_array($job, AdminUser::JOBS, true))) {
-            $this->error('Provide a valid action, numeric ID and, when assigning access, a valid job.');
+            $this->error('Provide a valid action, numeric ID and, when assigning access, a valid role.');
 
             return self::INVALID;
         }
@@ -107,7 +107,7 @@ final class AdminAccess extends Command
                 return self::FAILURE;
             }
             if (in_array($action, ['email', 'enrol', 'recover'], true) && ($admin->disabled_at || ! in_array($admin->job_role, AdminUser::JOBS, true))) {
-                $this->error('Assign a job first.');
+                $this->error('Assign a role first.');
 
                 return self::FAILURE;
             }
