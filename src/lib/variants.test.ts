@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   normalizeVariantOptionName,
   stripVariantLabelPrefix,
+  selectedOptionLabel,
   getVariantAttributes,
   isCombinationVariant,
   getProductVariantMode,
@@ -29,10 +30,21 @@ describe('small variant size summaries', () => {
     ['m', 'H 0.5 x W 1 x D 0.0001m'],
   ] as const)('formats public summaries in %s without changing the original variant', (unit, metric) => {
     const variant = Object.freeze({ option: 'Size', value: 'Size : H 500 x W 1000 x D 0.1mm (20" x 40" x 0.0039")', shipping_length_cm: 100, shipping_width_cm: 50, shipping_height_cm: 0.01 });
-    expect(buildVariantSizeSummary(variant, unit)).toBe(`${metric} (20" x 40" x 0.0039")`);
-    expect(formatVariantDimensionValue(variant, unit)).toBe(`Size : ${metric} (20" x 40" x 0.0039")`);
+    expect(buildVariantSizeSummary(variant, unit)).toBe(`${metric} (19.69" x 39.37" x 0.0039")`);
+    expect(formatVariantDimensionValue(variant, unit)).toBe(`Size : ${metric} (19.69" x 39.37" x 0.0039")`);
     expect(variant.value).toBe('Size : H 500 x W 1000 x D 0.1mm (20" x 40" x 0.0039")');
     expect(formatVariantDimensionValue(variant)).toBe(variant.value);
+  });
+
+  it('converts existing divider labels without changing the key used by orders or links', () => {
+    const value = 'Size : H 30 x W 2500 x D 0.9mm (1" x 100" x 0.0354")';
+    const row = { value, shipping_length_cm: 250, shipping_width_cm: 3, shipping_height_cm: 0.09 };
+    const corrected = 'Size : H 30 x W 2500 x D 0.9mm (1.18" x 98.43" x 0.0354")';
+    expect(formatVariantDimensionValue(row, 'mm')).toBe(corrected);
+    expect(formatVariantDimensionValue({ ...row, value: corrected }, 'mm')).toBe(corrected);
+    expect(selectedOptionLabel("Size", row)).toBe(corrected.slice(7));
+    expect(selectedOptionLabel("Size", { value: "Made to measure" })).toBe("Made to measure");
+    expect(row.value).toBe(value);
   });
 
   it('does not reinterpret custom, incomplete or mismatched size labels', () => {
@@ -49,9 +61,9 @@ describe('small variant size summaries', () => {
       .toBe('H 0.2 x W 0.1 x D 9.9mm (0.0079" x 0.0039" x 0.3898")');
   });
 
-  it('preserves existing size summaries', () => {
+  it('uses exact inch conversions for combination summaries', () => {
     expect(buildVariantSizeSummary({ shipping_length_cm: 100, shipping_width_cm: 50, shipping_height_cm: 20 }))
-      .toBe('H 500 x W 1000 x D 200mm (20" x 40" x 8")');
+      .toBe('H 500 x W 1000 x D 200mm (19.69" x 39.37" x 7.87")');
   });
 });
 

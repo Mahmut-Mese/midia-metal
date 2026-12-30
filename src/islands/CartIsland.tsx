@@ -35,7 +35,7 @@ import { useCartCoupon } from '@/hooks/use-cart-coupon';
 import CartCouponNotice from '@/components/CartCouponNotice';
 
 import { CheckoutSteps, EmptyCart } from '@/components/CheckoutSteps';
-import { stripVariantLabelPrefix } from '@/lib/variants';
+import { selectedOptionLabel } from '@/lib/variants';
 
 function CartIsland() {
   const availability = useCartAvailability();
@@ -90,7 +90,7 @@ function CartIsland() {
                   {item.selected_variants &&
                     Object.entries(item.selected_variants).map(([opt, v]: [string, any]) => (
                       <p key={opt} className="text-[10px] text-orange mt-0.5 font-bold uppercase tracking-tight">
-                        {opt}: {stripVariantLabelPrefix(v.value, opt)}
+                        {opt}: {selectedOptionLabel(opt, v)}
                       </p>
                     ))}
                   <p className="text-xs text-muted-foreground mt-1">
@@ -160,7 +160,7 @@ function CartIsland() {
                   {item.selected_variants &&
                     Object.entries(item.selected_variants).map(([opt, v]: [string, any]) => (
                       <span key={opt} className="text-xs text-orange font-bold uppercase tracking-tight mt-1 block [overflow-wrap:anywhere]">
-                        {opt}: {stripVariantLabelPrefix(v.value, opt)}
+                        {opt}: {selectedOptionLabel(opt, v)}
                       </span>
                     ))}
                 </div>

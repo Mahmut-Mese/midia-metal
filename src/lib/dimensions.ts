@@ -34,11 +34,11 @@ export function dimensionInputLimits(unit: DimensionUnit) {
     };
 }
 
-// Keep established size labels stable; newly supported sub-centimetre sizes
-// need decimal millimetres and inches instead of rounding down to zero.
+// Keep the full metric precision until the last step. Thin sheets need more
+// decimal places so even the smallest supported thickness stays nonzero.
 export function sizeLabelMeasurements(valueCm: number) {
-    const millimetres = valueCm < 1 ? Number((valueCm * 10).toFixed(1)) : Math.round(valueCm * 10);
-    const inches = valueCm < 1 ? Number((valueCm / 2.54).toFixed(4)) : Math.round(millimetres / 25);
+    const millimetres = cleanDecimal(valueCm * 10);
+    const inches = Number((valueCm / 2.54).toFixed(valueCm < 1 ? 4 : 2));
     return { millimetres, inches };
 }
 

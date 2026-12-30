@@ -1,4 +1,4 @@
-import { buildVariantSizeSummary, formatVariantDimensionValue, findMatchingCombinationVariant, getProductVariantMode, getVariantAttributes, getVariantOptionNames, resolveSelectedVariantRecord } from "@/lib/variants";
+import { buildVariantSizeSummary, formatVariantDimensionValue, selectedOptionLabel, findMatchingCombinationVariant, getProductVariantMode, getVariantAttributes, getVariantOptionNames, resolveSelectedVariantRecord } from "@/lib/variants";
 import type { DimensionUnit } from "@/lib/dimensions";
 import type { QuantityPriceTier } from "@/types/product";
 
@@ -7,7 +7,7 @@ export const PRICE_ON_REQUEST_LABEL = "Contact us for price";
 export const getProductQuoteUrl = (product: { name: string; id?: number | string }, selectedVariants?: Record<string, any> | null): string => {
   const options = Object.entries(selectedVariants || {})
     .filter(([, selection]) => selection?.value)
-    .map(([option, selection]) => `${option}: ${selection.value}`)
+    .map(([option, selection]) => `${option}: ${selectedOptionLabel(option, selection)}`)
     .join(", ");
   const params = new URLSearchParams({ product: product.name });
   if (product.id !== undefined) params.set("product_id", String(product.id));

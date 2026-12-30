@@ -91,6 +91,16 @@ const twitterHandle = (() => {
     <!-- DNS Prefetch for backend API (images served from /storage) -->
     <link rel="dns-prefetch" href={siteUrl} />
 
+    <!-- Fall back to the original upload if an image transform fails before hydration. -->
+    <script is:inline>
+      document.addEventListener('error', (event) => {
+        const image = event.target;
+        if (image instanceof HTMLImageElement && image.srcset.startsWith('/_image?')) {
+          image.removeAttribute('srcset');
+        }
+      }, true);
+    </script>
+
     <!-- Open Graph -->
     <meta property="og:type" content={ogType} />
     <meta property="og:locale" content="en_GB" />
@@ -143,7 +153,7 @@ const twitterHandle = (() => {
 
     <!-- Structured Data -->
     {structuredData.map((data) => (
-      <script is:inline type="application/ld+json" set:html={JSON.stringify(data).replace(/</g, '\\u003c')} />
+      <script is:inline type="application/ld+json" data-product={('@type' in data && data['@type'] === 'Product') || undefined} set:html={JSON.stringify(data).replace(/</g, '\\u003c')} />
     ))}
   </head>
   <body class="bg-background text-foreground font-sans">

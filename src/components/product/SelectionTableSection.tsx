@@ -1,4 +1,4 @@
-import { type Dispatch, type FormEvent, type SetStateAction, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { useStore } from "@nanostores/react";
 import { ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
@@ -10,6 +10,7 @@ import { formatMoneyValue, resolveSelectedVariantUnitPrice } from "@/lib/pricing
 import {
   buildSelectedVariantsFromCombination,
   getVariantAttributes,
+  resolveSelectedVariantRecord,
   type SelectedVariantMap,
 } from "@/lib/variants";
 import {
@@ -31,7 +32,7 @@ type Props = {
   product: any;
   variantOptions: string[];
   selectedVariants: Record<string, any>;
-  setSelectedVariants: Dispatch<SetStateAction<Record<string, any>>>;
+  onSelectionChange: (selection: SelectedVariantMap) => void;
   selectionTableConfig: SelectionTableConfig;
   combinationColumns: VariantTableColumn[];
   embedded?: boolean;
@@ -75,7 +76,7 @@ export default function SelectionTableSection({
   product,
   variantOptions,
   selectedVariants,
-  setSelectedVariants,
+  onSelectionChange,
   selectionTableConfig,
   combinationColumns,
   embedded = false,
@@ -89,13 +90,17 @@ export default function SelectionTableSection({
 
   const tabOption = selectionTableConfig.tab_option;
   const tabs = getSelectionTableTabValues(selectionTableConfig, product?.variants || []);
-  const tabKey = tabs.join("||");
   const isTabAttributeSource = Boolean(tabOption) && !isSelectionTableCustomKey(tabOption);
   const tabSourceLabel = isTabAttributeSource
     ? formatVariantOptionLabel(tabOption)
     : combinationColumns.find((column) => column.key === tabOption)?.label || "Category";
-  const safeActiveTab = tabs.includes(activeTab)
-    ? activeTab
+  const selectedRow = resolveSelectedVariantRecord(product, selectedVariants);
+  const linkedTab = isTabAttributeSource
+    ? selectedVariants[tabOption]?.value
+    : selectedRow && getSelectionTableVariantValue(selectedRow, tabOption);
+  const preferredTab = linkedTab || activeTab;
+  const safeActiveTab = tabs.includes(preferredTab)
+    ? preferredTab
     : selectionTableConfig.default_tab && tabs.includes(selectionTableConfig.default_tab)
       ? selectionTableConfig.default_tab
       : tabs[0] || "";
@@ -204,48 +209,17 @@ export default function SelectionTableSection({
   useEffect(() => {
     setQuoteForm(createQuoteFormState(customer, product?.name || ""));
     setRowQuantities({});
-  }, [customer, product?.id]);
+  }, [customer, product?.id, product?.name]);
 
-  useEffect(() => {
-    setActiveTab((prev) => {
-      if (tabs.includes(prev)) {
-        return prev;
-      }
-
-      if (selectionTableConfig.default_tab && tabs.includes(selectionTableConfig.default_tab)) {
-        return selectionTableConfig.default_tab;
-      }
-
-      return tabs[0] || "";
-    });
-  }, [product?.id, tabKey, selectionTableConfig.default_tab]);
-
-  useEffect(() => {
-    if (!tabOption || !safeActiveTab) {
-      return;
-    }
-
-    setSelectedVariants((prev) => {
-      if (isQuoteTab || !isTabAttributeSource) {
-        return {};
-      }
-
-      const currentTabValue = String(prev?.[tabOption]?.value ?? "").trim();
-      if (currentTabValue === safeActiveTab && Object.keys(prev || {}).length > 1) {
-        return prev;
-      }
-
-      return {
-        [tabOption]: {
-          option: tabOption,
-          value: safeActiveTab,
-        },
-      };
-    });
-  }, [isQuoteTab, isTabAttributeSource, safeActiveTab, setSelectedVariants, tabOption]);
+  const changeTab = (tab: string) => {
+    if (tab === safeActiveTab) return;
+    setActiveTab(tab);
+    const quote = getSelectionTableTabConfig(selectionTableConfig, tab).mode === "quote";
+    onSelectionChange(isTabAttributeSource && !quote ? { [tabOption]: { option: tabOption, value: tab } } : {});
+  };
 
   const handleRowSelect = (variant: Record<string, any>) => {
-    setSelectedVariants(buildSelectedVariantsFromCombination(variant, variantOptions));
+    onSelectionChange(buildSelectedVariantsFromCombination(variant, variantOptions));
   };
 
   const updateRowQuantity = (rowKey: string, value: string, availableStock: number | null) => {
@@ -278,7 +252,7 @@ export default function SelectionTableSection({
       return;
     }
 
-    setSelectedVariants(variantSelection);
+    onSelectionChange(variantSelection);
     const added = addToCart(
       {
         ...product,
@@ -373,7 +347,7 @@ export default function SelectionTableSection({
               <button
                 key={tabValue}
                 type="button"
-                onClick={() => setActiveTab(tabValue)}
+                onClick={() => changeTab(tabValue)}
                 className={`${tabButtonClass} border text-left font-semibold tracking-[-0.02em] transition-all ${
                   isActive
                     ? "border-primary bg-primary text-white shadow-[0_14px_34px_rgba(16,39,92,0.16)]"

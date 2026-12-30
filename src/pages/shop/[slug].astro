@@ -8,15 +8,16 @@ export const prerender = false;
  *
  * SEO: Product JSON-LD for rich snippets + breadcrumbs.
  */
+import { catalogueSrcSets } from '@/lib/catalogue-images';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import ProductDetailIsland from '@/islands/ProductDetailIsland';
+import { publicProductDescription } from '@/lib/public-html';
 import { getApiBase } from '@/lib/api-base';
 import { fetchPublicJson, fetchPublicRecord, PublicApiError } from '@/lib/public-api';
-import { initialProductSelection, selectedOffer, selectedProductUrl } from '@/lib/product-discovery';
+import { initialProductSelection, productIdentifiers, productOfferDetails } from '@/lib/product-discovery';
 import { fetchSettings } from '@/lib/settings';
 import { normalizeMediaUrl } from '@/lib/media';
 import { productSearchMetadata, buildBreadcrumbJsonLd, buildProductJsonLd } from '@/lib/seo';
-import { resolveSelectedVariantUnitPrice } from '@/lib/pricing';
 
 const siteUrl = import.meta.env.SITE;
 const API = `${getApiBase()}/v1`;
@@ -33,7 +34,7 @@ const [productResult, relatedResult, settingsResult] = await Promise.allSettled(
   fetchSettings(),
 ]);
 if (productResult.status === 'fulfilled') {
-  product = productResult.value;
+  product = { ...productResult.value, description: publicProductDescription(productResult.value.description) };
 } else if (!(productResult.reason instanceof PublicApiError && productResult.reason.status === 404)) {
   productUnavailable = true;
   console.error('[shop/slug] Product data is temporarily unavailable.');
@@ -68,32 +69,21 @@ const visibleReviews = (product?.reviews || [])
     datePublished: row.created_at,
   }))
   .filter((review: { rating: number }) => Number.isInteger(review.rating) && review.rating >= 1 && review.rating <= 5);
-const offer = selectedOffer(product || {}, selection);
-// Bulk prices use the same resolver as the basket, so markup and checkout always agree.
-const quantityPrices = offer.price === null ? [] : (Array.isArray(product?.quantity_price_tiers) ? product.quantity_price_tiers : [])
-  .map((tier: { min_quantity: number; max_quantity: number | null }) => ({
-    minQuantity: Number(tier.min_quantity),
-    maxQuantity: tier.max_quantity === null ? null : Number(tier.max_quantity),
-    price: resolveSelectedVariantUnitPrice(product.price, selection, product, Number(tier.min_quantity)),
-  }))
-  .filter((tier: { price: number | null }) => tier.price !== null);
+const offer = productOfferDetails(product || {}, selection, productUrl);
 const absoluteMedia = (value: unknown) => new URL(normalizeMediaUrl(value), siteUrl).href;
 const photoUrls = [product?.image, ...(Array.isArray(product?.gallery) ? product.gallery : [])]
   .filter((value): value is string => typeof value === 'string' && !!value.trim());
+const imageSets = await catalogueSrcSets([...photoUrls, ...related.map(item => item.image)]);
 const productImages = photoUrls.map(absoluteMedia);
 const productJsonLd = buildProductJsonLd({
   name: productName,
   description: facts['Specification review'] ? pageDescription : rawDescription || pageDescription,
   image: productImages[0],
   images: productImages,
-  quantityPrices,
   reviews: visibleReviews,
-  sku: facts['Merchant SKU'] || undefined,
-  mpn: facts.MPN || undefined,
-  brand: facts.Manufacturer || facts.Brand || undefined,
+  ...productIdentifiers(facts),
   sellerName: siteName,
   url: productUrl,
-  offerUrl: selectedProductUrl(productUrl, selection),
   ...offer,
 });
 
@@ -132,6 +122,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
       initialProduct={product}
       selectionQuery={Astro.url.search}
       initialRelated={related}
+      imageSets={imageSets}
       client:load
     />}
   </div>

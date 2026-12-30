@@ -26,12 +26,11 @@ describe('product measurement units', () => {
         expect(dimensionInputLimits('m')).toEqual({ min: 0.0001, max: 9.9999, step: 0.0001 });
     });
 
-    it('keeps small size labels nonzero without changing established centimetre-sized labels', () => {
-        expect(sizeLabelMeasurements(0.01)).toEqual({ millimetres: 0.1, inches: 0.0039 });
-        expect(sizeLabelMeasurements(0.99)).toEqual({ millimetres: 9.9, inches: 0.3898 });
-        for (const value of [1, 1.15, 49.5, 100, 999.99]) {
-            expect(sizeLabelMeasurements(value)).toEqual({ millimetres: Math.round(value * 10), inches: Math.round(Math.round(value * 10) / 25) });
-        }
+    it.each([
+        [0.01, 0.1, 0.0039], [0.09, 0.9, 0.0354], [0.99, 9.9, 0.3898],
+        [1.15, 11.5, 0.45], [2.54, 25.4, 1], [3, 30, 1.18], [250, 2500, 98.43],
+    ])('converts %s cm without rounding the metric input first', (cm, millimetres, inches) => {
+        expect(sizeLabelMeasurements(cm)).toEqual({ millimetres, inches });
     });
 
     it('preserves unit metadata through column changes and cloning without adding it to legacy configs', () => {

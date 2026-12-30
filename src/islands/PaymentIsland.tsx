@@ -24,7 +24,7 @@ import CartAvailabilityNotice from '@/components/CartAvailabilityNotice';
 import { useCartCoupon } from '@/hooks/use-cart-coupon';
 import CartCouponNotice from '@/components/CartCouponNotice';
 import { CheckoutSteps, EmptyCart } from '@/components/CheckoutSteps';
-import { stripVariantLabelPrefix } from '@/lib/variants';
+import { selectedOptionLabel } from '@/lib/variants';
 import withErrorBoundary from "@/lib/withErrorBoundary";
 
 const CardPayment = lazy(() => import("@/components/CardPayment"));
@@ -522,7 +522,7 @@ function PaymentIsland() {
                     {item.name} x {item.qty}
                     {item.selected_variants && Object.entries(item.selected_variants).map(([opt, v]: [string, any]) => (
                       <div key={opt} className="text-[10px] text-orange font-bold uppercase tracking-tight mt-1">
-                        {opt}: {stripVariantLabelPrefix(v.value, opt)}
+                        {opt}: {selectedOptionLabel(opt, v)}
                       </div>
                     ))}
                   </div>

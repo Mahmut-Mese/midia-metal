@@ -69,6 +69,11 @@ class ProductPdf
         $xpath = new DOMXPath($document);
         $hasSpecifications = false;
 
+        // Imported editorial heading, not a product feature.
+        foreach (iterator_to_array($xpath->query('//p[normalize-space(.)="Description section 1 Text" and not(.//img)]')) as $placeholder) {
+            $placeholder->parentNode->removeChild($placeholder);
+        }
+
         foreach (iterator_to_array($xpath->query('//*[@class]')) as $element) {
             $classes = preg_split('/\s+/', $element->getAttribute('class'));
             if (in_array('product-spec-slot', $classes, true)) {
@@ -173,7 +178,41 @@ class ProductPdf
         return $html;
     }
 
-    private function variants(Product $product): array
+    /**
+     * Existing order keys include the old rounded inches. As on the website,
+     * only reformat a generated key that matches all three stored dimensions.
+     */
+    private function generatedSize(array $variant, string $unit): ?string
+    {
+        if (($variant['option'] ?? null) !== 'Size' || isset($variant['attributes'])) {
+            return null;
+        }
+
+        $cm = array_map(fn ($axis) => (float) ($variant['shipping_'.$axis.'_cm'] ?? 0), ['width', 'length', 'height']);
+        if (min($cm) <= 0) {
+            return null;
+        }
+
+        $mm = array_map(fn ($n) => round($n * 10, 1), $cm);
+        $inches = array_map(fn ($n) => round($n / 2.54, $n < 1 ? 4 : 2), $cm);
+        $oldMm = array_map(fn ($n) => $n < 10 ? $n : round($n), $mm);
+        $oldInches = array_map(fn ($n) => $n < 10 ? round($n / 25.4, 4) : round($n / 25), $oldMm);
+        $label = fn ($metric, $imperial, $suffix) => sprintf('H %s x W %s x D %s%s (%s" x %s" x %s")',
+            ...[...$metric, $suffix, ...$imperial]);
+
+        $key = $variant['value'] ?? '';
+        if ($key !== 'Size : '.$label($oldMm, $oldInches, 'mm') && $key !== 'Size : '.$label($mm, $inches, 'mm')) {
+            return null;
+        }
+
+        return match ($unit) {
+            'cm' => $label($cm, $inches, 'cm'),
+            'm' => $label(array_map(fn ($n) => $n / 100, $cm), $inches, 'm'),
+            default => $label($mm, $inches, 'mm'),
+        };
+    }
+
+    public function variants(Product $product): array
     {
         $columnConfig = $product->variant_table_columns ?? [];
         $columns = [];
@@ -187,7 +226,8 @@ class ProductPdf
 
         $rows = [];
         foreach (($product->variants ?? []) as $variant) {
-            $attributes = $variant['attributes'] ?? [($variant['option'] ?? '') => ($variant['value'] ?? '')];
+            $label = $this->generatedSize($variant, $columnConfig['dimension_unit'] ?? 'mm');
+            $attributes = $variant['attributes'] ?? [($variant['option'] ?? '') => ($label ?? $variant['value'] ?? '')];
             $details = [];
             foreach ($attributes as $key => $value) {
                 if (is_scalar($value) && trim((string) $key) !== '' && trim((string) $value) !== '') {

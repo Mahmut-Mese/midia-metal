@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import compression from 'compression';
 
 export const QA_ORIGIN = 'https://test.midiametal.com';
+const googleCrawler = /\b(?:Googlebot|GoogleOther|Storebot-Google|Google-InspectionTool|AdsBot-Google)\b/i;
 
 export function validateRuntimeEnvironment(env) {
   if (env.BUILD_TEST_MODE && env.BUILD_TEST_MODE !== 'false') {
@@ -61,6 +62,13 @@ export function createQaHandler(astroHandler, identity) {
         return;
       }
       json(req, res, 200, { status: 'ok', service: 'frontend', ...identity });
+      return;
+    }
+    // QA only. Serve the crawler rules, but no storefront content to Google.
+    // All other clients still receive noindex, including unidentified bots.
+    if (pathname !== '/robots.txt' && googleCrawler.test(req.headers['user-agent'] || '')) {
+      res.writeHead(403, { 'Cache-Control': 'no-store', Vary: 'User-Agent' });
+      res.end();
       return;
     }
     compress(req, res, () => {

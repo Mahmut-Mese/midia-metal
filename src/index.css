@@ -2,6 +2,12 @@
 @tailwind components;
 @tailwind utilities;
 
+@media (max-width: 767px) {
+  html:has([data-cookie-banner]) {
+    scroll-padding-bottom: calc(40svh + 1rem);
+  }
+}
+
 @layer base {
   :root {
     --background: 0 0% 100%;

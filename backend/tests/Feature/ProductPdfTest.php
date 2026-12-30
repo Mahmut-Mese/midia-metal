@@ -82,6 +82,28 @@ class ProductPdfTest extends TestCase
         $this->assertStringContainsString('Güç', $html);
     }
 
+    public function test_only_generated_sizes_are_converted_in_the_pdf_and_order_keys_are_preserved(): void
+    {
+        $row = ['option' => 'Size', 'value' => 'Size : H 30 x W 2500 x D 0.9mm (1" x 100" x 0.0354")',
+            'shipping_width_cm' => 3, 'shipping_length_cm' => 250, 'shipping_height_cm' => 0.09];
+        $product = new Product(['variants' => [$row, [...$row, 'value' => 'Nominal 100"'],
+            [...$row, 'attributes' => ['Size' => 'Custom 30mm']]]]);
+        $pdf = new ProductPdf;
+        $this->assertSame(['Size: H 30 x W 2500 x D 0.9mm (1.18" x 98.43" x 0.0354")',
+            'Size: Nominal 100"', 'Size: Custom 30mm'], $pdf->variants($product));
+        $product->variant_table_columns = ['dimension_unit' => 'm'];
+        $this->assertSame('Size: H 0.03 x W 2.5 x D 0.0009m (1.18" x 98.43" x 0.0354")', $pdf->variants($product)[0]);
+        $this->assertSame($row['value'], $product->variants[0]['value']);
+    }
+
+    public function test_import_prompt_is_omitted_without_dropping_the_description(): void
+    {
+        $product = new Product(['description' => '<div><p><strong>Description section 1 Text</strong></p><h3>Extractor fan</h3></div>']);
+        $html = (new ProductPdf)->description($product, new ProductPdfMedia);
+        $this->assertStringNotContainsString('Description section 1 Text', $html);
+        $this->assertStringContainsString('Extractor fan', $html);
+    }
+
     public function test_current_site_origin_survives_proxy_and_changes_on_each_download(): void
     {
         config(['app.frontend_url' => 'https://store.example', 'cors.allowed_origins' => ['https://store.example', 'https://preview.example:8443']]);

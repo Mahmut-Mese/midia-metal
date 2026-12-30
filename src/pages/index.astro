@@ -14,9 +14,10 @@ import RelatedPages from '@/components/RelatedPages.astro';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { resolveServiceSlug } from '@/lib/service-destination';
 import { fetchPublicJson } from '@/lib/public-api';
+import { catalogueSrcSets } from '@/lib/catalogue-images';
 import HeroCarousel from '@/islands/HeroCarousel';
 import { getApiBase } from '@/lib/api-base';
-import { buildBusinessJsonLdFromSettings, buildBreadcrumbJsonLd, stripHtml, truncateText } from '@/lib/seo';
+import { buildBusinessJsonLdFromSettings, stripHtml, truncateText } from '@/lib/seo';
 import { normalizeMediaUrl } from '@/lib/media';
 import { getStandardizedDisplayPrice, getStandardizedDisplayTitle, shouldShowOldPrice } from '@/lib/pricing';
 import { fetchSettings, getPageTitle, getPageDescription } from '@/lib/settings';
@@ -56,6 +57,13 @@ const weldingServiceSlug = resolveServiceSlug(t("home_welding_service_slug", "cu
 const weldingServicePath = weldingServiceSlug ? `/services/${encodeURIComponent(weldingServiceSlug)}` : '/services';
 const kitchenSystemsCtaLabel = t("home_learn_more_label", "Browse Products");
 
+const imageSets = await catalogueSrcSets([
+  ...categories.map(category => category.image),
+  ...trendingItems.map(item => item.image),
+  weldingPrimaryImage, weldingSecondaryImage,
+]);
+const cardSizes = '(min-width: 1280px) 340px, (min-width: 768px) 25vw, 48vw';
+
 const title = getPageTitle(settings, 'meta_title', "Midia Metal | Commercial Kitchen Equipment & Welding");
 const description = getPageDescription(settings, 'meta_description', "Commercial kitchen equipment, stainless steel fabrication, ventilation systems and canopy installation. Our factory is in London.");
 const image = settings.site_logo || '/logo.png';
@@ -72,10 +80,6 @@ const websiteJsonLd = {
   url: `${siteUrl}/`,
   description: truncateText(stripHtml(description)),
 };
-
-const breadcrumbJsonLd = buildBreadcrumbJsonLd([
-  { name: 'Home', url: `${siteUrl}/` },
-]);
 ---
 
 <BaseLayout
@@ -84,7 +88,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
   description={description}
   image={image}
   canonicalPath="/"
-  structuredData={[organizationJsonLd, websiteJsonLd, breadcrumbJsonLd]}
+  structuredData={[organizationJsonLd, websiteJsonLd]}
 >
   <div class="min-h-screen bg-[#f2f3f5]">
     <!-- Hero Carousel (React island — needs auto-slide timer) -->
@@ -194,6 +198,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
         <div class="relative overflow-hidden bg-[#e8edf1] min-h-[320px] md:min-h-[440px]">
           <img
             src={weldingPrimaryImage}
+            srcset={imageSets[weldingPrimaryImage]} sizes="(min-width: 768px) 50vw, 100vw"
             alt={t("home_welding_image_alt", "Metal welding and fabrication work")}
             width="1200" height="800"
             loading="eager" decoding="async"
@@ -205,6 +210,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
             <div class="hidden md:block w-[188px] h-[144px] overflow-hidden border border-white/30 shadow-[0_12px_30px_rgba(16,39,92,0.16)]">
               <img
                 src={weldingSecondaryImage}
+                srcset={imageSets[weldingSecondaryImage]} sizes="188px"
                 alt={t("home_welding_secondary_image_alt", "Workshop fabrication")}
                 width="188" height="144"
                 loading="lazy" decoding="async"
@@ -241,7 +247,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
             href={`/shop/category/${cat.slug}`}
             class="relative block overflow-hidden group"
           >
-            <img src={normalizeMediaUrl(cat.image)} alt={cat.name} width="400" height="300" loading="lazy" decoding="async" class="w-full h-[124px] sm:h-[150px] md:h-[260px] object-cover transition-transform duration-500 group-hover:scale-105" />
+            <img src={normalizeMediaUrl(cat.image)} srcset={imageSets[normalizeMediaUrl(cat.image)]} sizes={cardSizes} alt="" width="400" height="300" loading="lazy" decoding="async" class="w-full h-[124px] sm:h-[150px] md:h-[260px] object-cover transition-transform duration-500 group-hover:scale-105" />
             <div class="absolute inset-0 bg-gradient-to-t from-black/45 via-black/10 to-transparent flex items-end p-3 md:p-5">
               <p class="text-white text-[13px] sm:text-[16px] md:text-[22px] leading-tight font-semibold">{cat.name}</p>
             </div>
@@ -263,7 +269,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
                   {item.badge}
                 </span>
               )}
-              <img src={normalizeMediaUrl(item.image)} alt={item.image_alt || item.name} width="400" height="400" loading="lazy" decoding="async" class="w-full aspect-square object-cover" />
+              <img src={normalizeMediaUrl(item.image)} srcset={imageSets[normalizeMediaUrl(item.image)]} sizes={cardSizes} alt={item.image_alt || ''} width="400" height="400" loading="lazy" decoding="async" class="w-full aspect-square object-cover" />
             </div>
             <h3 class="font-sans text-[16px] md:text-[20px] leading-tight md:leading-7 font-semibold text-orange">{getStandardizedDisplayTitle(item)}</h3>
             <div class="flex items-center gap-2 mt-1 flex-wrap">
@@ -303,7 +309,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
             </a>
           </div>
           <div class="w-[32%] h-full flex-shrink-0 hidden md:block">
-            <img src={t("home_comfort_image", "/images/products/prep-table.webp")} alt="Our products" width="400" height="300" loading="lazy" decoding="async" class="w-full h-full object-cover" />
+            <img src={t("home_comfort_image", "/images/products/prep-table.webp")} alt="" width="400" height="300" loading="lazy" decoding="async" class="w-full h-full object-cover" />
           </div>
         </div>
       </div>

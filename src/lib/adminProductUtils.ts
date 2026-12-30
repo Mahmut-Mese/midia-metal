@@ -4,7 +4,8 @@
 // ---------------------------------------------------------------------------
 
 import type { VariantTableSection, VariantTableColumn, VariantTableColumns, VariantSuggestion } from "@/types/product";
-import { getDimensionUnit, sizeLabelMeasurements } from "@/lib/dimensions";
+import { getDimensionUnit } from "@/lib/dimensions";
+import { buildVariantSizeSummary } from "@/lib/variants";
 
 // -- Variant field normalization ---------------------------------------------
 
@@ -54,11 +55,10 @@ export const buildVariantValueFromDimensions = (
         return "";
     }
 
-    const { millimetres: widthMm, inches: widthInches } = sizeLabelMeasurements(length);
-    const { millimetres: heightMm, inches: heightInches } = sizeLabelMeasurements(width);
-    const { millimetres: depthMm, inches: depthInches } = sizeLabelMeasurements(height);
-
-    return `Size : H ${heightMm} x W ${widthMm} x D ${depthMm}mm (${heightInches}" x ${widthInches}" x ${depthInches}")`;
+    const summary = buildVariantSizeSummary({
+        shipping_length_cm: length, shipping_width_cm: width, shipping_height_cm: height,
+    });
+    return summary ? `Size : ${summary}` : "";
 };
 
 // -- Price formatting --------------------------------------------------------
@@ -156,6 +156,8 @@ export const getVariantModeForProduct = (product: any): "legacy" | "combination"
 };
 
 // -- Variant mapping (admin ↔ storage) ---------------------------------------
+// Size values are also link and order keys. The editor generates them when a
+// size is added or its dimensions change. Opening or saving must preserve them.
 
 export const mapVariantsToProductPrice = (variants: any[] = [], productPrice: string) =>
     variants
@@ -163,12 +165,7 @@ export const mapVariantsToProductPrice = (variants: any[] = [], productPrice: st
         .map((variant) => ({
             ...variant,
             option: String(variant.option).trim(),
-            value: buildVariantValueFromDimensions(
-                variant.option,
-                variant.shipping_length_cm,
-                variant.shipping_width_cm,
-                variant.shipping_height_cm,
-            ) || String(variant.value).trim(),
+            value: String(variant.value).trim(),
             price: String(variant.option ?? "").toLowerCase() === "size"
                 ? normalizeVariantPrice(variant.price, productPrice)
                 : (variant.price || null),
@@ -190,12 +187,7 @@ export const mapVariantsForStorage = (variants: any[] = [], productPrice: string
             return {
                 ...variant,
                 option: String(variant.option).trim(),
-                value: buildVariantValueFromDimensions(
-                    variant.option,
-                    variant.shipping_length_cm,
-                    variant.shipping_width_cm,
-                    variant.shipping_height_cm,
-                ) || String(variant.value).trim(),
+                value: String(variant.value).trim(),
                 price: isSize
                     ? formatPriceForStorage(variant.price, productPrice)
                     : (variant.price || null),

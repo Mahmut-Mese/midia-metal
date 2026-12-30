@@ -68,6 +68,26 @@ test('misrouted PHP, API and media requests fail closed without invoking Astro',
   }
 });
 
+test('QA refuses Google search crawlers without serving storefront content', async () => {
+  for (const agent of ['Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+    'Googlebot-Image/1.0', 'Storebot-Google/1.0', 'GoogleOther', 'Google-InspectionTool/1.0']) {
+    const headers = { 'User-Agent': agent };
+    for (const path of ['/', '/shop/item?option.Size=Large', '/sitemap-index.xml', '/sitemap-content.xml', '/llms.txt']) {
+      const count = handled.length;
+      const response = await send(path, { headers });
+      assert.equal(response.status, 403);
+      assert.equal(response.body.length, 0);
+      assert.equal(response.headers['x-robots-tag'], 'noindex, nofollow');
+      assert.equal(response.headers['cache-control'], 'no-store');
+      assert.equal(handled.length, count);
+    }
+    assert.equal((await send('/robots.txt', { headers })).status, 200);
+  }
+  const tester = await send('/shop/item', { headers: { 'User-Agent': 'Mozilla/5.0 Chrome/130.0' } });
+  assert.equal(tester.status, 200);
+  assert.equal(tester.headers['x-robots-tag'], 'noindex, nofollow');
+});
+
 test('ordinary routes reach Astro while errors return no private diagnostics', async () => {
   for (const path of ['/shop', '/api-example', '/sanctum-info', '/storage-guide']) {
     const response = await send(path);

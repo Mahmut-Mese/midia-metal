@@ -1,0 +1,17 @@
+# QA only. The frontend returns noindex headers and refuses Google search bots.
+# Leave page responses visible to other search engines so they can read noindex.
+User-agent: *
+Disallow: /api/
+Disallow: /sanctum/
+Disallow: /storage/
+Disallow: /_qa/
+Disallow: /admin/
+Disallow: /cart
+Disallow: /checkout
+Disallow: /payment
+Disallow: /thank-you
+Disallow: /account
+Disallow: /login
+Disallow: /register
+Disallow: /forgot-password
+Disallow: /reset-password

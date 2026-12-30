@@ -247,10 +247,11 @@ describe('product measurement units', () => {
     expect(saved.variant_table_columns.dimension_unit).toBe('m');
     expect(saved.variants).toHaveLength(2);
     expect(saved.variants[0]).toMatchObject({ shipping_length_cm: 100, shipping_width_cm: 50, shipping_height_cm: 20, stock: 7, custom_fields: { part_number: 'KEEP-100' } });
+    if (mode === 'legacy') expect(saved.variants[0].value).toBe(sizeValue);
     expect(saved.variants[1]).toMatchObject({ shipping_length_cm: 125, shipping_width_cm: 50, shipping_height_cm: 20, stock: 3 });
     expect(Number(String(saved.variants[1].price).replace('£', ''))).toBe(31.5);
     if (mode === 'combination') expect(saved.variants[1].attributes).toEqual({ Finish: 'Polished' });
-    else expect(saved.variants[1].value).toBe('Size : H 500 x W 1250 x D 200mm (20" x 50" x 8")');
+    else expect(saved.variants[1].value).toBe('Size : H 500 x W 1250 x D 200mm (19.69" x 49.21" x 7.87")');
   });
 
   it('persists the saved unit on reopen and keeps it isolated from other products and cancelled drafts', async () => {

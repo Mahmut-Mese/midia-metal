@@ -1,5 +1,6 @@
-import { preparePublicHtml } from "@/lib/public-html";
-import { initialProductSelection, selectedProductUrl } from "@/lib/product-discovery";
+import { preparePublicHtml, publicProductDescription } from "@/lib/public-html";
+import { initialProductSelection, productOfferDetails, selectedProductUrl } from "@/lib/product-discovery";
+import { buildProductJsonLd } from "@/lib/seo";
 import {
   Heart,
   ShoppingCart,
@@ -33,7 +34,7 @@ import Breadcrumb from "@/components/Breadcrumb";
 import SelectionTableSection from "@/components/product/SelectionTableSection";
 import { formatMoneyValue, resolveQuantityUnitPrice, resolveSelectedVariantUnitPrice, getStandardizedDisplayPrice, getStandardizedDisplayTitle, shouldShowOldPrice, PRICE_ON_REQUEST_LABEL, getProductQuoteUrl } from "@/lib/pricing";
 import { clampQuantityToStock, getAvailableStock, MAX_ORDER_QUANTITY } from "@/lib/stock";
-import { DIMENSION_FIELD_LABELS, fromCentimetres, getDimensionUnit } from "@/lib/dimensions";
+import { DIMENSION_FIELD_LABELS, fromCentimetres, getDimensionUnit, sizeLabelMeasurements } from "@/lib/dimensions";
 import {
   buildVariantSizeSummary,
   formatVariantDimensionValue,
@@ -79,10 +80,6 @@ const formatNumber = (value: number): string => {
   const rounded = Math.round(value * 100) / 100;
   return Number.isInteger(rounded) ? String(rounded) : String(rounded);
 };
-
-const cmToInches = (value: number): string => value < 1
-  ? String(Number((value / 2.54).toFixed(4)))
-  : formatNumber(value / 2.54);
 
 const formatSpecValue = (value: unknown): string => String(value ?? "").trim();
 const formatVariantOptionLabel = (value: unknown): string => String(value ?? "").trim().replace(/([a-z])([A-Z0-9])/g, "$1 $2");
@@ -196,7 +193,7 @@ const normalizeVariantTableColumns = (value: unknown): VariantTableColumns => {
   };
 };
 
-function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuery = "" }: { id: string; initialProduct?: any; initialRelated?: any[]; selectionQuery?: string }) {
+function ProductDetailIsland({ id, initialProduct, initialRelated, imageSets = {}, selectionQuery = "" }: { id: string; initialProduct?: any; initialRelated?: any[]; imageSets?: Record<string, string>; selectionQuery?: string }) {
   const wishlist = useStore($wishlist);
   const customer = useStore($customer);
   
@@ -228,7 +225,7 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
 
   const allImages: string[] = product ? [product.image, ...(product.gallery || [])].filter(Boolean) : [];
   const imageAlt = (index: number) => product?.image_alt_texts?.[allImages[index]]
-    || (index === 0 ? product?.name : `${product?.name} - image ${index + 1}`);
+    || (index === 0 ? product?.image_alt || product?.name : `${product?.name} - image ${index + 1}`);
   const variantMode = getProductVariantMode(product);
   const isCombinationMode = variantMode === "combination";
   const dimensionUnit = getDimensionUnit(product?.variant_table_columns?.dimension_unit);
@@ -303,6 +300,8 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
     ? selectedCombinationVariant
     : selectedSizeVariant ?? selectedGeneralVariants[0] ?? resolvedSelectedVariant ?? null;
   const hasCompleteSelection = isCompleteVariantSelection(product, selectedVariants);
+  const query = new URLSearchParams(isHydrated ? window.location.search : selectionQuery);
+  const missingLinkedOption = variantOptions.some(option => !selectedVariants[option] && query.has("option." + option));
   const availableStock = product ? getAvailableStock({ ...product, selected_variants: selectedVariants }) : null;
   const selectedUnitPrice = product ? resolveSelectedVariantUnitPrice(product.price, selectedVariants, product, qty) : null;
   const displayedUnitPrice = selectedUnitPrice ?? product?.price;
@@ -329,7 +328,7 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
   const shareOrigin = isHydrated ? window.location.origin : import.meta.env.SITE || 'https://midiametal.com';
   const shareUrl = selectedProductUrl(new URL(`/shop/${encodeURIComponent(product?.slug || id)}`, shareOrigin).href, selectedVariants);
   const shareText = encodeURIComponent(`${product?.name || "Product"} | Midia Metal`);
-  const description = useMemo(() => preparePublicHtml((product?.description || "").trim()), [product?.description]);
+  const description = useMemo(() => preparePublicHtml(publicProductDescription(product?.description)), [product?.description]);
   const descriptionHasHtml = /<\/?[a-z][\s\S]*>/i.test(description);
   const descriptionHasTable = /<table[\s>]/i.test(description);
   const hasEditorial = hasProductEditorial(description);
@@ -337,7 +336,8 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
   const formatVariantColumnValue = (columnKey: string, variant: Record<string, any> | null): string => {
     if (!variant && !product) return "";
 
-    const allowProductShippingFallback = variantOptions.length === 0;
+    // Product-level shipping defaults describe a parcel. Only variants can
+    // supply the physical values configured in the public size table.
 
     switch (columnKey) {
       case "price":
@@ -349,36 +349,20 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
           : String(stockValue);
       }
       case "shipping_weight_kg": {
-        const weight = Number(
-          variant?.shipping_weight_kg
-          ?? (allowProductShippingFallback ? product?.shipping_weight_kg : null)
-          ?? 0,
-        );
+        const weight = Number(variant?.shipping_weight_kg ?? 0);
         return weight > 0 ? `${formatNumber(weight)} kg` : "";
       }
       case "shipping_length_cm": {
-        const length = Number(
-          variant?.shipping_length_cm
-          ?? (allowProductShippingFallback ? product?.shipping_length_cm : null)
-          ?? 0,
-        );
-        return length > 0 ? `${fromCentimetres(length, dimensionUnit)} ${dimensionUnit} (${cmToInches(length)} in)` : "";
+        const length = Number(variant?.shipping_length_cm ?? 0);
+        return length > 0 ? `${fromCentimetres(length, dimensionUnit)} ${dimensionUnit} (${sizeLabelMeasurements(length).inches} in)` : "";
       }
       case "shipping_width_cm": {
-        const width = Number(
-          variant?.shipping_width_cm
-          ?? (allowProductShippingFallback ? product?.shipping_width_cm : null)
-          ?? 0,
-        );
-        return width > 0 ? `${fromCentimetres(width, dimensionUnit)} ${dimensionUnit} (${cmToInches(width)} in)` : "";
+        const width = Number(variant?.shipping_width_cm ?? 0);
+        return width > 0 ? `${fromCentimetres(width, dimensionUnit)} ${dimensionUnit} (${sizeLabelMeasurements(width).inches} in)` : "";
       }
       case "shipping_height_cm": {
-        const height = Number(
-          variant?.shipping_height_cm
-          ?? (allowProductShippingFallback ? product?.shipping_height_cm : null)
-          ?? 0,
-        );
-        return height > 0 ? `${fromCentimetres(height, dimensionUnit)} ${dimensionUnit} (${cmToInches(height)} in)` : "";
+        const height = Number(variant?.shipping_height_cm ?? 0);
+        return height > 0 ? `${fromCentimetres(height, dimensionUnit)} ${dimensionUnit} (${sizeLabelMeasurements(height).inches} in)` : "";
       }
       case "option":
         return formatSpecValue(variant?.option);
@@ -645,69 +629,116 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
     toast.success("Added to basket!");
   };
 
-  const handleVariantSelectionChange = (option: string, nextValue: string) => {
-    setSelectedVariants((prev) => {
-      if (!product || !isCombinationMode) {
-        const updated = { ...prev };
-        if (!nextValue) {
-          delete updated[option];
-          return updated;
-        }
-
-        const selectedVariant = product?.variants?.find(
-          (variant: any) => variant.option === option && variant.value === nextValue,
-        );
-
-        if (selectedVariant) {
-          updated[option] = selectedVariant;
-        }
-
-        return updated;
-      }
-
-      const updated: Record<string, any> = {
-        ...prev,
-        [option]: { option, value: nextValue },
-      };
-
+  const nextSelection = (option: string, nextValue: string) => {
+    const prev = selectedVariants;
+    if (!product || !isCombinationMode) {
+      const updated = { ...prev };
       if (!nextValue) {
         delete updated[option];
-      }
-
-      const changedOptionIndex = variantOptions.indexOf(option);
-      if (changedOptionIndex === -1) {
         return updated;
       }
 
-      variantOptions.slice(changedOptionIndex + 1).forEach((optionName, relativeIndex) => {
-        const optionIndex = changedOptionIndex + 1 + relativeIndex;
-        const scopedSelections = Object.fromEntries(
-          variantOptions
-            .slice(0, optionIndex)
-            .flatMap((scopedOptionName) => {
-              const scopedValue = String(updated?.[scopedOptionName]?.value ?? "").trim();
-              return scopedValue ? [[scopedOptionName, { option: scopedOptionName, value: scopedValue }]] : [];
-            }),
-        );
+      const selectedVariant = product?.variants?.find(
+        (variant: any) => variant.option === option && variant.value === nextValue,
+      );
 
-        const availableValues = getVariantOptionValues(product, optionName, scopedSelections);
-        const currentValue = String(updated[optionName]?.value ?? "").trim();
-
-        if (currentValue && availableValues.includes(currentValue)) {
-          return;
-        }
-
-        if (availableValues.length === 1) {
-          updated[optionName] = { option: optionName, value: availableValues[0] };
-          return;
-        }
-
-        delete updated[optionName];
-      });
+      if (selectedVariant) {
+        updated[option] = selectedVariant;
+      }
 
       return updated;
+    }
+
+    const updated: Record<string, any> = {
+      ...prev,
+      [option]: { option, value: nextValue },
+    };
+
+    if (!nextValue) {
+      delete updated[option];
+    }
+
+    const changedOptionIndex = variantOptions.indexOf(option);
+    if (changedOptionIndex === -1) {
+      return updated;
+    }
+
+    variantOptions.slice(changedOptionIndex + 1).forEach((optionName, relativeIndex) => {
+      const optionIndex = changedOptionIndex + 1 + relativeIndex;
+      const scopedSelections = Object.fromEntries(
+        variantOptions
+          .slice(0, optionIndex)
+          .flatMap((scopedOptionName) => {
+            const scopedValue = String(updated?.[scopedOptionName]?.value ?? "").trim();
+            return scopedValue ? [[scopedOptionName, { option: scopedOptionName, value: scopedValue }]] : [];
+          }),
+      );
+
+      const availableValues = getVariantOptionValues(product, optionName, scopedSelections);
+      const currentValue = String(updated[optionName]?.value ?? "").trim();
+
+      if (currentValue && availableValues.includes(currentValue)) {
+        return;
+      }
+
+      if (availableValues.length === 1) {
+        updated[optionName] = { option: optionName, value: availableValues[0] };
+        return;
+      }
+
+      delete updated[optionName];
     });
+
+    return updated;
   };
+
+  const chooseVariants = (selection: Record<string, any>) => {
+    const href = selectedProductUrl(window.location.href, selection);
+    if (href !== window.location.href) {
+      window.history.pushState(window.history.state, "", href);
+    }
+    setSelectedVariants(selection);
+  };
+
+  useEffect(() => {
+    if (!product) return undefined;
+    const path = window.location.pathname;
+    const restore = () => {
+      if (window.location.pathname === path) {
+        setSelectedVariants(initialProductSelection(product, window.location.search));
+      }
+    };
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [product]);
+
+  // Keep the canonical page URL stable. Only the offer refers to the chosen option.
+  useEffect(() => {
+    const script = document.head.querySelector<HTMLScriptElement>('script[data-product][type="application/ld+json"]');
+    if (!script?.textContent || !product) return;
+    const data = JSON.parse(script.textContent);
+    if (new URL(data.url).pathname !== window.location.pathname) return;
+    const offer = productOfferDetails(product, selectedVariants, data.url);
+    data.offers = buildProductJsonLd({
+      name: product.name, url: data.url, sellerName: document.querySelector<HTMLMetaElement>('meta[property="og:site_name"]')?.content,
+      ...offer,
+    }).offers;
+    script.textContent = JSON.stringify(data).replace(/</g, '\\u003c');
+    for (const [field, value] of [["amount", data.offers?.price], ["currency", data.offers?.priceCurrency]]) {
+      const property = "product:price:" + field;
+      const meta = document.head.querySelector<HTMLMetaElement>('meta[property="' + property + '"]');
+      if (!value) {
+        meta?.remove();
+      } else if (meta) {
+        meta.content = value;
+      } else {
+        const tag = document.createElement("meta");
+        tag.setAttribute("property", property);
+        tag.content = value;
+        document.head.append(tag);
+      }
+    }
+  }, [product, selectedVariants]);
 
   if (loading && !product) {
     return (
@@ -739,7 +770,9 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
         <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,45fr)_minmax(0,55fr)] gap-10 xl:gap-12 items-start">
           <div className="flex flex-col gap-4 max-w-[550px]">
             <div className="relative group border border-[#e1e5eb] p-8 flex items-center justify-center" style={{ backgroundColor: PRODUCT_IMAGE_BACKGROUND }}>
-              <ProductImage background={PRODUCT_IMAGE_BACKGROUND} src={allImages[mainImageIndex]} alt={imageAlt(mainImageIndex)} className="w-full aspect-square" />
+              <ProductImage background={PRODUCT_IMAGE_BACKGROUND} src={allImages[mainImageIndex]}
+                srcSet={imageSets[normalizeMediaUrl(allImages[mainImageIndex])]} sizes="(min-width: 1280px) 560px, (min-width: 1024px) 45vw, 90vw"
+                alt={imageAlt(mainImageIndex)} className="w-full aspect-square" />
               <button
                 aria-label="Enlarge product image"
                 onClick={() => {
@@ -762,7 +795,8 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
                     className={`border-2 transition-colors overflow-hidden ${idx === mainImageIndex ? 'border-orange' : 'border-[#e1e5eb] hover:border-[#cad4e4]'}`}
                     style={{ backgroundColor: PRODUCT_IMAGE_BACKGROUND }}
                   >
-                    <ProductImage background={PRODUCT_IMAGE_BACKGROUND} src={img} alt={imageAlt(idx)} className="w-full aspect-square" />
+                    <ProductImage background={PRODUCT_IMAGE_BACKGROUND} src={img} srcSet={imageSets[normalizeMediaUrl(img)]}
+                      sizes="(min-width: 1024px) 112px, 21vw" loading="lazy" alt={imageAlt(idx)} className="w-full aspect-square" />
                   </button>
                 ))}
               </div>
@@ -796,14 +830,14 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
 
             <div className="flex items-baseline gap-3 mt-3 mb-3">
               <p className="text-orange text-[28px] md:text-[34px] leading-none font-medium">
-                {product.price_on_request ? PRICE_ON_REQUEST_LABEL : formatMoneyValue(displayedTotalPrice)}
+                {product.price_on_request ? PRICE_ON_REQUEST_LABEL : missingLinkedOption ? "Select an available option" : formatMoneyValue(displayedTotalPrice)}
               </p>
-              {!product.price_on_request && qty > 1 && (
+              {!missingLinkedOption && !product.price_on_request && qty > 1 && (
                 <p className="text-[#6e7a92] text-[13px] md:text-[15px] font-medium">
                   {formatMoneyValue(displayedUnitPrice)} each
                 </p>
               )}
-              {!product.price_on_request && shouldShowOldPrice(product.old_price, displayedUnitPrice) && (
+              {!missingLinkedOption && !product.price_on_request && shouldShowOldPrice(product.old_price, displayedUnitPrice) && (
                 <p className="text-[#9aa6bc] text-[20px] md:text-[24px] line-through font-normal">
                   {product.old_price}
                 </p>
@@ -929,39 +963,41 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
                   ))}
               </>
 
+              {missingLinkedOption && (
+                <p role="status" className="my-3 text-sm text-primary">
+                  The linked option is unavailable. <a className="underline" href={`/shop/\${encodeURIComponent(product.slug || id)}`}>View current options</a>
+                </p>
+              )}
               {/* Variants Selection */}
               {!isSelectionTableMode && hasSelectableVariantChoices && product.variants && product.variants.length > 0 && (
                 variantGroups.filter(({ variants }) => variants.length > 1).map(({ option, label, variants }) => {
-                  const selectedValue = selectedVariants[option]?.value || variants[0]?.value || "";
-                  const singleValueText = stripVariantLabelPrefix(displayedVariantValue(option, selectedValue), label);
-                  const hasSingleValue = variants.length === 1;
+                  const selectedValue = selectedVariants[option]?.value;
+                  const display = selectedValue && stripVariantLabelPrefix(displayedVariantValue(option, selectedValue), label);
 
                   return (
                     <div key={option} className="mt-5 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
                       <label htmlFor={`variant-${encodeURIComponent(option)}`} className="font-semibold text-primary text-[13px] md:text-[14px] capitalize shrink-0 sm:w-[120px]">
                         {label}:
                       </label>
-                      <div className="relative flex-1 md:max-w-[420px]">
-                        {hasSingleValue ? (
-                          <p className="text-[13px] md:text-[14px] font-medium text-primary">{singleValueText}</p>
-                        ) : (
-                          <>
-                            <select
-                              id={`variant-${encodeURIComponent(option)}`}
-                              value={selectedVariants[option]?.value || ""}
-                              onChange={(e) => handleVariantSelectionChange(option, e.target.value)}
-                              className="w-full h-12 appearance-none border border-[#d1dbe8] bg-[#f8fafc] px-4 pr-10 text-[13px] md:text-[14px] font-medium text-primary outline-none transition-all hover:border-[#b4c4d4] focus:border-orange focus:bg-white focus:ring-1 focus:ring-orange cursor-pointer"
-                            >
-                              <option value="">Select {label}</option>
-                              {variants.map((variant: any, idx: number) => (
-                                <option key={idx} value={variant.value}>
-                                  {displayedVariantValue(option, variant.value)}
-                                </option>
-                              ))}
-                            </select>
-                            <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8a95ac] pointer-events-none" />
-                          </>
-                        )}
+                      <div className="relative min-w-0 flex-1 md:max-w-[420px] border border-[#d1dbe8] bg-[#f8fafc] hover:border-[#b4c4d4] focus-within:ring-2 focus-within:ring-orange">
+                        {/* Native picker for touch and keyboard, wrapped label for long measurements. */}
+                        <span aria-hidden="true" className="flex items-center min-h-12 px-4 pr-10 py-2 text-[13px] md:text-[14px] font-medium text-primary [overflow-wrap:anywhere]">
+                          {display || 'Select ' + label}
+                        </span>
+                        <select
+                          id={`variant-${encodeURIComponent(option)}`}
+                          value={selectedVariants[option]?.value || ""}
+                          onChange={(e) => chooseVariants(nextSelection(option, e.target.value))}
+                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                        >
+                          <option value="">Select {label}</option>
+                          {variants.map((variant) => (
+                            <option key={variant.value} value={variant.value}>
+                              {displayedVariantValue(option, variant.value)}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown aria-hidden="true" className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#58657f] pointer-events-none" />
                       </div>
                     </div>
                   );
@@ -973,7 +1009,7 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
                   product={product}
                   variantOptions={variantOptions}
                   selectedVariants={selectedVariants}
-                  setSelectedVariants={setSelectedVariants}
+                  onSelectionChange={chooseVariants}
                   selectionTableConfig={selectionTableConfig}
                   combinationColumns={variantTableColumns.combination}
                   embedded
@@ -1198,7 +1234,8 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, selectionQuer
               className="group"
             >
               <div className="mb-5 border border-[#d5deea]" style={{ backgroundColor: PRODUCT_IMAGE_BACKGROUND }}>
-                      <ProductImage background={PRODUCT_IMAGE_BACKGROUND} src={p.image} alt={p.image_alt || p.name} className="w-full aspect-[1.02]" imageClassName="transition-transform duration-300 group-hover:scale-[1.02]" />
+                      <ProductImage background={PRODUCT_IMAGE_BACKGROUND} src={p.image} srcSet={imageSets[normalizeMediaUrl(p.image)]}
+                        sizes="(min-width: 1280px) 420px, (min-width: 768px) 32vw, 92vw" loading="lazy" alt={p.image_alt || ""} className="w-full aspect-[1.02]" imageClassName="transition-transform duration-300 group-hover:scale-[1.02]" />
               </div>
               <h3 className="font-sans text-[18px] md:text-[20px] leading-tight font-semibold text-orange">
                 {getStandardizedDisplayTitle(p)}

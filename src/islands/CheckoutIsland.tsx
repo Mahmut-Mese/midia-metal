@@ -25,7 +25,7 @@ import { useCartCoupon } from '@/hooks/use-cart-coupon';
 import CartCouponNotice from '@/components/CartCouponNotice';
 
 import { CheckoutSteps, EmptyCart } from '@/components/CheckoutSteps';
-import { stripVariantLabelPrefix } from '@/lib/variants';
+import { selectedOptionLabel } from '@/lib/variants';
 
 type ShippingOption = {
   quote_token: string;
@@ -605,7 +605,7 @@ function CheckoutIsland() {
                         {item.name} x {item.qty}
                         {item.selected_variants && Object.entries(item.selected_variants).map(([opt, v]: [string, any]) => (
                           <div key={opt} className="text-[10px] text-orange font-bold uppercase tracking-tight mt-1">
-                            {opt}: {stripVariantLabelPrefix(v.value, opt)}
+                            {opt}: {selectedOptionLabel(opt, v)}
                           </div>
                         ))}
                       </div>

@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { copyFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
@@ -30,9 +30,7 @@ export default defineConfig({
           injectScript('head-inline', 'console.log("[Midia Metal QA] Mobile test loaded");');
         },
         'astro:build:done': async ({ dir }) => {
-          const file = new URL('robots.txt', dir);
-          const rules = await readFile(file, 'utf8');
-          await writeFile(file, rules.replace(/^Sitemap: .+$/m, `Sitemap: ${qaOrigin}/sitemap-index.xml`));
+          await copyFile(new URL('./robots.txt', import.meta.url), new URL('robots.txt', dir));
         },
         'astro:route:setup': ({ route }) => {
           // Public layouts read settings, even on otherwise static pages. Only the

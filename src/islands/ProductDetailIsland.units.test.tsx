@@ -23,10 +23,10 @@ const rawSize = 'Size : H 500 x W 1000 x D 200mm (20" x 40" x 8")';
 const rawSecondSize = 'Size : H 1000 x W 2000 x D 400mm (40" x 80" x 16")';
 const sizeVariant = { option: 'Size', value: rawSize, price: 25, stock: 7, ...dimensions };
 const unitCases = [
-  { savedUnit: undefined, unit: 'cm', values: ['100', '50', '20'], summary: 'H 50 x W 100 x D 20cm (20" x 40" x 8")' },
-  { savedUnit: 'cm', unit: 'cm', values: ['100', '50', '20'], summary: 'H 50 x W 100 x D 20cm (20" x 40" x 8")' },
-  { savedUnit: 'mm', unit: 'mm', values: ['1000', '500', '200'], summary: 'H 500 x W 1000 x D 200mm (20" x 40" x 8")' },
-  { savedUnit: 'm', unit: 'm', values: ['1', '0.5', '0.2'], summary: 'H 0.5 x W 1 x D 0.2m (20" x 40" x 8")' },
+  { savedUnit: undefined, unit: 'cm', values: ['100', '50', '20'], summary: 'H 50 x W 100 x D 20cm (19.69" x 39.37" x 7.87")' },
+  { savedUnit: 'cm', unit: 'cm', values: ['100', '50', '20'], summary: 'H 50 x W 100 x D 20cm (19.69" x 39.37" x 7.87")' },
+  { savedUnit: 'mm', unit: 'mm', values: ['1000', '500', '200'], summary: 'H 500 x W 1000 x D 200mm (19.69" x 39.37" x 7.87")' },
+  { savedUnit: 'm', unit: 'm', values: ['1', '0.5', '0.2'], summary: 'H 0.5 x W 1 x D 0.2m (19.69" x 39.37" x 7.87")' },
 ];
 
 beforeEach(() => {
@@ -36,6 +36,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, "", "/");
   logoutCustomer();
   $cart.set([]);
   vi.restoreAllMocks();
@@ -105,12 +106,12 @@ describe('product dimension display units', () => {
     await renderProduct(fixture);
 
     const select = screen.getByRole('combobox', { name: 'Size:' });
-    expect(within(select).getByRole('option', { name: 'Size : H 0.5 x W 1 x D 0.2m (20" x 40" x 8")' })).toHaveValue(rawSize);
-    expect(within(select).getByRole('option', { name: 'Size : H 1 x W 2 x D 0.4m (40" x 80" x 16")' })).toHaveValue(rawSecondSize);
+    expect(within(select).getByRole('option', { name: 'Size : H 0.5 x W 1 x D 0.2m (19.69" x 39.37" x 7.87")' })).toHaveValue(rawSize);
+    expect(within(select).getByRole('option', { name: 'Size : H 1 x W 2 x D 0.4m (39.37" x 78.74" x 15.75")' })).toHaveValue(rawSecondSize);
     fireEvent.change(select, { target: { value: rawSecondSize } });
     expect(select).toHaveValue(rawSecondSize);
     expectSpecification('Length (m)', '2 m (78.74 in)');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Size : H 1 x W 2 x D 0.4m (40" x 80" x 16")');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Size : H 1 x W 2 x D 0.4m (39.37" x 78.74" x 15.75")');
     fireEvent.click(screen.getByRole('button', { name: 'Add to basket' }));
     await act(async () => {});
 
@@ -172,4 +173,16 @@ describe('product dimension display units', () => {
     await act(async () => {});
     expect($cart.get()[0].selected_variants?.Size.value).toBe(literal);
   });
+});
+
+it('keeps the parcel fallback out of public product specifications', async () => {
+  await renderProduct({
+    ...product, variant_mode: 'combination', specifications: { 'Fan weight': '52 kg' },
+    shipping_weight_kg: 2, shipping_length_cm: 30, shipping_width_cm: 20, shipping_height_cm: 10,
+    variants: [{ attributes: {}, shipping_class: 'freight', shipping_weight_kg: null }],
+  });
+  expectSpecification('Fan weight', '52 kg');
+  const specs = screen.getByRole('complementary', { name: 'Product specifications' });
+  expect(specs).not.toHaveTextContent('Weight (kg)');
+  expect(specs).not.toHaveTextContent('30 cm');
 });

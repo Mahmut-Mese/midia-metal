@@ -35,3 +35,14 @@ export function preparePublicHtml(html: string): string {
   }
   return changed ? serialize(fragment) : html;
 }
+
+/** Discard standalone import headings, without rewriting legitimate copy. */
+export function publicServiceExcerpt(value?: string | null) {
+  return (value ?? '').replace(/^\s*3\. Excerpt[ \t]*(?:\r?\n|$)/i, '').trim();
+}
+
+export function publicProductDescription(value?: string | null) {
+  return (value ?? '').replace(
+    /<p>\s*(?:<strong>\s*)?Description section 1 Text\s*(?:<\/strong>\s*)?<\/p>/gi, '',
+  ).trim();
+}

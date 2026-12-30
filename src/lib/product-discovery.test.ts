@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { initialProductSelection, selectedOffer, selectedProductUrl } from "./product-discovery";
+import { initialProductSelection, productIdentifiers, selectedOffer, selectedProductUrl } from "./product-discovery";
 import { buildBlogPostingJsonLd, buildProductJsonLd, publicByline } from "./seo";
 import { resolveServiceSlug } from "./service-destination";
-import { preparePublicHtml } from "./public-html";
+import { preparePublicHtml, publicProductDescription, publicServiceExcerpt } from "./public-html";
 
 const url = "https://midiametal.com/shop/fixture";
 
@@ -35,7 +35,11 @@ describe("storefront search facts", () => {
     const selection = initialProductSelection(item, "?option.Size=Large");
     expect(selectedProductUrl(url, selection)).toBe(url + "?option.Size=Large");
     expect(selectedOffer(item, selection)).toEqual({ price: 45, availability: "https://schema.org/InStock" });
-    expect(initialProductSelection(item, "?option.Size=absent").Size.value).toBe("Small");
+    const missing = initialProductSelection(item, "?option.Size=absent");
+    expect(missing.Size).toBeUndefined();
+    expect(selectedOffer(item, missing)).toEqual({ price: null });
+    expect(selectedProductUrl(url + "?option.Size=old&ref=post&option.Finish=old#spec", selection))
+      .toBe(url + "?ref=post&option.Size=Large#spec");
   });
 
   it("withholds incomplete or quote-only offers and distinguishes unknown from zero stock", () => {
@@ -69,4 +73,24 @@ describe("storefront search facts", () => {
     expect(html).toContain('src="https://cdn.example.com/photo.jpg"');
     expect(preparePublicHtml(html)).toBe(html);
   });
+});
+
+it("only publishes explicit identifiers, including leading zeros", () => {
+  const facts = { "Merchant SKU": " 00048 ", MPN: "05513", Manufacturer: "Helios" };
+  expect(productIdentifiers(facts)).toEqual({ sku: "00048", mpn: "05513", brand: "Helios" });
+  expect(productIdentifiers({ id: 48, "Merchant SKU": "  ", MPN: null, Brand: "" }))
+    .toEqual({ sku: undefined, mpn: undefined, brand: undefined });
+  const quote = buildProductJsonLd({
+    url, name: "Extract fan", ...productIdentifiers(facts), ...selectedOffer({ price: "0", price_on_request: true }, {}),
+  });
+  expect(quote.mpn).toBe("05513");
+  expect(quote.offers).toBeUndefined();
+});
+
+it("removes isolated import prompts and leaves useful sentences in place", () => {
+  expect(publicServiceExcerpt("3. Excerpt\r\nSpecialist coating")).toBe("Specialist coating");
+  expect(publicServiceExcerpt("3. Excerpt from the manual")).toBe("3. Excerpt from the manual");
+  const markup = '<div class="layout-copy"><p><strong>Description section 1 Text</strong></p><h3>Extractor fan</h3></div>';
+  expect(publicProductDescription(markup)).toBe('<div class="layout-copy"><h3>Extractor fan</h3></div>');
+  expect(publicProductDescription("<p>Description section 1 Text appears here.</p>")).toContain("appears here.");
 });

@@ -1,3 +1,4 @@
+import { publicServiceExcerpt } from '@/lib/public-html';
 import type { APIRoute } from 'astro';
 import { getApiBase } from '@/lib/api-base';
 import { fetchPublicList, fetchPublicPage } from '@/lib/public-api';
@@ -70,7 +71,7 @@ export const GET: APIRoute = async ({ site }) => {
       '',
       `> ${summary}`,
       '',
-      ...section('Services', services.map(row => link(row.title, `/services/${segment(row)}`, row.excerpt))),
+      ...section('Services', services.map(row => link(row.title, `/services/${segment(row)}`, publicServiceExcerpt(row.excerpt)))),
       ...section('Shop categories', categories.filter(row => row.slug).map(row => link(row.name, `/shop/category/${segment(row)}`, row.description))),
       ...section('Products', products.map(row => link(row.name, `/shop/${segment(row)}`, row.category?.name))),
       ...section('Guides', posts.map(row => link(row.title, `/blog/${segment(row)}`, row.excerpt))),

@@ -26,7 +26,7 @@ beforeEach(() => {
     if (url.endsWith('/can-review')) return eligibilityReply();
     if (url.endsWith('/reviews') && options?.method === 'POST') return submitReply();
     if (url.endsWith('/sanctum/csrf-cookie')) return reply({});
-    if (url.endsWith('/related')) return reply([]);
+    if (url.endsWith('/related') || url.endsWith('/v1/settings')) return reply([]);
     if (url.includes('/v1/products/')) return reply(product);
     throw new Error(`Unexpected request: ${url}`);
   });
@@ -180,4 +180,80 @@ describe('review form with the shared page session', () => {
     expect(screen.getByRole('link', { name: 'logged in' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Submit Review' })).not.toBeInTheDocument();
   });
+});
+
+it('keeps the address, share link, structured offer and basket on the selected size', async () => {
+  const path = '/shop/' + product.slug;
+  const url = window.location.origin + path;
+  const large = '350 × 350 × 195 mm';
+  const fixture = { ...product, price: '£75.00', variants: [
+    { option: 'Size', value: '200 mm', price: 75, stock: 5 },
+    { option: 'Size', value: large, price: 105, stock: 3 },
+  ] };
+  const ld = document.createElement('script');
+  ld.type = 'application/ld+json';
+  ld.dataset.product = 'true';
+  ld.textContent = JSON.stringify({ '@type': 'Product', name: product.name, url });
+  document.head.append(ld);
+  window.history.replaceState({ index: 3 }, '', path + '?utm_source=email#sizes');
+  const push = vi.spyOn(window.history, 'pushState');
+  try {
+    render(<ProductDetailIsland id={fixture.slug} initialProduct={fixture} />);
+    const select = await screen.findByRole('combobox', { name: 'Size:' });
+    expect(push).not.toHaveBeenCalled();
+    fireEvent.change(select, { target: { value: large } });
+    const selected = new URL(window.location.href);
+    expect(selected.searchParams.get('option.Size')).toBe(large);
+    expect(selected.searchParams.get('utm_source')).toBe('email');
+    expect(selected.hash).toBe('#sizes');
+    expect(window.history.state.index).toBe(3);
+    const share = new URL(screen.getByRole('link', { name: 'Share on Facebook' }).getAttribute('href')!);
+    const offerUrl = new URL(share.searchParams.get('u')!);
+    expect(offerUrl.searchParams.get('option.Size')).toBe(large);
+    expect(offerUrl.searchParams.has('utm_source')).toBe(false);
+    expect(JSON.parse(ld.textContent!)).toMatchObject({ url, offers: { url: offerUrl.href, price: '105.00' } });
+    expect(document.head.querySelector('meta[property="product:price:amount"]')).toHaveAttribute('content', '105.00');
+    window.history.replaceState({}, '', path);
+    fireEvent.popState(window);
+    expect(select).toHaveValue('200 mm');
+    expect(JSON.parse(ld.textContent!).offers.price).toBe('75.00');
+    window.history.replaceState({}, '', selected);
+    fireEvent.popState(window);
+    expect(select).toHaveValue(large);
+    expect(push).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Add to basket' }));
+    expect($cart.get()[0]).toMatchObject({ price: '£105.00', selected_variants: { Size: { value: large } } });
+  } finally {
+    window.history.replaceState(null, '', '/');
+    ld.remove();
+    document.head.querySelectorAll('meta[property^="product:price:"]').forEach(tag => tag.remove());
+  }
+});
+
+it('opens the linked table tab and restores its row when navigating back', async () => {
+  const path = '/shop/' + product.slug;
+  const query = '?option.Finish=Brushed&option.Size=Large';
+  const fixture = {
+    ...product, variant_mode: 'combination', variant_options: ['Finish', 'Size'],
+    frontend_variant_layout: 'selection_table', selection_table_config: { tab_option: 'Finish', default_tab: 'Polished' },
+    variants: [
+      { attributes: { Finish: 'Polished', Size: 'Small' }, price: 12, stock: 2 },
+      { attributes: { Finish: 'Brushed', Size: 'Large' }, price: 24, stock: 3 },
+      { attributes: { Finish: 'Brushed', Size: 'Medium' }, price: 18, stock: 4 },
+    ],
+  };
+  window.history.replaceState({}, '', path + query);
+  try {
+    render(<ProductDetailIsland id={fixture.slug} initialProduct={fixture} initialRelated={[]} selectionQuery={query} />);
+    const row = await screen.findByLabelText('Quantity for Brushed / Medium');
+    expect(screen.queryByLabelText('Quantity for Polished / Small')).toBeNull();
+    fireEvent.click(row.closest('tr')!);
+    expect(new URL(window.location.href).searchParams.get('option.Size')).toBe('Medium');
+    window.history.replaceState({}, '', path + query);
+    fireEvent.popState(window);
+    const share = new URL(screen.getByLabelText('Share on Facebook').getAttribute('href')!);
+    expect(new URL(share.searchParams.get('u')!).searchParams.get('option.Size')).toBe('Large');
+  } finally {
+    window.history.replaceState(null, '', '/');
+  }
 });

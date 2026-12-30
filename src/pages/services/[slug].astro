@@ -8,7 +8,7 @@ export const prerender = false;
  */
 import '@/service-content.css';
 import { fetchPublicList, fetchPublicRecord, PublicApiError, temporarilyUnavailable } from '@/lib/public-api';
-import { preparePublicHtml } from '@/lib/public-html';
+import { preparePublicHtml, publicServiceExcerpt } from '@/lib/public-html';
 import RelatedPages from '@/components/RelatedPages.astro';
 import { guidanceFor } from '@/lib/page-guidance';
 import BaseLayout from '@/layouts/BaseLayout.astro';
@@ -41,11 +41,12 @@ try {
 if (service.slug && service.slug !== slug) return Astro.redirect(`/services/${encodeURIComponent(service.slug)}` + Astro.url.search, 301);
 const t = (key: string, def = '') => settings[key] || def;
 const contactPhone = t('contact_phone');
+const excerpt = publicServiceExcerpt(service.excerpt);
 const contentLayout = serviceContentLayout(service.content);
 
 // Handle missing service (shouldn't happen with SSR redirect above, but be safe)
 const pageTitle = service?.title || 'Service';
-const pageDescription = guide?.description || service?.excerpt || `${pageTitle} service from Midia Metal - commercial kitchen ventilation and stainless steel fabrication.`;
+const pageDescription = guide?.description || excerpt || `${pageTitle} service from Midia Metal - commercial kitchen ventilation and stainless steel fabrication.`;
 
 // Cache headers: CDN caches for 10 min
 Astro.response.headers.set('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=3600');
@@ -55,7 +56,7 @@ const serviceUrl = `${siteUrl}/services/${slug}`;
 const serviceJsonLd = buildServiceJsonLd({
   name: pageTitle,
   providerName: settings.site_name || 'Midia Metal',
-  description: service?.excerpt || service?.content,
+  description: excerpt || service?.content,
   image: service?.image ? normalizeMediaUrl(service.image) : undefined,
   url: serviceUrl,
   areaServed: settings.business_area_served,
@@ -145,7 +146,7 @@ const serviceJsonLd = buildServiceJsonLd({
 
       <p class="text-xs tracking-[.15em] uppercase font-semibold text-[#ac410b] mb-4">Our services</p>
       <h1 class="font-sans text-[40px] sm:text-[54px] lg:text-[64px] leading-[1.08] tracking-tight font-semibold text-primary mb-5">{pageTitle}</h1>
-      {service.excerpt && <p class="max-w-3xl text-lg md:text-xl leading-relaxed text-[#58657f]">{service.excerpt}</p>}
+      {excerpt && <p class="max-w-3xl text-lg md:text-xl leading-relaxed text-[#58657f]">{excerpt}</p>}
     </div>
     </header>
 

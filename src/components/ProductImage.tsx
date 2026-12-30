@@ -5,6 +5,9 @@ import { sampleImageEdgeColor } from "@/lib/image-color";
 interface ProductImageProps {
   src: unknown;
   alt: string;
+  srcSet?: string;
+  sizes?: string;
+  loading?: "eager" | "lazy";
   className?: string;
   imageClassName?: string;
   fit?: "contain" | "cover";
@@ -32,6 +35,9 @@ const localStorageProxyUrl = (value: unknown) => {
 export default function ProductImage({
   src,
   alt,
+  srcSet,
+  sizes,
+  loading,
   className = "",
   imageClassName = "",
   fit = "contain",
@@ -52,6 +58,10 @@ export default function ProductImage({
       {!background && !canSample && imageSrc && (
         <img
           src={imageSrc}
+          srcSet={srcSet}
+          sizes={srcSet ? sizes : undefined}
+          loading={loading}
+          decoding="async"
           alt=""
           aria-hidden="true"
           className="absolute inset-0 h-full w-full scale-110 object-cover blur-2xl opacity-50"
@@ -60,6 +70,10 @@ export default function ProductImage({
       {imageSrc && (
         <img
           src={imageSrc}
+          srcSet={srcSet}
+          sizes={srcSet ? sizes : undefined}
+          loading={loading}
+          decoding="async"
           alt={alt}
           onLoad={(event) => {
             if (background) return;

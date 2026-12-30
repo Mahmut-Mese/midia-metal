@@ -47,7 +47,15 @@ export const getVariantAttributes = (variant: VariantRecord | null | undefined):
   );
 };
 
-export const buildVariantSizeSummary = (variant: VariantRecord | null | undefined, unit?: DimensionUnit): string => {
+// Older generated strings are also the keys used by existing option links and
+// baskets. Recognise them exactly, but never recalculate a custom label or key.
+function legacyLabelMeasurements(cm: number) {
+  if (cm < 1) return sizeLabelMeasurements(cm);
+  const millimetres = Math.round(cm * 10);
+  return { millimetres, inches: Math.round(millimetres / 25) };
+}
+
+function sizeSummary(variant: VariantRecord | null | undefined, unit: DimensionUnit | undefined, measure: typeof sizeLabelMeasurements) {
   const length = Number(variant?.shipping_length_cm ?? 0);
   const width = Number(variant?.shipping_width_cm ?? 0);
   const height = Number(variant?.shipping_height_cm ?? 0);
@@ -56,15 +64,18 @@ export const buildVariantSizeSummary = (variant: VariantRecord | null | undefine
     return "";
   }
 
-  const { millimetres: widthMm, inches: widthInches } = sizeLabelMeasurements(length);
-  const { millimetres: heightMm, inches: heightInches } = sizeLabelMeasurements(width);
-  const { millimetres: depthMm, inches: depthInches } = sizeLabelMeasurements(height);
+  const { millimetres: widthMm, inches: widthInches } = measure(length);
+  const { millimetres: heightMm, inches: heightInches } = measure(width);
+  const { millimetres: depthMm, inches: depthInches } = measure(height);
 
   const displayedLength = unit ? fromCentimetres(length, unit) : widthMm;
   const displayedWidth = unit ? fromCentimetres(width, unit) : heightMm;
   const displayedHeight = unit ? fromCentimetres(height, unit) : depthMm;
   return `H ${displayedWidth} x W ${displayedLength} x D ${displayedHeight}${unit ?? 'mm'} (${heightInches}" x ${widthInches}" x ${depthInches}")`;
-};
+}
+
+export const buildVariantSizeSummary = (variant: VariantRecord | null | undefined, unit?: DimensionUnit): string =>
+  sizeSummary(variant, unit, sizeLabelMeasurements);
 
 /** Display generated size labels in another unit without changing selection values. */
 export const formatVariantDimensionValue = (variant: VariantRecord | null | undefined, unit?: DimensionUnit): string => {
@@ -73,9 +84,14 @@ export const formatVariantDimensionValue = (variant: VariantRecord | null | unde
   if (!value) return value;
   const originalSummary = buildVariantSizeSummary(variant);
   // Only the exact generated label is convertible; custom text stays literal.
-  if (!originalSummary || value !== `Size : ${originalSummary}`) return value;
+  if (!originalSummary) return value;
+  if (value !== `Size : ${originalSummary}` && value !== `Size : ${sizeSummary(variant, undefined, legacyLabelMeasurements)}`) return value;
   return `Size : ${buildVariantSizeSummary(variant, unit)}`;
 };
+
+/** Keep order keys intact while presenting corrected measurements to the buyer. */
+export const selectedOptionLabel = (option: string, row: VariantRecord) =>
+  stripVariantLabelPrefix(formatVariantDimensionValue(row, "mm"), option);
 
 export const isCombinationVariant = (variant: VariantRecord | null | undefined): boolean =>
   Object.keys(getVariantAttributes(variant)).length > 0;

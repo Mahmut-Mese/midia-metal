@@ -17,6 +17,7 @@
  * Original React island: src/islands/ServicesIsland.tsx (215 lines, 3 API calls)
  * Converted: Pure Astro (0 client-side JS for this page content)
  */
+import { publicServiceExcerpt } from '@/lib/public-html';
 import { Image } from 'astro:assets';
 import { fetchPublicList, temporarilyUnavailable } from '@/lib/public-api';
 import RelatedPages from '@/components/RelatedPages.astro';
@@ -134,7 +135,7 @@ const itemListJsonLd = services.length > 0
                   {s.title}
                 </a>
               </h3>
-              <p class="text-sm text-[#58657f] leading-relaxed mb-5 max-w-sm mx-auto">{s.excerpt}</p>
+              <p class="text-sm text-[#58657f] leading-relaxed mb-5 max-w-sm mx-auto">{publicServiceExcerpt(s.excerpt)}</p>
               <a href={`/services/${s.slug}`} class="inline-flex items-center justify-center self-center mt-auto shrink-0 w-8 h-8 rounded-full border border-[#cfd8e6] text-primary hover:text-orange hover:border-orange transition-colors" aria-label={`View details for ${s.title}`}>
                 <span class="sr-only">View details for {s.title}</span>
                 <!-- ArrowRight icon -->
