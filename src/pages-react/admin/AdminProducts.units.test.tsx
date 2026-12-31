@@ -144,7 +144,7 @@ describe('inventory in the existing product editor', () => {
     expect(screen.getByRole('button', { name: 'Edit ' + fixture.name })).toBeInTheDocument();
   });
 
-  it('clears the SKU, reserves and count on a cloned size row', async () => {
+  it('copies counts and shipping, then requires a unique label for a cloned size without reusing its identity', async () => {
     const fixture = product();
     Object.assign(fixture.variants[0], { sku: 'MM-SIZE', item_id: 'item-one', safety_stock: 1, held_stock: 2 });
     await mountProducts([fixture]);
@@ -152,7 +152,21 @@ describe('inventory in the existing product editor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clone' }));
     expect(screen.queryByLabelText(/^SKU for/)).toBeNull();
     expect(screen.getByText('Reserved 0')).toBeInTheDocument();
-    expect(screen.getByText('Available 0')).toBeInTheDocument();
+    expect(screen.getByText('Available 6')).toBeInTheDocument();
+    const label = screen.getByLabelText('Size label for Row 2');
+    expect(label).toHaveValue(sizeValue);
+    fireEvent.click(screen.getByRole('button', { name: 'Save Product' }));
+    expect(saves()).toHaveLength(0);
+    fireEvent.change(label, { target: { value: 'Large' } });
+    const saved = await saveProduct();
+    expect(saved.variants[0]).toMatchObject({ item_id: 'item-one', value: sizeValue, stock: 7 });
+    const clone = saved.variants[1];
+    expect(clone).toMatchObject({
+      option: 'Size', value: 'Large', stock: 7, safety_stock: 1,
+      shipping_weight_kg: 2.75, shipping_length_cm: 100, ships_separately: true,
+    });
+    for (const key of ['sku', 'item_id', 'client_key', 'held_stock', 'allocated_stock']) expect(clone).not.toHaveProperty(key);
+    expect(clone.custom_fields).not.toHaveProperty('part_number');
   });
 
   it('keeps longer combination lists compact and edits the selected item only', async () => {

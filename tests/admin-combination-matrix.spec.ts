@@ -113,3 +113,80 @@ test('adding colours to existing sizes preserves original SKUs and avoids copyin
     }));
   }
 });
+
+test('cloning a combination copies stock and editable offers into a separate SKU', async ({ page }) => {
+  await loginAdmin(page.request);
+  const created = await page.request.post('/api/admin/products', { data: {
+    product_code: 'CLONE-SINK', name: 'Clone test sink', active: true, track_stock: true,
+    price: '£651.00', variant_mode: 'combination', variant_options: ['Colour', 'Type'],
+    variants: [{ attributes: { Colour: 'red', Type: 'xx' }, price: '£651.00', stock: 1 }],
+    initial_channels: [
+      { channel: 'amazon-uk', price_override_pence: 67995 }, { channel: 'ebay-uk' }, { channel: 'google-shopping' },
+    ],
+  } });
+  expect(created.status(), await created.text()).toBe(201);
+  const product = await created.json();
+  const editor = page.getByRole('dialog', { name: 'Edit Product' });
+  const open = async () => {
+    await page.goto('/admin/products?edit=' + product.id);
+    await editor.getByRole('tab', { name: 'Prices & stock' }).click();
+  };
+  const table = editor.getByRole('table', { name: 'Prices and stock by size' });
+  const clone = page.getByRole('button', { name: 'Clone', exact: true });
+  const rows = table.getByRole('row').filter({ has: clone });
+  const original = rows.first();
+  const copy = rows.nth(1);
+  await open();
+  await original.getByLabel(/^eBay UK stock for /).fill('0');
+  await original.getByLabel(/^eBay UK stock for /).fill('1');
+  await expect(original.getByText('Cap 1', { exact: true })).toBeVisible();
+  await original.getByRole('button', { name: 'Clone', exact: true }).click();
+  await expect(copy.getByLabel('Colour', { exact: true })).toHaveValue('red');
+  await expect(copy.getByLabel('Type', { exact: true })).toHaveValue('xx');
+  await expect(copy.getByLabel(/^Website price in pounds for /)).toHaveValue('651.00');
+  await expect(copy.getByLabel(/^Physical stock for /)).toHaveValue('1');
+  for (const channel of ['Amazon UK', 'eBay UK', 'Google Shopping']) {
+    await expect(copy.getByRole('checkbox', { name: new RegExp(' on ' + channel + '$') })).toBeChecked();
+  }
+  await expect(copy.getByRole('checkbox', { name: / on Google Ads$/ })).not.toBeChecked();
+  await expect(copy.getByLabel(/^Amazon UK price in pounds for /)).toHaveValue('679.95');
+  await expect(copy.getByLabel(/^eBay UK price in pounds for /)).toHaveValue('651.00');
+  await expect(copy.getByText('Cap 1', { exact: true })).toBeVisible();
+
+  await copy.getByLabel('Type', { exact: true }).fill('xy');
+  await copy.getByLabel('Type', { exact: true }).blur();
+  await copy.getByLabel(/^Website price in pounds for /).fill('700.00');
+  await copy.getByLabel(/^Physical stock for /).fill('3');
+  await copy.getByRole('checkbox', { name: / on Google Shopping$/ }).uncheck();
+  await expect(original.getByLabel('Type', { exact: true })).toHaveValue('xx');
+  await expect(original.getByLabel(/^Physical stock for /)).toHaveValue('1');
+  await expect(original.getByLabel(/^Website price in pounds for /)).toHaveValue('651.00');
+  const saving = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/admin/products/' + product.id));
+  await editor.getByRole('button', { name: 'Save Product', exact: true }).click();
+  const saved = await saving;
+  expect(saved.status(), await saved.text()).toBe(200);
+  const result = await saved.json();
+  expect(result.variants).toHaveLength(2);
+  const [source, added] = result.variants;
+  expect(source).toMatchObject({ item_id: product.variants[0].item_id, sku: product.variants[0].sku, stock: 1 });
+  expect(added).toMatchObject({
+    item_id: expect.any(String), sku: expect.any(String), attributes: { Colour: 'red', Type: 'xy' }, price: '£700.00', stock: 3,
+  });
+  expect(added.item_id).not.toBe(source.item_id);
+  expect(added.sku).not.toBe(source.sku);
+  await expect(editor).toHaveCount(0);
+  await open();
+  await expect(original.getByRole('checkbox', { name: / on Google Shopping$/ })).toBeChecked();
+  await expect(copy.getByRole('checkbox', { name: / on Google Shopping$/ })).not.toBeChecked();
+  await expect(copy.getByLabel(/^Amazon UK price in pounds for /)).toHaveValue('679.95');
+  await expect(copy.getByLabel(/^eBay UK price in pounds for /)).toHaveValue('700.00');
+  await expect(copy.getByLabel(/^Amazon UK stock for /)).toHaveValue('3');
+  await expect(copy.getByLabel(/^eBay UK stock for /)).toHaveValue('1');
+
+  // The browser suite shares one database. Leave no marketplace drafts for other tests.
+  const cleanup = await page.request.put('/api/admin/products/' + product.id, { data: {
+    ...result, channel_changes: result.channel_items.flatMap(item =>
+      item.drafts.map(draft => ({ item_id: item.item_id, channel: draft.channel, selected: false }))),
+  } });
+  expect(cleanup.status(), await cleanup.text()).toBe(200);
+});

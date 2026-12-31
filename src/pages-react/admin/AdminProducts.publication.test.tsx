@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api';
 import { toast } from 'sonner';
 import AdminProducts from './AdminProducts';
@@ -35,6 +36,7 @@ async function open(existing?: object) {
   vi.clearAllMocks();
   fetchMock.mockReset().mockImplementation(async (url, request) => {
     if (url === '/v1/settings' || url === '/admin/product-category-list') return [];
+    if (url === '/admin/sales-channels/ebay-uk/categories') return { stale: false, categories: [] };
     if (url.startsWith('/admin/product-code-recommendation?')) return { code: 'FILTER' };
     if (url === '/admin/products?per_page=500') return { data: existing ? [existing] : [], publication_enabled: true };
     if (request?.method === 'POST' || request?.method === 'PUT') {
@@ -51,7 +53,7 @@ async function open(existing?: object) {
     }
     throw new Error('Unexpected request ' + url);
   });
-  render(<AdminProducts />);
+  render(<QueryClientProvider client={new QueryClient()}><AdminProducts /></QueryClientProvider>);
   fireEvent.click(await screen.findByRole('button', { name: existing ? 'Edit Filter' : 'Add Product' }));
   if (!existing) {
     change('Name', 'Filter');
@@ -171,4 +173,50 @@ it('restores unpublished edits and submits their token, price and preparation on
   const body = await submit('Publish', 'PUT');
   expect(body).toMatchObject({ ...fields, publication_action: 'publish', active: true, draft_token: token, inventory_version: 4 });
   expect(body).not.toHaveProperty('edit_draft');
+});
+
+it('reopens a private clone with independent prices and stock limits through publication', async () => {
+  const source = { item_id, sku: 'FILTER', option: 'Size', value: '100', price: '£651.00', stock: 1 };
+  const existing = {
+    ...product, item_id: undefined, variants: [source],
+    channel_items: [{
+      ...product.channel_items[0], stock_limits: { amazon: null, ebay: 1 }, approved: ['amazon'],
+      drafts: [{ channel: 'amazon-uk', price_override_pence: null }, { channel: 'ebay-uk', price_override_pence: 68000 }],
+      preparation: { brand: 'Example', amazon_category: '1234', gtin: '4006381333931', mpn: 'OLD',
+        amazon_match: 'link', amazon_listing_id: 'existing', amazon_allocated: 1, ebay_allocated: 1 },
+    }],
+  };
+  await open(existing);
+  fireEvent.click(button('Clone'));
+  change('Size label for Row 2', '150');
+  change('Website price in pounds for Row 2', '700');
+  const fields = await submit('Save draft', 'PUT');
+  expect(fields.channel_changes).toEqual(expect.arrayContaining([
+    { variant_index: 1, channel: 'amazon-uk', price_override_pence: null, selected: true },
+    { variant_index: 1, channel: 'ebay-uk', price_override_pence: 68000, selected: true },
+  ]));
+  expect(fields.preparation_changes).toEqual([
+    { variant_index: 1, brand: 'Example', amazon_category: '1234', amazon_allocated: null, ebay_allocated: 1 },
+  ]);
+  expect(fields.variants[1]).not.toHaveProperty('item_id');
+  expect(JSON.stringify(fields)).not.toContain('new:');
+  cleanup();
+
+  await open({ ...existing, edit_draft: { token, inventory_version: 4, fields } });
+  expect(screen.getByLabelText('Size label for Row 2')).toHaveValue('150');
+  expect(screen.getByLabelText('Offer Row 2 on Amazon UK')).toBeChecked();
+  expect(screen.getByLabelText('Offer Row 2 on Amazon UK')).toBeEnabled();
+  expect(screen.getByLabelText('Amazon UK price in pounds for Row 2')).toHaveValue('700.00');
+  expect(screen.getByLabelText('eBay UK price in pounds for Row 2')).toHaveValue('680.00');
+  change('Physical stock for Row 2', '4');
+  expect(screen.getByLabelText('Amazon UK stock for Row 2')).toHaveValue(4);
+  expect(screen.getByLabelText('eBay UK stock for Row 2')).toHaveValue(1);
+  expect(screen.getByLabelText('Amazon UK stock for FILTER')).toHaveValue(1);
+  const final = await submit('Publish', 'PUT');
+  expect(final).toMatchObject({
+    publication_action: 'publish', draft_token: token,
+    channel_changes: fields.channel_changes, preparation_changes: fields.preparation_changes,
+  });
+  expect(final.variants[1]).toMatchObject({ value: '150', stock: 4 });
+  expect(JSON.stringify(final)).not.toContain('new:');
 });

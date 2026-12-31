@@ -97,6 +97,85 @@ class InitialChannelDraftsTest extends TestCase
         $this->assertDatabaseHas('channel_listings', ['item_id' => $other, 'channel' => 'google-shopping']);
     }
 
+    public function test_new_combinations_keep_independent_prices_and_shared_limits_on_their_first_save(): void
+    {
+        Http::preventStrayRequests();
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $row = static fn ($colour, $size, $price) => [
+            'attributes' => ['Colour' => $colour, 'Size' => $size], 'price' => $price, 'stock' => 3,
+        ];
+        $saved = $this->postJson(self::URL, [
+            'variant_mode' => 'combination', 'variant_options' => ['Colour', 'Size'], 'track_stock' => true,
+            'variants' => [$row('Red', '10x20x100', '£100'), $row('Red', '10x20x150', '£110')],
+        ] + $this->product())->assertCreated()->json();
+        $url = self::URL.'/'.$saved['id'];
+        [$first, $second] = $saved['variants'];
+        $saved['variants'] = [$row('Blue', '10x20x100', '£120'), $first, $row('Blue', '10x20x150', '£190'), $second];
+        $saved['channel_changes'] = [
+            ['variant_index' => 2, 'channel' => 'amazon-uk', 'selected' => true, 'price_override_pence' => 19500],
+            ['item_id' => $first['item_id'], 'channel' => 'google-shopping', 'selected' => true],
+            ['variant_index' => 0, 'channel' => 'amazon-uk', 'selected' => true, 'price_override_pence' => 12500],
+            ['variant_index' => 0, 'channel' => 'ebay-uk', 'selected' => true, 'price_override_pence' => null],
+        ];
+        $saved['preparation_changes'] = [
+            ['variant_index' => 0, 'amazon_allocated' => null, 'ebay_allocated' => 1, 'brand' => 'Sample'],
+            ['variant_index' => 2, 'amazon_allocated' => 2, 'amazon_category' => '1350624031'],
+        ];
+        $this->putJson($url, $saved)->assertOk();
+        $reopened = $this->getJson($url)->assertOk()->json();
+        $this->assertCount(4, array_unique(array_column($reopened['variants'], 'sku')));
+        $items = collect($reopened['channel_items'])->keyBy('item_id');
+        $this->assertSame([12000, 10000, 19000, 11000], array_map(
+            fn ($variant) => $items[$variant['item_id']]['website_price_pence'], $reopened['variants']
+        ));
+        $small = $items[$reopened['variants'][0]['item_id']];
+        $large = $items[$reopened['variants'][2]['item_id']];
+        $this->assertSame(['amazon' => null, 'ebay' => 1], $small['stock_limits']);
+        $this->assertSame(2, $large['stock_limits']['amazon']);
+        $this->assertSame('Sample', $small['preparation']['brand']);
+        $this->assertSame('1350624031', $large['preparation']['amazon_category']);
+        $this->assertEquals(['amazon-uk' => 12500, 'ebay-uk' => null], array_column($small['drafts'], 'price_override_pence', 'channel'));
+        $this->assertSame(['amazon-uk' => 19500], array_column($large['drafts'], 'price_override_pence', 'channel'));
+        $this->assertSame(['google-shopping'], array_column($items[$first['item_id']]['drafts'], 'channel'));
+        $this->assertSame([], $items[$second['item_id']]['drafts']);
+        $this->putJson($url, $saved)->assertConflict();
+        Http::assertNothingSent();
+    }
+
+    public function test_indexed_changes_reject_ambiguous_targets_and_cannot_replace_an_existing_item(): void
+    {
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $saved = $this->postJson(self::URL, $this->product())->assertCreated()->json();
+        $url = self::URL.'/'.$saved['id'];
+        $saved['variants'][] = ['option' => 'Size', 'value' => '500 mm'];
+        $offer = ['channel' => 'amazon-uk', 'selected' => true];
+        $target = ['variant_index' => 2];
+        foreach ([
+            [], ['variant_index' => -1], ['variant_index' => 3], ['variant_index' => '2'], ['variant_index' => 0],
+            $target + ['item_id' => $saved['variants'][0]['item_id']], $target + ['item_id' => null],
+        ] as $invalid) {
+            $this->putJson($url, $saved + ['channel_changes' => [$invalid + $offer]])->assertUnprocessable();
+            $this->putJson($url, $saved + ['preparation_changes' => [$invalid + ['brand' => 'Wrong']]])->assertUnprocessable();
+        }
+        $saved['channel_changes'] = [$target + $offer];
+        $this->putJson($url, ['price_on_request' => true] + $saved)->assertUnprocessable();
+        $this->putJson($url, $saved + ['preparation_changes' => [$target, $target]])->assertUnprocessable();
+        $this->putJson($url, $saved + ['preparation_changes' => [$target + ['amazon_allocated' => 1]]])->assertUnprocessable();
+        $missing = $saved;
+        unset($missing['inventory_version']);
+        $this->putJson($url, $missing)->assertUnprocessable();
+        $missing = $saved;
+        unset($missing['variants'][0]['item_id']);
+        $missing['channel_changes'][0]['variant_index'] = 0;
+        $this->putJson($url, $missing)->assertUnprocessable();
+        array_unshift($saved['variants'], ['option' => 'Size', 'value' => '']);
+        $this->putJson($url, $saved)->assertUnprocessable();
+        $this->assertDatabaseCount('catalog_items', 2);
+        $this->assertDatabaseEmpty('channel_listings');
+        $this->assertDatabaseEmpty('channel_item_profiles');
+        $this->getJson($url)->assertOk()->assertJsonPath('inventory_version', $saved['inventory_version']);
+    }
+
     public function test_invalid_initial_drafts_leave_no_product_stock_or_drafts_behind(): void
     {
         $this->actingAs(AdminUser::factory()->create(), 'sanctum');

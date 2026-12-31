@@ -109,7 +109,9 @@ class CatalogInventory
                 }
 
                 $visibilityChanged = $product->isDirty('active');
-                $this->synchronise($product, $fields, $actor, (bool) $previouslyTracked);
+                $newIds = $this->synchronise($product, $fields, $actor, (bool) $previouslyTracked);
+                $changes = $this->resolveNewItems($changes, $newIds);
+                $preparation = $this->resolveNewItems($preparation, $newIds);
                 if ($visibilityChanged) {
                     foreach ($product->catalogItems()->whereHas('channelDrafts', fn ($q) => $q->where('shared_stock', true))->get() as $item) {
                         StockSync::changed($item);
@@ -231,7 +233,21 @@ class CatalogInventory
         return $rows;
     }
 
-    private function synchronise(Product $product, array $fields, ?int $actor, bool $previouslyTracked): void
+    private function resolveNewItems(array $changes, array $newIds): array
+    {
+        foreach ($changes as $key => $change) {
+            if (isset($change['variant_index'])) {
+                $changes[$key]['item_id'] = $newIds[$change['variant_index']]
+                    ?? throw ValidationException::withMessages(['variants' => 'Choose an unsaved size for each new channel setting.']);
+                unset($changes[$key]['variant_index']);
+            }
+        }
+
+        return $changes;
+    }
+
+    /** @return array<int, string> Only IDs created in this transaction, keyed by variant index. */
+    private function synchronise(Product $product, array $fields, ?int $actor, bool $previouslyTracked): array
     {
         $rows = $this->rows($product, $fields);
         $existing = $product->catalogItems()->lockForUpdate()->get()->keyBy('id');
@@ -241,6 +257,7 @@ class CatalogInventory
         $variants = $product->variants;
         $used = [];
         $items = [];
+        $newIds = [];
 
         foreach ($rows as [$index, $row, $selector]) {
             $id = $row['item_id'] ?? null;
@@ -303,6 +320,9 @@ class CatalogInventory
             $used[$item->id] = true;
             $items[$item->id] = $item;
             if ($variants) {
+                if (! $id) {
+                    $newIds[$index] = $item->id;
+                }
                 $variants[$index] = Arr::except($row, self::INPUTS) + ['item_id' => $item->id];
                 if (! $product->track_stock && $previouslyTracked) {
                     $variants[$index]['stock'] = null;
@@ -326,6 +346,8 @@ class CatalogInventory
             $product->stock_quantity = null;
         }
         $this->project($product, $items);
+
+        return $newIds;
     }
 
     /** Project the locked balances for the existing storefront, basket and feeds. */

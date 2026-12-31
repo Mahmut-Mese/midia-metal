@@ -175,6 +175,23 @@ class ProductController extends Controller
             $validated['variant_mode'],
             $validated['variant_options'] ?? null,
         );
+        // Never allow normalization to shift a channel edit onto another size,
+        // even in a private draft that won't reach inventory until publication.
+        $indices = array_column([...($validated['channel_changes'] ?? []), ...($validated['preparation_changes'] ?? [])], 'variant_index');
+        if ($indices) {
+            $rows = $request->input('variants') ?? [];
+            if (! array_is_list($rows) || count($rows) !== count($validated['variants'] ?? [])) {
+                throw ValidationException::withMessages(['variants' => 'Complete each option or remove empty rows before choosing sales channels.']);
+            }
+            if (! $product->inventory_version || ! isset($validated['inventory_version']) || ($validated['price_on_request'] ?? $product->price_on_request)) {
+                throw ValidationException::withMessages(['variants' => 'Reopen a fixed-price product with inventory before choosing sales channels.']);
+            }
+            foreach ($indices as $index) {
+                if (! isset($rows[$index]) || isset($rows[$index]['item_id'])) {
+                    throw ValidationException::withMessages(['variants' => 'Only new sizes can use a row number for sales channels. Reopen this product.']);
+                }
+            }
+        }
         $validated = $this->syncProductFieldsFromVariants($validated, $product);
         $this->assertValidCombinationSetup(
             $validated['variant_mode'],

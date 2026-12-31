@@ -15,9 +15,11 @@ import CombinationMatrix, { ExistingSizes } from "@/components/admin/Combination
 import { combinationError, combinationMatrix } from "@/lib/combinationMatrix";
 import VariantEditor, { type VariantTab } from "@/components/admin/VariantEditor";
 import ProductCodeField from "@/components/admin/ProductCodeField";
-import ProductChannels, { channelChanges, createdDraftSummary, initialChannels, productPreparationChanges, ProductDraftSummary, type Changes, type ChannelProduct } from "@/components/admin/ProductChannels";
+import ProductChannels, { createdDraftSummary, initialChannels, ProductDraftSummary, type Changes, type ChannelProduct } from "@/components/admin/ProductChannels";
 import { reservedUnits, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
 import { safeId, type AdminRoute } from "@/lib/adminChannels";
+import { cloneCustomFields, type SizeFacts } from "@/lib/channelDefaults";
+import { copyOffers, newVariantKey, offerChangesForSave, withPendingOffers } from "@/lib/variantOffers";
 import { publicationSummary, unpackDraft, type Publication } from "@/lib/productPublication";
 import ProductInventory from "@/components/admin/ProductInventory";
 import RepeatedOptions, { repeatedRowCount } from "@/components/admin/RepeatedOptions";
@@ -91,6 +93,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
 
     const [isEditing, setIsEditing] = useState(false);
     const [currentProduct, setCurrentProduct] = useState<any>(null);
+    const editorProduct = withPendingOffers(currentProduct);
     const staleDraft = Boolean(currentProduct?.edit_draft && currentProduct.edit_draft.inventory_version !== currentProduct.inventory_version);
     const originalRepeats = useRef(0);
     const [specificationRows, setSpecificationRows] = useState<SpecificationRow[]>([]);
@@ -419,12 +422,8 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
             finalProduct.tags = tagsInput.split(",").map((tag) => tag.trim()).filter(Boolean);
             finalProduct.product_code = String(finalProduct.product_code ?? "").trim().toUpperCase();
             delete finalProduct.sku;
-            const preparation = productPreparationChanges(finalProduct, draftChanges, preparationEdits);
-            if (preparation.length) finalProduct.preparation_changes = preparation;
             delete finalProduct.channel_items;
-            if (finalProduct.id) {
-                if (Object.keys(draftChanges).length) finalProduct.channel_changes = channelChanges(draftChanges);
-            } else if (!finalProduct.price_on_request) {
+            if (!finalProduct.id && !finalProduct.price_on_request) {
                 const selected = initialChannels(draftChanges);
                 if (selected.length) finalProduct.initial_channels = selected;
             }
@@ -485,7 +484,16 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                 finalProduct.variant_options = null;
                 finalProduct.frontend_variant_layout = "default";
                 finalProduct.selection_table_config = null;
-                finalProduct.variants = mapVariantsForStorage(finalProduct.variants || [], finalProduct.price || "");
+                const sizes: SizeFacts[] = finalProduct.variants || [];
+                for (const [index, row] of sizes.entries()) {
+                    if (!row.client_key) continue;
+                    const value = row.value?.trim();
+                    if (!value || sizes.some((other, i) => index !== i && other.option === row.option && other.value?.trim() === value)) {
+                        toast.error("Give row " + (index + 1) + " a different size label before saving.");
+                        return;
+                    }
+                }
+                finalProduct.variants = mapVariantsForStorage(sizes, finalProduct.price || "");
 
                 if (!finalProduct.price_on_request && !finalProduct.item_id && (finalProduct.variants || []).length === 0) {
                     toast.error("Add at least one simple option row before saving.");
@@ -497,7 +505,16 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                 toast.error("Complete each option or remove empty rows before creating channel drafts.");
                 return;
             }
-            for (const variant of finalProduct.variants || []) delete variant.sku;
+            if (finalProduct.id) {
+                const { channels, preparation } = offerChangesForSave(
+                    { ...editorProduct, specifications }, finalProduct.variants, draftChanges, preparationEdits);
+                if (preparation.length) finalProduct.preparation_changes = preparation;
+                if (channels.length) finalProduct.channel_changes = channels;
+            }
+            for (const variant of finalProduct.variants) {
+                delete variant.sku;
+                delete variant.client_key;
+            }
             setSaving(true);
             const saved = await apiFetch<ChannelProduct & { publication?: Publication }>(
                 finalProduct.id ? `/admin/products/${finalProduct.id}` : "/admin/products",
@@ -823,7 +840,8 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     };
 
     const removeVariantAtIndex = (index: number) => {
-        const id = currentProduct.variants[index]?.item_id;
+        const row = currentProduct.variants[index];
+        const id = row?.item_id || row?.client_key;
         if (id) {
             const item = (currentProduct.channel_items as ChannelProduct["channel_items"])?.find(item => item.item_id === id);
             if (item?.drafts.length) {
@@ -849,31 +867,28 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     };
 
     const cloneVariantAtIndex = (index: number) => {
-        setCurrentProduct((prev: any) => {
-            if (!prev) return prev;
-
-            const variants = [...(prev.variants || [])];
-            const source = variants[index];
-            if (!source) return prev;
-
-            variants.splice(index + 1, 0, {
-                ...source,
-                item_id: undefined,
-                sku: "",
-                stock: prev.track_stock ? 0 : null,
-                safety_stock: 0,
-                held_stock: 0,
-                allocated_stock: 0,
-                available_stock: undefined,
-                attributes: source.attributes ? { ...source.attributes } : source.attributes,
-                custom_fields: normalizeVariantCustomFields(source.custom_fields),
-            });
-
-            return {
-                ...prev,
-                variants,
-            };
+        const variants = [...currentProduct.variants];
+        const source = variants[index];
+        if (!source) return;
+        const key = newVariantKey();
+        const offer = editorProduct.channel_items?.find(item => item.item_id === (source.item_id || source.client_key));
+        if (offer && !currentProduct.price_on_request && !currentProduct.inventory_review) {
+            const { changes, edits } = copyOffers(offer, key, draftChanges, preparationEdits);
+            setDraftChanges(changes);
+            setPreparationEdits(edits);
+        }
+        variants.splice(index + 1, 0, {
+            ...source,
+            client_key: key,
+            item_id: undefined,
+            sku: undefined,
+            held_stock: undefined,
+            allocated_stock: undefined,
+            available_stock: undefined,
+            attributes: source.attributes ? { ...source.attributes } : source.attributes,
+            custom_fields: cloneCustomFields(currentProduct, source),
         });
+        setCurrentProduct({ ...currentProduct, variants });
     };
 
     const appendNewSizeVariant = () => {
@@ -1416,7 +1431,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                     <ProductCodeField name={currentProduct.name || ""} productId={currentProduct.id}
                                         value={currentProduct.product_code || ""}
                                         onChange={product_code => setCurrentProduct({ ...currentProduct, product_code })} />
-                                    <ProductChannels onEditSizes={editPrices} product={{ ...currentProduct, specifications }} publication={publication} ebayReady={ebayReady} focusItem={focusItem ?? undefined}
+                                    <ProductChannels onEditSizes={editPrices} product={{ ...editorProduct, specifications }} publication={publication} ebayReady={ebayReady} focusItem={focusItem ?? undefined}
                                         preparationEdits={preparationEdits} onPrepare={setPreparationEdits}
                                         changes={draftChanges} />
                                     <div className="col-span-2">
@@ -1953,7 +1968,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                             </p>
                                         )}
                                         <VariantEditor
-                                            product={currentProduct}
+                                            product={editorProduct}
                                             channelState={{ changes: draftChanges, edits: preparationEdits, onChange: setDraftChanges, onPrepare: setPreparationEdits }}
                                             tab={variantTab} onTab={setVariantTab}
                                             onTracking={track_stock => setCurrentProduct((prev: typeof currentProduct) => ({ ...prev, track_stock }))}

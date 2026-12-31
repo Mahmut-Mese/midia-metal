@@ -1,13 +1,18 @@
 import type { Changes } from "@/components/admin/ProductChannels";
 import { channelNames, type Destination } from "./adminChannels";
 import type { PreparationEdits } from "./channelPreparation";
+import { newVariantKey } from "./variantOffers";
+import type { SizeFacts } from "./channelDefaults";
+
+type DraftTarget = { item_id: string; variant_index?: never } | { item_id?: never; variant_index: number };
 
 export type ProductDraft = {
     token: string;
     inventory_version: number;
     fields: {
-        channel_changes?: Array<{ item_id: string; channel: Destination; selected: boolean; price_override_pence?: number | null }>;
-        preparation_changes?: Array<{ item_id: string } & Record<string, string | number | null>>;
+        variants?: SizeFacts[];
+        channel_changes?: Array<DraftTarget & { channel: Destination; selected: boolean; price_override_pence?: number | null }>;
+        preparation_changes?: Array<DraftTarget & Record<string, string | number | null>>;
         [key: string]: unknown;
     };
 };
@@ -17,12 +22,16 @@ export function unpackDraft(draft?: ProductDraft) {
     const { channel_changes, preparation_changes, ...fields } = draft?.fields ?? {};
     const changes: Changes = {};
     const edits: PreparationEdits = {};
-    for (const { item_id, channel, selected, price_override_pence } of channel_changes ?? []) {
+    if (fields.variants) fields.variants = fields.variants.map(row =>
+        row.item_id ? row : { ...row, client_key: newVariantKey() });
+    for (const { item_id: id, variant_index, channel, selected, price_override_pence } of channel_changes ?? []) {
+        const item_id = id ?? fields.variants[variant_index].client_key;
         changes[item_id + channel] = {
             item_id, channel, selected, price: price_override_pence ? (price_override_pence / 100).toFixed(2) : "",
         };
     }
-    for (const { item_id, ...values } of preparation_changes ?? []) {
+    for (const { item_id: id, variant_index, ...values } of preparation_changes ?? []) {
+        const item_id = id ?? fields.variants[variant_index].client_key;
         edits[item_id] = Object.fromEntries(Object.entries(values).map(([key, value]) => [
             key, value == null ? (key.endsWith("_allocated") ? "all" : "") : key.endsWith("_pence") || key.endsWith("_bps")
                 ? (Number(value) / 100).toFixed(2) : String(value),

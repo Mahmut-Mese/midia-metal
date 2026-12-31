@@ -4,7 +4,7 @@ import { productIdentifiers } from "./product-discovery";
 import type { VariantTableColumns } from "@/types/product";
 
 export type SizeFacts = {
-    item_id?: string; option?: string; value?: string;
+    item_id?: string; client_key?: string; option?: string; value?: string;
     attributes?: Record<string, string>; custom_fields?: Record<string, string>;
 };
 export type ProductFacts = {
@@ -17,10 +17,27 @@ export type Suggestions = Partial<Record<keyof Edit, Fact>>;
 const normalise = (key: string) => key.toLowerCase().replace(/£/g, "gbp").replace(/%/g, "percent")
     .replace(/[^a-z0-9$€]/g, "");
 
+const barcodeKeys = ["gtin", "gtin8", "gtin12", "gtin13", "gtin14", "gtinbarcodenumber",
+    "ean", "ean8", "ean13", "upc", "upca", "barcode", "barcodenumber"];
+const partKeys = ["mpn", "manufacturerpartnumber", "manufacturerpartnumbermpn", "partnumber"];
+const identifiers = new Set([...barcodeKeys, ...partKeys, "gtinexemption", "gtinexemptionreference", "sku", "asin"]);
+
+function sizeColumns(product: ProductFacts, row: SizeFacts) {
+    const table = product.variant_table_columns;
+    return row?.attributes ? table?.combination : row?.option?.toLowerCase() === "size" ? table?.size : table?.general;
+}
+
+export function cloneCustomFields(product: ProductFacts, row: SizeFacts) {
+    const columns = sizeColumns(product, row);
+    return Object.fromEntries(Object.entries(row.custom_fields ?? {}).filter(([key]) => {
+        const column = columns?.find(column => column.key === "custom:" + key);
+        return !identifiers.has(normalise(column?.label ?? key));
+    }));
+}
+
 // Custom columns keep their original key when an admin renames the label.
 function sizeFacts(product: ProductFacts, row: SizeFacts | undefined) {
-    const table = product.variant_table_columns;
-    const columns = row?.attributes ? table?.combination : row?.option?.toLowerCase() === "size" ? table?.size : table?.general;
+    const columns = sizeColumns(product, row);
     const facts = Object.entries(row?.attributes ?? {});
     if (row?.option && row.value) facts.push([row.option, row.value]);
     for (const [key, value] of Object.entries(row?.custom_fields ?? {})) {
@@ -37,7 +54,7 @@ export function channelDefaults(product: ProductFacts, item: PreparedItem, selec
     const suggestions: Suggestions = {};
     const inherited: Edit = {};
     if (!selected.length || !item.preparation) return { suggestions, edit: edits };
-    const variant = product.variants?.find(row => row.item_id === item.item_id);
+    const variant = product.variants?.find(row => (row.item_id || row.client_key) === item.item_id);
     const multiple = (product.channel_items?.length ?? 0) > 1 || (product.variants?.length ?? 0) > 1;
     const size = sizeFacts(product, variant);
     const specs = Object.entries(product.specifications ?? {});
@@ -59,14 +76,14 @@ export function channelDefaults(product: ProductFacts, item: PreparedItem, selec
         if (!fact || fact.value.length > max) return;
         suggestions[key] = fact;
         // Shared identifiers can be offered for confirmation, never copied to every size.
-        const confirm = multiple && fact.source !== "size" && (key === "gtin" || key === "gtin_exemption" || key === "mpn");
+        const confirm = (variant?.client_key || (multiple && fact.source !== "size")) &&
+            (key === "gtin" || key === "gtin_exemption" || key === "mpn");
         if (!approved && !confirm && saved[key] == null) inherited[key] = fact.value;
     }
     const manufacturer = read(["manufacturer", "manufacturername"]);
     const brand = read(["brand", "brandname"]);
-    const barcode = read(["gtin", "gtin8", "gtin12", "gtin13", "gtin14", "gtinbarcodenumber",
-        "ean", "ean8", "ean13", "upc", "upca", "barcode", "barcodenumber"]);
-    const mpn = read(["mpn", "manufacturerpartnumber", "manufacturerpartnumbermpn", "partnumber"]);
+    const barcode = read(barcodeKeys);
+    const mpn = read(partKeys);
     const ids = productIdentifiers({
         ...(!multiple ? product.specifications : {}), Manufacturer: manufacturer?.value, Brand: brand?.value,
         GTIN: barcode?.value.replace(/[ -]/g, ""), EAN: undefined, UPC: undefined, MPN: mpn?.value,

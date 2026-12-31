@@ -142,6 +142,40 @@ final class AmazonSandboxSubmissionTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_new_size_offers_stay_private_until_publish_and_use_the_new_sku(): void
+    {
+        Http::fake();
+        $saved = $this->postJson(self::PRODUCTS, $this->product())->assertCreated()->json();
+        $url = self::PRODUCTS.'/'.$saved['id'];
+        $saved['variants'][] = ['option' => 'Size', 'value' => '545 mm', 'price' => '£25.00', 'stock' => 4];
+        $saved['channel_changes'] = [[
+            'variant_index' => 2, 'channel' => 'amazon-uk', 'selected' => true, 'price_override_pence' => 2700,
+        ]];
+        $saved['preparation_changes'] = [['variant_index' => 2, 'brand' => 'Example', 'amazon_allocated' => 2]];
+        $saved['publication_action'] = 'draft';
+        $this->putJson($url, ['variants' => [...$saved['variants'], []]] + $saved)->assertUnprocessable();
+        $this->assertDatabaseEmpty('product_edit_drafts');
+        $this->putJson($url, $saved)->assertOk()->assertJsonCount(2, 'variants');
+        $draft = $this->getJson($url)->assertOk()->json('edit_draft');
+        $this->assertEquals($saved['channel_changes'], $draft['fields']['channel_changes']);
+        $this->assertEquals($saved['preparation_changes'], $draft['fields']['preparation_changes']);
+        $this->assertDatabaseCount('catalog_items', 2);
+        $this->assertDatabaseEmpty('channel_listings');
+
+        $published = $this->putJson($url, ['publication_action' => 'publish', 'draft_token' => $draft['token']] + $draft['fields'])
+            ->assertOk()->assertJsonPath('publication.website', true)->assertJsonCount(1, 'publication.amazon')
+            ->assertJsonPath('publication.amazon.0.status', 'blocked')->json();
+        $new = $published['variants'][2];
+        $this->assertSame($new['sku'], $published['publication']['amazon'][0]['sku']);
+        $this->assertDatabaseHas('channel_listings', [
+            'item_id' => $new['item_id'], 'channel' => 'amazon-uk', 'planned_units' => 2, 'price_override_pence' => 2700,
+        ]);
+        $this->assertDatabaseHas('catalog_items', ['id' => $new['item_id'], 'on_hand' => 4, 'amazon_allocated' => 0]);
+        $this->assertDatabaseHas('channel_item_profiles', ['item_id' => $new['item_id'], 'brand' => 'Example', 'amazon_match' => 'unreviewed']);
+        $this->assertDatabaseEmpty('product_edit_drafts');
+        Http::assertNothingSent();
+    }
+
     public function test_stale_edits_cannot_overwrite_publish_or_discard_a_newer_draft(): void
     {
         Http::fake();

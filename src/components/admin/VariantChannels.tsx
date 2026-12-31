@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { channelNames, destinations } from "@/lib/adminChannels";
+import type { SizeFacts } from "@/lib/channelDefaults";
 import {
     allocation, allocationTotal, availableUnits, hundredths, inputValue, marketplaces, sharesStock,
     type Edit, type Marketplace, type PreparationEdits, type Stock,
@@ -15,17 +16,18 @@ export type ChannelState = {
     onChange: (changes: Changes) => void;
     onPrepare: (edits: PreparationEdits) => void;
 };
-type Size = Stock & { item_id?: string; price?: string };
+type Size = Stock & SizeFacts & { price?: string };
 type OfferRow = { item: ChannelItem; price?: number; available: number | null; counted: boolean; balance: number | null };
 
-// Never join by array position, display label or price. Two distinct sizes may
-// have identical prices, and a cloned size has no marketplace identity yet.
+// A clone uses its own form key until the server assigns its inventory ID.
+// Never join by array position, display label or price.
 export function offerRows(product: ChannelProduct, entries: { variant: Size }[], edits: PreparationEdits) {
     const rows = new Map<string, OfferRow>();
     if (!product.id || product.inventory_review || product.price_on_request) return rows;
     const items = new Map(product.channel_items?.map(item => [item.item_id, item]));
     for (const { variant } of entries) {
-        const item = variant.item_id && items.get(variant.item_id);
+        const key = variant.item_id || variant.client_key;
+        const item = key && items.get(key);
         if (!item) continue;
         const edit = edits[item.item_id] ?? {};
         const counted = Boolean(product.track_stock && variant.stock != null && variant.stock !== "");

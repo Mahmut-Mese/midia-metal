@@ -13,7 +13,7 @@ export type ChannelItem = PreparedItem & {
 export type ChannelProduct = Stock & Omit<ProductFacts, "variants" | "channel_items"> & {
     id?: number; item_id?: string; sku?: string; product_code?: string; active?: boolean; price_on_request?: boolean;
     channel_items?: ChannelItem[]; price?: string;
-    inventory_review?: string;
+    inventory_review?: string; inventory_version?: number;
     track_stock?: boolean; stock_quantity?: Stock["stock"];
     variants?: (Stock & SizeFacts & { price?: string })[]; quantity_price_tiers?: QuantityPriceTierDraft[];
 };
@@ -149,7 +149,7 @@ function nextAction(product: ChannelProduct, item: ChannelItem | undefined, edit
     if (decision === "external") return "This listing is managed outside Midia.";
     if (market && !value(`${market}_category`)) return "Category missing. Choose one in Marketplace details.";
     if (!product.track_stock) return "Enable Track Stock and enter a stock count.";
-    const variant = product.variants?.find(row => row.item_id === item.item_id);
+    const variant = product.variants?.find(row => (row.item_id || row.client_key) === item.item_id);
     const stock = variant ?? (product.variants?.length ? {} : { ...product, stock: product.stock_quantity });
     if (market && !sharesStock(item, market)) {
         if (!allocation(item, edit, market)) return "Assign units in Prices & stock.";
@@ -292,7 +292,7 @@ export default function ProductChannels({ product, focusItem, changes, preparati
             {!creating && !blocked && onPrepare && item.preparation && <ChannelPreparation key={item.item_id}
                 item={item} edit={details.edit} suggestions={details.suggestions} update={prepare} selected={selectedMarkets}
                 productName={product.name ?? ""} google={selected.some(googleLabel)} />}
-            {!creating && selected.length > 0 &&
+            {!creating && selected.length > 0 && !item.item_id.startsWith("new:") &&
                 <details className="rounded-md border border-gray-200 bg-white px-3 py-2 text-xs leading-5 text-gray-700">
                     <summary className="cursor-pointer font-semibold text-[#10275c]">Readiness · Last saved
                         <span className="ml-2 font-normal">{needsReview

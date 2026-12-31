@@ -367,7 +367,51 @@ it("keeps approved selections and excludes externally managed sizes from bulk ed
     ]);
 });
 
-it("keeps unsaved clones out of channel edits and discards the choices for a removed size", async () => {
+it("clones the current prices, stock and channel settings without inheriting approvals or reservations", async () => {
+    const source = {
+        ...item, approved: ["amazon"], stock_limits: { amazon: null, ebay: 1 },
+        drafts: [...item.drafts, { channel: "ebay-uk", price_override_pence: null }],
+    };
+    await open(true, false, { channel_items: [source, product.channel_items[1]] });
+    change("Physical stock for FILTER-A", "11");
+    change("Amazon UK price in pounds for FILTER-A", "131.25");
+    change("Amazon UK stock for FILTER-A", "0");
+    fireEvent.click(screen.getByLabelText("Offer FILTER-A on Google Ads"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Clone" })[0]);
+
+    const copy = within(screen.getByLabelText("Offer Row 2 on Amazon UK").closest("tr")!);
+    const finish = copy.getByLabelText("Finish");
+    expect(finish).toHaveFocus();
+    expect(copy.getByText("Change an option before saving.")).toBeVisible();
+    expect(copy.getByLabelText("Offer Row 2 on Amazon UK")).toBeChecked();
+    expect(copy.getByLabelText("Offer Row 2 on Amazon UK")).toBeEnabled();
+    expect(copy.getByLabelText("Offer Row 2 on Google Ads")).toBeChecked();
+    expect(copy.getByLabelText("Physical stock for Row 2")).toHaveValue(11);
+    expect(copy.getByText("10 available")).toBeVisible();
+    expect(copy.getByLabelText("Amazon UK stock for Row 2")).toHaveValue(0);
+    expect(copy.getByLabelText("eBay UK stock for Row 2")).toHaveValue(1);
+    expect(copy.getByLabelText("Amazon UK price in pounds for Row 2")).toHaveValue("131.25");
+    change("Website price in pounds for Row 2", "99");
+    expect(copy.getByLabelText("eBay UK price in pounds for Row 2")).toHaveValue("99.00");
+    change("Amazon UK price in pounds for Row 2", "111.25");
+    expect(screen.getByLabelText("Amazon UK price in pounds for FILTER-A")).toHaveValue("131.25");
+
+    fireEvent.change(finish, { target: { value: "C" } });
+    fireEvent.blur(finish);
+    expect(screen.queryByText("Change an option before saving.")).toBeNull();
+    const body = await save();
+    expect(body.variants[1]).toMatchObject({ attributes: { Finish: "C" }, stock: 11, safety_stock: 1 });
+    expect(body.variants[1]).not.toHaveProperty("item_id");
+    expect(body.variants[1]).not.toHaveProperty("client_key");
+    expect(body.channel_changes).toEqual(expect.arrayContaining([
+        { variant_index: 1, channel: "amazon-uk", selected: true, price_override_pence: 11125 },
+        { variant_index: 1, channel: "ebay-uk", selected: true, price_override_pence: null },
+        { variant_index: 1, channel: "google-ads", selected: true },
+    ]));
+    expect(body.preparation_changes).toContainEqual(expect.objectContaining({ variant_index: 1, amazon_allocated: 0, ebay_allocated: 1 }));
+});
+
+it("discards the choices for a removed saved size and a removed clone", async () => {
     await open(true, false, {
         channel_items: product.channel_items.map(row => ({ ...row, stock_limits: { amazon: null, ebay: null } })),
     });
@@ -377,12 +421,33 @@ it("keeps unsaved clones out of channel edits and discards the choices for a rem
     fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);
     expect(screen.queryByLabelText("Offer FILTER-B on eBay UK")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Clone" }));
+    fireEvent.click(screen.getByLabelText("Offer Row 2 on eBay UK"));
+    change("eBay UK stock for Row 2", "3");
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);
     expect(screen.getAllByLabelText(/Offer .* on Amazon UK/)).toHaveLength(1);
-    const clonedFinish = screen.getAllByLabelText("Finish")[1];
-    fireEvent.change(clonedFinish, { target: { value: "C" } });
-    fireEvent.blur(clonedFinish);
     const body = await save();
     expect(body).not.toHaveProperty("channel_changes");
     expect(body).not.toHaveProperty("preparation_changes");
-    expect(body.variants[1]).not.toHaveProperty("item_id");
+    expect(body.variants).toHaveLength(1);
+});
+
+it("keeps the right offers when cloning a clone and removing the earlier copy", async () => {
+    await open(true, false, {
+        channel_items: product.channel_items.map(row => ({ ...row, stock_limits: { amazon: null, ebay: null } })),
+    });
+    fireEvent.click(screen.getAllByRole("button", { name: "Clone" })[0]);
+    change("Amazon UK price in pounds for Row 2", "145.50");
+    fireEvent.click(screen.getAllByRole("button", { name: "Clone" })[1]);
+    expect(screen.getByLabelText("Amazon UK price in pounds for Row 3")).toHaveValue("145.50");
+    change("Amazon UK price in pounds for Row 2", "99");
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);
+    expect(screen.getByLabelText("Amazon UK price in pounds for Row 2")).toHaveValue("145.50");
+    const finish = screen.getAllByLabelText("Finish")[1];
+    fireEvent.change(finish, { target: { value: "C" } });
+    fireEvent.blur(finish);
+    const body = await save();
+    expect(body.channel_changes).toEqual([
+        { variant_index: 1, channel: "amazon-uk", selected: true, price_override_pence: 14550 },
+    ]);
+    expect(body.preparation_changes).toEqual([expect.objectContaining({ variant_index: 1, amazon_allocated: null })]);
 });

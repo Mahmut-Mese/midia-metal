@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Copy, Trash2 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { buildVariantValueFromDimensions, normalizeShippingNumber, normalizeVariantStock, stripCurrencyForAdmin } from "@/lib/adminProductUtils";
@@ -64,6 +64,7 @@ function Attribute({ value, name, commit }: { value: string; name: string; commi
 
 export default function VariantEditor({ product, channelState, tab: requestedTab, matrix, onTab, onTracking, unit, onUnit, entries, groups, options,
     collapsed, onCollapse, columns, draft, onField, onClone, onRemove, onAdd }: Props) {
+    const focusClone = useRef<number | null>(null);
     const tab = requestedTab === "matrix" && !matrix ? "prices" : requestedTab;
     const prices = tab === "prices";
     const offers = offerRows(product, entries, channelState.edits);
@@ -82,24 +83,40 @@ export default function VariantEditor({ product, channelState, tab: requestedTab
 
     function row(variant: Variant, index: number | null) {
         const adding = index === null;
-        const offer = variant.item_id ? offers.get(variant.item_id) : undefined;
+        const key = variant.item_id || variant.client_key;
+        const offer = key ? offers.get(key) : undefined;
         const single = !adding && !groups && !product.variants?.length && Boolean(product.item_id);
-        const sku = offer?.item.sku || variant.sku || (single && product.product_code);
+        const sku = offer?.item.sku || variant.sku || (single && product.product_code) || (variant.client_key && `Row ${index + 1}`);
         const name = adding ? "new size" : sku || variant.value || `row ${index + 1}`;
         const update = (field: string, value: unknown) => onField(index, field, value);
         const generated = !groups && adding && buildVariantValueFromDimensions("Size", variant.shipping_length_cm,
             variant.shipping_width_cm, variant.shipping_height_cm);
         const size = single ? "Standard" : String(variant.value || "").replace(/^Size\s*:\s*/i, "");
-        return <tr key={variant.item_id || (adding ? "draft" : index)} className="grid grid-cols-2 items-start px-1 py-2 align-top hover:bg-slate-50 lg:table-row">
+        const duplicate = variant.client_key && entries.some(({ variant: other, index: otherIndex }) => otherIndex !== index &&
+            (groups ? options.every(option => other.attributes?.[option]?.trim() === variant.attributes?.[option]?.trim())
+                : other.option === variant.option && other.value?.trim() === variant.value?.trim()));
+        return <tr key={key || (adding ? "draft" : index)} ref={variant.client_key ? node => {
+            if (!node || index === null || focusClone.current !== index) return;
+            focusClone.current = null;
+            const field = node.querySelector<HTMLInputElement>("input");
+            field?.focus();
+            field?.select();
+        } : undefined} className="grid grid-cols-2 items-start px-1 py-2 align-top hover:bg-slate-50 lg:table-row">
             <th scope="row" className="col-span-2 col-start-1 row-start-1 px-1.5 py-2 pr-24 text-left font-medium text-[#10275c] lg:min-w-[9.5rem] lg:max-w-[15rem] lg:px-3">
                 {adding ? (!groups && !generated
                     ? <input type="text" aria-label="New size label" placeholder="Size label (optional)" value={variant.value ?? ""}
                         onChange={event => update("value", event.target.value)} className={input + " w-full min-w-[9rem]"} />
                     : generated || "New combination") : <>
-                    {!groups && <span className="block">{size}</span>}
+                    {!groups && (variant.client_key ?
+                        <input type="text" aria-label={`Size label for Row ${index + 1}`} required value={variant.value ?? ""}
+                            onChange={event => update("value", event.target.value)} className={input + " w-full min-w-[9rem]"} />
+                        : <span className="block">{size}</span>)}
                     <span className="block break-words font-mono text-xs font-normal text-slate-600 [overflow-wrap:anywhere]">
                         {sku || (groups ? `Row ${index + 1}` : "New size")}
                     </span>
+                    {duplicate && <span className="block text-xs font-normal text-amber-800">
+                        {groups ? "Change an option before saving." : "Change the size label before saving."}
+                    </span>}
                 </>}
                 {prices && offer && <StockWarnings row={offer} edit={channelState.edits[offer.item.item_id] ?? {}} />}
                 {!prices && variant.shipping_class === "freight" &&
@@ -137,7 +154,7 @@ export default function VariantEditor({ product, channelState, tab: requestedTab
                         (offer.available < 0 ? "text-red-700" : "text-slate-600")}>{offer.available} available</span>}
                 </td>
                 {marketSpan > 0 && adding ? <td colSpan={marketSpan} className="col-span-2 px-3 py-3 text-xs text-gray-600 lg:border-l">
-                    New sizes need a saved SKU before you can choose channels.
+                    Clone a row to copy its channel settings.
                 </td> : <>
                     {markets.map(({ market, count }) =>
                         <OfferCells key={market} market={market} expanded={count > 0} row={offer} state={channelState} />)}
@@ -164,7 +181,10 @@ export default function VariantEditor({ product, channelState, tab: requestedTab
                 {adding ? <button type="button" onClick={onAdd}
                     className="rounded-md bg-orange px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-orange-hover">Add</button>
                     : !single && <div className="flex justify-end gap-1">
-                        <button type="button" title="Clone" aria-label="Clone" onClick={() => onClone(index)}
+                        <button type="button" title="Clone" aria-label="Clone" onClick={() => {
+                            focusClone.current = index + 1;
+                            onClone(index);
+                        }}
                             className="rounded-md p-2 text-slate-600 hover:bg-slate-100"><Copy className="h-4 w-4" /></button>
                         <button type="button" title="Remove" aria-label="Remove" onClick={() => onRemove(index)}
                             className="rounded-md p-2 text-red-600 hover:bg-red-50"><Trash2 className="h-4 w-4" /></button>
@@ -199,8 +219,6 @@ export default function VariantEditor({ product, channelState, tab: requestedTab
                             {!product.track_stock && <p className="text-amber-800">Tick Track Stock above, then enter a physical count to set marketplace limits.</p>}
                             <BulkChannelEdits rows={rows} state={channelState} />
                         </>}
-                        {product.id && entries.length > 0 && rows.length < entries.length &&
-                            <p>Only sizes with a saved SKU can have individual marketplace offers.</p>}
                     </>}
                     {!product.id && <InitialOffers product={product} state={channelState} />}
                 </> : <>
