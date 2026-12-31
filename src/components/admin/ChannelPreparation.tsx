@@ -4,8 +4,8 @@ import EbayCategoryField from "./EbayCategoryField";
 import { AmazonCategoryField } from "./MarketplaceCategoryField";
 import type { Suggestions } from "@/lib/channelDefaults";
 import {
-    allocation, allocationTotal, availableUnits, reservedUnits, inputValue, marketplaces, sharesStock,
-    type Edit, type Marketplace, type PreparedItem, type Stock,
+    inputValue, marketplaces, sharesStock,
+    type Edit, type Marketplace, type PreparedItem,
 } from "@/lib/channelPreparation";
 
 type Props = {
@@ -14,8 +14,6 @@ type Props = {
     edit: Edit;
     suggestions: Suggestions;
     update: (patch: Edit) => void;
-    stock: Stock;
-    tracking: boolean;
     google: boolean;
     selected: Marketplace[];
 };
@@ -24,40 +22,7 @@ const field = "mt-1 block w-full rounded-md border border-gray-300 bg-white px-2
 const summary = "cursor-pointer py-2 text-sm font-medium text-[#10275c]";
 const grid = "grid gap-3 sm:grid-cols-2";
 
-export function SharedStockField({ item, edit, update, market, available, sku }: Pick<Props, "item" | "edit" | "update"> & {
-    market: Marketplace; available: number | null; sku?: string;
-}) {
-    const key = `${market}_allocated` as const;
-    const name = channelNames[`${market}-uk`];
-    const external = inputValue(item, edit, `${market}_match`) === "external";
-    const disabled = external || available == null || available < 0;
-    const max = Math.max(0, available ?? 0);
-    const limit = edit[key] ?? String(item.stock_limits?.[market] ?? "all");
-    const all = limit === "all";
-    const invalid = !disabled && !all && (!/^\d+$/.test(limit) || (edit[key] != null && Number(limit) > max));
-    const displayed = disabled ? "" : all ? max : limit === "" ? "" : Math.min(max, Number(limit));
-    return <>
-        <label className="block">
-            {!sku && name + " units"}
-            <input type="number" inputMode="numeric" aria-label={sku ? `${name} stock for ${sku}` : undefined}
-                className={sku ? "w-full min-w-[4rem] rounded-md border border-gray-300 px-2 py-1.5 text-right text-sm disabled:bg-gray-100" : field} min={0} max={max} step={1}
-                required disabled={disabled} aria-invalid={invalid}
-                value={displayed} onChange={event => {
-                    const raw = event.target.value;
-                    if (raw === "" || /^\d+$/.test(raw)) update({ [key]: raw === "" ? "" : String(Math.min(max, Number(raw))) });
-                }} />
-        </label>
-        {external ? <p>Managed in seller portal</p> : <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
-            <button type="button" disabled={disabled} aria-label={`Use all available stock for ${name}${sku ? " · " + sku : ""}`}
-                className="font-medium text-indigo-700 underline underline-offset-2 disabled:text-gray-500"
-                onClick={() => update({ [key]: "all" })}>All</button>
-            {!disabled && <span className="text-xs text-gray-600">{all ? (sku ? "" : "Automatic") : limit && (sku ? `Cap ${limit}` : `Limit ${limit}`)}</span>}
-        </div>}
-        {invalid && <p role="alert" className="text-red-700">Enter 0 to {max} or choose All.</p>}
-    </>;
-}
-
-export default function ChannelPreparation({ item, productName, edit, suggestions, update, stock, tracking, google, selected }: Props) {
+export default function ChannelPreparation({ item, productName, edit, suggestions, update, google, selected }: Props) {
     const [expanded, setExpanded] = useState(false);
     const value = (key: keyof Edit) => inputValue(item, edit, key);
     const amazonNew = selected.includes("amazon") && value("amazon_match") === "new";
@@ -69,25 +34,14 @@ export default function ChannelPreparation({ item, productName, edit, suggestion
     // the draft is removed, including while an unlink is pending.
     const listings = marketplaces.filter(market => selected.includes(market)
         || item.preparation?.[`${market}_match`] === "link" || value(`${market}_match`) === "link");
-    const total = allocationTotal(item, edit);
-    const reserved = reservedUnits(item, edit);
-    const counted = tracking && stock.stock != null && stock.stock !== "";
-    const safety = Number(stock.safety_stock || 0);
-    const held = stock.held_stock ?? 0;
-    const balance = counted && total != null ? Number(stock.stock) - safety - held - total : null;
-    const available = availableUnits(item, edit, stock, tracking);
-    const shared = selected.some(market => sharesStock(item, market));
-    const released = marketplaces.some(market => !sharesStock(item, market) && Number(item.preparation?.[`${market}_allocated`]) > 0 &&
-        allocation(item, edit, market) === 0);
-
-    function input(key: keyof Edit, label: string, { maxLength = 128, disabled = false, optional = false }:
-        { maxLength?: number; disabled?: boolean; optional?: boolean | string } = {}) {
-        const mode = key.endsWith("_allocated") || key === "gtin" ? "numeric" : "text";
+    function input(key: keyof Edit, label: string, { maxLength = 128, optional = false }:
+        { maxLength?: number; optional?: boolean | string } = {}) {
+        const mode = key === "gtin" ? "numeric" : "text";
         const suggestion = suggestions[key];
         return <div className="min-w-0">
             <label className="block">
                 {label}{optional && <span className="text-gray-600"> ({optional === true ? "optional" : optional})</span>}
-                <input type="text" className={field} inputMode={mode} maxLength={maxLength} disabled={disabled}
+                <input type="text" className={field} inputMode={mode} maxLength={maxLength}
                     value={value(key)} onChange={event => update({ [key]: event.target.value })} />
             </label>
             {suggestion && (value(key) === suggestion.value ?
@@ -157,7 +111,7 @@ export default function ChannelPreparation({ item, productName, edit, suggestion
 
     return <div className="divide-y divide-gray-200 border-t border-gray-200 text-xs leading-5 text-gray-700">
         <details className="pb-1" onToggle={event => setExpanded(event.currentTarget.open)}>
-            <summary className={summary}>Marketplace details {listings.length > 0 && "and listing matches"}</summary>
+            <summary className={summary}>Marketplace details and listing matches</summary>
             <div className={grid}>
                 {input("brand", "Brand", { optional: !active })}
                 {input("manufacturer", "Manufacturer", { optional: !selected.length })}
@@ -175,35 +129,7 @@ export default function ChannelPreparation({ item, productName, edit, suggestion
                 <p className="mb-2 font-medium text-[#10275c]">Review the last imported offers. Approved listings sync automatically when enabled.</p>
                 <div className={grid}>{listings.map(listing)}</div>
             </>}
+            {google && <p className="py-2">Google automatically assigns a category for Google Shopping and Google Ads.</p>}
         </details>
-        {google && <p className="py-2">Google automatically assigns a category for Google Shopping and Google Ads.</p>}
-        {google && <p className="py-2">
-            {available != null && available >= 0 ? `Website and Google share ${available} available units.`
-                : "Google shares website stock. Check Track Stock and the physical count in Stock details."}
-        </p>}
-        {selected.length > 0 && <details>
-            <summary className={summary}>{shared ? "Shared stock" : "Stock allocation"}
-                {available != null && available >= 0 && <span className="ml-2 text-xs font-normal">{shared ? `${available} available` : `Website & Google · ${available}`}</span>}
-            </summary>
-            <p className="mb-2">{counted
-                ? `Physical count ${stock.stock} · Held ${held} · Safety stock ${safety}${reserved ? " · Reserved " + reserved : ""}`
-                : "Enable Track Stock and confirm the physical count in Stock details before allocating units."}</p>
-            <div className={grid + " mb-2"}>
-                {selected.map(market => <div key={market}>
-                    {sharesStock(item, market) ? <SharedStockField item={item} market={market}
-                        available={available} edit={edit} update={update} /> : input(`${market}_allocated`, channelNames[`${market}-uk`] + " units", {
-                        maxLength: 10, disabled: value(`${market}_match`) === "external" || (!counted && allocation(item, edit, market) === 0),
-                    })}
-                </div>)}
-            </div>
-            {shared && <p className="mb-2">All follows available website stock as orders and restocks change it. Enter a limit to show fewer units, or 0 to pause sales. Marketplace updates can take time.</p>}
-            {selected.some(market => !sharesStock(item, market)) &&
-                <p className="mb-2">Channels without All have dedicated stock. Withdraw an approved listing before releasing its units.</p>}
-        </details>}
-        {released && <p className="py-1 font-medium text-amber-800">This clears the plan. To release previously allocated units, withdraw any approved listing first.</p>}
-        {total == null && <p role="alert" className="py-1 text-red-700">Enter whole, non-negative units for each allocation.</p>}
-        {balance != null && balance < 0 && <p role="alert" className="py-1 text-red-700">
-            Short by {-balance} units. Check the physical count, safety stock and allocations.
-        </p>}
     </div>;
 }

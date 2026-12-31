@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import ProductChannels, { channelChanges, createdDraftSummary, initialChannels, ProductDraftSummary } from "./ProductChannels";
+import ProductChannels, { channelChanges, createdDraftSummary, initialChannels, ProductDraftSummary, type Changes } from "./ProductChannels";
+import { InitialOffers } from "./VariantChannels";
 
 afterEach(cleanup);
 
@@ -12,48 +13,64 @@ const product = {
     id: 10, active: true, channel_items: [item, { ...item, item_id: "second", sku: "BF-445X445X47", size: "445 × 445 × 47 mm", website_price_pence: 1600, drafts: [] }],
 };
 
-it("shows the website and each channel immediately, keeping free and paid Shopping separate by size", () => {
-    const onChange = vi.fn();
-    const { rerender } = render(<ProductChannels product={product} changes={{}} onChange={onChange} />);
+it("summarises selection by size and provides a single jump to edit offers", () => {
+    const onEditSizes = vi.fn();
+    const { rerender } = render(<ProductChannels product={product} changes={{}} onEditSizes={onEditSizes} />);
     const panel = within(screen.getByRole("region", { name: "Sales channels" }));
+    const row = (name: string) => within(panel.getByRole("list", { name: "Channel selection by size" })).getByText(name).closest("li");
     expect(panel.getByText("Website · Active")).toBeVisible();
-    const free = panel.getByRole("checkbox", { name: "Google Shopping – Free listings" });
-    const paid = panel.getByRole("checkbox", { name: "Google Ads – Paid Shopping" });
-    expect(free).toBeChecked();
-    expect(paid).not.toBeChecked();
-    fireEvent.click(paid);
-    const changes = onChange.mock.calls[0][0];
-    expect(channelChanges(changes)).toEqual([{ item_id: "first", channel: "google-ads", selected: true }]);
-    rerender(<ProductChannels product={product} changes={changes} onChange={onChange} />);
-    expect(free).toBeChecked();
-    expect(paid).toBeChecked();
-    expect(panel.getByText("Free listings · £17.00")).toBeVisible();
-    expect(panel.getByText("Paid Shopping · £17.00")).toBeVisible();
-    expect(panel.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(row("Google Shopping")).toHaveTextContent("1/2");
+    expect(row("Google Ads")).toHaveTextContent("0/2");
+    expect(panel.queryByRole("checkbox")).toBeNull();
+    expect(panel.queryByRole("spinbutton")).toBeNull();
+    expect(panel.queryByRole("textbox")).toBeNull();
+    fireEvent.click(panel.getByRole("button", { name: "Edit prices and stock by size" }));
+    expect(onEditSizes).toHaveBeenCalledOnce();
+    const changes: Changes = {
+        "firstgoogle-ads": { item_id: "first", channel: "google-ads", selected: true, price: "" },
+        "secondamazon-uk": { item_id: "second", channel: "amazon-uk", selected: true, price: "" },
+    };
+    rerender(<ProductChannels product={product} changes={changes} onEditSizes={onEditSizes} />);
     fireEvent.change(panel.getByLabelText("Product or size"), { target: { value: "second" } });
-    expect(free).not.toBeChecked();
-    expect(paid).not.toBeChecked();
-    expect(panel.getByText("Paid Shopping · £16.00")).toBeVisible();
-    fireEvent.click(panel.getByRole("checkbox", { name: "Amazon UK" }));
-    expect(channelChanges(onChange.mock.calls[1][0])).toEqual([
+    expect(row("Google Shopping")).toHaveTextContent("1/2");
+    expect(row("Google Ads")).toHaveTextContent("1/2");
+    expect(row("Amazon UK")).toHaveTextContent("1/2");
+    expect(channelChanges(changes)).toEqual([
         { item_id: "first", channel: "google-ads", selected: true },
         { item_id: "second", channel: "amazon-uk", selected: true, price_override_pence: null },
     ]);
 });
 
-it("allows all destinations before the first save without assuming a single size price", () => {
+it("combines duplicate issues in one expandable list without hiding the affected channels", () => {
+    const drafts = [...item.drafts, { channel: "google-ads" as const, price_override_pence: null }];
+    render(<ProductChannels product={{ ...product, channel_items: [{ ...item, drafts }] }} changes={{}} publication />);
+    const issues = screen.getByText("Issues to resolve (1)");
+    const reason = screen.getByText(/Enable Track Stock/);
+    expect(reason).not.toBeVisible();
+    fireEvent.click(issues);
+    expect(reason).toBeVisible();
+    expect(reason).toHaveTextContent("Google Shopping and Google Ads");
+    expect(screen.getByText(/Google publishing is off/)).toBeVisible();
+});
+
+it("sets initial defaults in the lower editor without assuming a single size price", () => {
     const onChange = vi.fn();
-    const newProduct = { price: "£20.00", variants: [{ price: "£25.00" }, { price: "£28.00" }] };
-    const { rerender } = render(<ProductChannels product={newProduct} changes={{}} onChange={onChange} />);
+    const product = { price: "£20.00", variants: [{ price: "£25.00" }, { price: "£28.00" }] };
+    const form = (changes: Changes) => <>
+        <ProductChannels product={product} changes={changes} />
+        <InitialOffers product={product} state={{ changes, onChange, edits: {}, onPrepare: vi.fn() }} />
+    </>;
+    const { rerender } = render(form({}));
     expect(screen.getByText("Website · Unsaved")).toBeVisible();
     expect(screen.queryByRole("combobox")).toBeNull();
-    expect(screen.getByText(/for every size/)).toBeVisible();
-    for (const choice of screen.getAllByRole("checkbox")) {
+    const choices = screen.getAllByRole("checkbox");
+    expect(choices).toHaveLength(4);
+    for (const choice of choices) {
         expect(choice).toBeEnabled();
         fireEvent.click(choice);
-        rerender(<ProductChannels product={newProduct} changes={onChange.mock.lastCall![0]} onChange={onChange} />);
+        rerender(form(onChange.mock.lastCall![0]));
     }
-    expect(screen.getByText("4 selected")).toBeVisible();
+    expect(screen.getAllByText("2/2")).toHaveLength(4);
     expect(screen.queryByText(/£25.00/)).toBeNull();
     expect(screen.queryByText(/Local checks passed/)).toBeNull();
     expect(initialChannels(onChange.mock.lastCall![0])).toEqual([
@@ -77,15 +94,11 @@ it.each([
     [{ id: 12, active: true, price_on_request: true }, "Website · Enquiry", /Set a fixed price/],
     [{ id: 13, active: true, inventory_review: "Check duplicate rows." }, "Website · Active", /Review the options/],
 ] as const)("explains why unavailable channels are disabled for %o", (row, status, reason) => {
-    render(<ProductChannels product={row} changes={{}} onChange={vi.fn()} />);
+    render(<ProductChannels product={row} changes={{}} />);
     expect(screen.getByText(status)).toBeVisible();
     expect(screen.getByText(reason)).toBeVisible();
-    const choices = screen.getAllByRole("checkbox");
-    expect(choices).toHaveLength(4);
-    for (const choice of choices) {
-        expect(choice).toBeVisible();
-        expect(choice).toBeDisabled();
-    }
+    expect(screen.getAllByText("Unavailable")).toHaveLength(4);
+    expect(screen.queryByRole("checkbox")).toBeNull();
 });
 
 it("shows each saved draft destination once across all sizes in the Products list", () => {
@@ -103,51 +116,51 @@ const amazon = {
 it("updates QA publication warnings from edits before saving, independently of last saved checks", () => {
     const row = { ...product, channel_items: [amazon], track_stock: true };
     const panel = (edit = {}) => <ProductChannels publication product={row} changes={{}}
-        preparationEdits={{ first: edit }} onChange={vi.fn()} />;
+        preparationEdits={{ first: edit }} />;
     const { rerender } = render(panel());
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent("Publish shows this product on the QA website.");
-    expect(notice).toHaveTextContent("Amazon UK · Sandbox only This product won’t be submitted. Category missing.");
+    expect(notice).toHaveTextContent("Category missing.");
     expect(notice).toBeVisible();
     rerender(panel({ amazon_category: "Filters" }));
     expect(notice).not.toHaveTextContent("Category missing");
     expect(notice).toHaveTextContent("Assign units");
     rerender(panel({ amazon_category: "Filters", amazon_allocated: "1" }));
-    expect(notice).toHaveTextContent("No public listing is created");
-    expect(notice).not.toHaveTextContent("won’t be submitted");
+    expect(notice).toHaveTextContent("Amazon UK uses the sandbox only.");
+    expect(notice).not.toHaveTextContent("Issues to resolve");
     rerender(panel({ amazon_category: " ", amazon_allocated: "1" }));
     expect(notice).toHaveTextContent("Category missing");
 });
 
 it("warns about another selected size and removes the warning when unchecked", () => {
     const row = { ...product, channel_items: [item, { ...amazon, item_id: "second", sku: "FILTER-2" }] };
-    const { rerender } = render(<ProductChannels publication product={row} changes={{}} onChange={vi.fn()} />);
+    const { rerender } = render(<ProductChannels publication product={row} changes={{}} />);
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent("Google Shopping");
-    expect(notice).toHaveTextContent("FILTER-2 won’t be submitted. Category missing.");
+    expect(notice).toHaveTextContent("FILTER-2 · Category missing.");
     rerender(<ProductChannels publication product={row} changes={{
         "secondamazon-uk": { item_id: "second", channel: "amazon-uk", selected: false, price: "" },
-    }} onChange={vi.fn()} />);
-    expect(notice).not.toHaveTextContent("Amazon UK");
+    }} />);
+    expect(notice).not.toHaveTextContent("Category missing");
     expect(notice).toHaveTextContent("Google Shopping");
 });
 
 it("explains how new and inactive products can be prepared for publication", () => {
     const changes = { "amazon-uk": { channel: "amazon-uk" as const, selected: true, price: "" } };
-    const { rerender } = render(<ProductChannels publication product={{ active: true }} changes={changes} onChange={vi.fn()} />);
+    const { rerender } = render(<ProductChannels publication product={{ active: true }} changes={changes} />);
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent("Save a draft and reopen it");
-    rerender(<ProductChannels publication product={{ active: false }} changes={changes} onChange={vi.fn()} />);
+    rerender(<ProductChannels publication product={{ active: false }} changes={changes} />);
     expect(notice).toHaveTextContent("Turn on Active");
     expect(notice).not.toHaveTextContent("Publish shows");
 });
 
 it("uses suggested categories until an admin explicitly clears them", () => {
     const row = { ...product, specifications: { "Amazon category": "Filters" }, channel_items: [amazon] };
-    const { rerender } = render(<ProductChannels publication product={row} changes={{}} onChange={vi.fn()} />);
+    const { rerender } = render(<ProductChannels publication product={row} changes={{}} />);
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent("Enable Track Stock");
-    rerender(<ProductChannels publication product={row} changes={{}} onChange={vi.fn()}
+    rerender(<ProductChannels publication product={row} changes={{}}
         preparationEdits={{ first: { amazon_category: "" } }} />);
     expect(notice).toHaveTextContent("Category missing");
 });

@@ -9,7 +9,7 @@ vi.mock('@/components/admin/RichTextEditor', () => ({ default: () => null }));
 
 const fetchMock = vi.mocked(apiFetch);
 const writes = () => fetchMock.mock.calls.filter(([, options]) => options?.method && options.method !== 'GET');
-const channels = () => within(screen.getByRole('region', { name: 'Sales channels' }));
+const channels = () => within(screen.getByRole('group', { name: 'Channels for all new sizes' }));
 const amazon = () => channels().getByRole('checkbox', { name: 'Amazon UK' });
 const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
@@ -60,7 +60,7 @@ it('selects channels before adding a size and creates the product and drafts in 
   change('Amazon UK price in pounds', '19.95');
   fireEvent.click(channels().getByRole('checkbox', { name: /Google Ads/ }));
   expect(channels().getByRole('checkbox', { name: /Google Shopping/ })).not.toBeChecked();
-  change('Price', '15.00');
+  change('Website price in pounds for new size', '15.00');
   const row = screen.getByLabelText('New size label').closest('tr')!;
   fireEvent.click(within(row).getByRole('button', { name: 'Add' }));
   expect(amazon()).toBeChecked();

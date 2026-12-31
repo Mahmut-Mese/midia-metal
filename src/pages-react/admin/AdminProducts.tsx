@@ -799,9 +799,10 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                 [field]: value,
             };
 
-            if (["shipping_length_cm", "shipping_width_cm", "shipping_height_cm"].includes(field)) {
+            if (String(nextVariant.option).toLowerCase() === "size" &&
+                ["shipping_length_cm", "shipping_width_cm", "shipping_height_cm"].includes(field)) {
                 const generatedValue = buildVariantValueFromDimensions(
-                    "Size",
+                    nextVariant.option,
                     nextVariant.shipping_length_cm,
                     nextVariant.shipping_width_cm,
                     nextVariant.shipping_height_cm,
@@ -813,23 +814,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
             }
 
             variants[index] = nextVariant;
-
-            return {
-                ...prev,
-                variants,
-            };
-        });
-    };
-
-    const updateOtherVariantField = (index: number, field: string, value: unknown) => {
-        setCurrentProduct((prev: any) => {
-            if (!prev) return prev;
-
-            const variants = [...(prev.variants || [])];
-            variants[index] = {
-                ...variants[index],
-                [field]: value,
-            };
 
             return {
                 ...prev,
@@ -1168,9 +1152,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
             label: `Column: ${column.label}`,
         })),
     ];
-    const sizeVariantEntries = (currentProduct?.variants || []).flatMap((variant: any, index: number) => (
-        String(variant?.option ?? "").toLowerCase() === "size" ? [{ variant, index }] : []
-    ));
     const combinationGroupSource = selectionTableConfig.tab_option && combinationVariantEntries.length > 0
         ? selectionTableConfig.tab_option
         : (combinationOptionNames[0] || "");
@@ -1203,7 +1184,12 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     };
 
     const combinations = currentProduct?.variant_mode === "combination";
-    const sizeRows = combinations ? combinationVariantEntries : sizeVariantEntries;
+    // A saved product without options owns one inventory item on the product itself.
+    // Project it into the same editor without manufacturing a variant in the payload.
+    const singleItem = !combinations && currentProduct?.item_id && !currentProduct.variants?.length;
+    const sizeRows = singleItem
+        ? [{ index: 0, variant: { ...currentProduct, stock: currentProduct.stock_quantity } }]
+        : combinationVariantEntries;
     const combinationIssue = combinations ? combinationError(combinationOptionNames, currentProduct.variants || [],
         currentProduct.price_on_request, currentProduct.track_stock) : "";
     const matrix = combinations && !currentProduct.price_on_request
@@ -1252,6 +1238,8 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
         if (index === null) {
             if (combinations) setNewCombinationVariant(prev => ({ ...prev, [field]: value }));
             else setNewSizeVariant(prev => ({ ...prev, [field]: value }));
+        } else if (singleItem) {
+            setCurrentProduct((prev: typeof currentProduct) => ({ ...prev, [field === "stock" ? "stock_quantity" : field]: value }));
         } else if (combinations) updateCombinationVariantField(index, field, value);
         else updateSizeVariantField(index, field, value);
     };
@@ -1401,7 +1389,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
             {
                 isEditing && (
                     <AdminDialog onClose={closeProduct}>
-                        <div className="bg-white rounded-lg shadow-xl w-full max-w-6xl max-h-[90dvh] overflow-y-auto">
+                        <div className="bg-white rounded-lg shadow-xl w-full max-w-7xl max-h-[90dvh] overflow-y-auto">
                             <div className="flex items-center justify-between p-6 border-b border-gray-100 sticky top-0 bg-white z-10">
                                 <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold font-sans text-[#10275c]">{currentProduct.id ? "Edit Product" : "New Product"}</AdminDialogTitle>
                                 <button aria-label="Close product editor" type="button" onClick={closeProduct} className="text-gray-400 hover:text-gray-500">
@@ -1428,9 +1416,9 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                     <ProductCodeField name={currentProduct.name || ""} productId={currentProduct.id}
                                         value={currentProduct.product_code || ""}
                                         onChange={product_code => setCurrentProduct({ ...currentProduct, product_code })} />
-                                    <ProductChannels onEditSizes={sizeRows.length ? editPrices : undefined} product={{ ...currentProduct, specifications }} publication={publication} ebayReady={ebayReady} focusItem={focusItem ?? undefined}
+                                    <ProductChannels onEditSizes={editPrices} product={{ ...currentProduct, specifications }} publication={publication} ebayReady={ebayReady} focusItem={focusItem ?? undefined}
                                         preparationEdits={preparationEdits} onPrepare={setPreparationEdits}
-                                        changes={draftChanges} onChange={setDraftChanges} />
+                                        changes={draftChanges} />
                                     <div className="col-span-2">
                                         <label className="inline-flex items-center">
                                             <input
@@ -1443,18 +1431,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                         </label>
                                     </div>
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-700" htmlFor="product-price">{derivedPrice !== null ? 'Starting price (from variants)' : 'Price'}</label>
-                                        <input
-                                            id="product-price"
-                                            type="text"
-                                            required={!currentProduct.price_on_request && !combinations}
-                                            disabled={Boolean(currentProduct.price_on_request)}
-                                            readOnly={derivedPrice !== null}
-                                            aria-describedby={derivedPrice !== null ? 'product-price-help' : undefined}
-                                            value={derivedPrice !== null ? derivedPrice.toFixed(2) : currentProduct.price}
-                                            onChange={(e) => setCurrentProduct({ ...currentProduct, price: e.target.value })}
-                                            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2 border"
-                                        />
                                         <label className="mt-2 flex items-center gap-2 text-sm text-gray-700">
                                             <input
                                                 type="checkbox"
@@ -1472,7 +1448,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                                 Customers will see “Contact us for price” and can request a quote instead of buying online. No price is required. Any saved prices are kept but hidden from customers.
                                             </p>
                                         )}
-                                        {derivedPrice !== null && <p id="product-price-help" className="mt-2 text-sm text-gray-600">The starting price is calculated from the lowest variant price. Edit prices in the variant rows below.</p>}
                                     </div>
                                     <div>
                                         <label htmlFor="product-old-price" className="block text-sm font-medium text-gray-700">Old Price (Optional)</label>
@@ -1710,15 +1685,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                             />
                                             <span className="ml-2 text-sm text-gray-600">Featured</span>
                                         </label>
-                                        <label className="flex items-center">
-                                            <input
-                                                type="checkbox"
-                                                id="track-product-stock" checked={currentProduct.track_stock}
-                                                onChange={(e) => setCurrentProduct({ ...currentProduct, track_stock: e.target.checked })}
-                                                className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
-                                            />
-                                            <span className="ml-2 text-sm text-gray-600">Track Stock</span>
-                                        </label>
                                     </div>
                                     {currentProduct.inventory_review && !currentProduct.price_on_request && (
                                         <RepeatedOptions review={currentProduct.inventory_review}
@@ -1726,18 +1692,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                             keepOne={() => setCurrentProduct((prev: typeof currentProduct) => ({
                                                 ...prev, variants: prev.variants.slice(0, 1),
                                             }))} />
-                                    )}
-                                    {currentProduct.track_stock && !currentProduct.price_on_request && (currentProduct.variants?.length > 0 || currentProduct.item_id) && (
-                                        <ProductInventory product={currentProduct} search={searchTerm} editStock={editStock}
-                                            allocations={Object.fromEntries((currentProduct.channel_items ?? [])
-                                                .filter((item: PreparedItem) => item.preparation && preparationEdits[item.item_id])
-                                                .map((item: PreparedItem) => [item.item_id, reservedUnits(item, preparationEdits[item.item_id])]))}
-                                            sizeStockVisible={visibleSizeColumns.some(column => column.key === "stock")}
-                                            onChange={(index, fields) => setCurrentProduct((prev: typeof currentProduct) =>
-                                                index === null ? { ...prev, ...fields } : {
-                                                    ...prev,
-                                                    variants: prev.variants.map((row: object, i: number) => i === index ? { ...row, ...fields } : row),
-                                                })} />
                                     )}
                                      <div className="hidden col-span-2 rounded-lg border border-gray-200 bg-gray-50/60 p-4">
                                          <label className="block text-sm font-bold text-[#10275c] uppercase tracking-wider">Frontend Layout</label>
@@ -2002,6 +1956,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                             product={currentProduct}
                                             channelState={{ changes: draftChanges, edits: preparationEdits, onChange: setDraftChanges, onPrepare: setPreparationEdits }}
                                             tab={variantTab} onTab={setVariantTab}
+                                            onTracking={track_stock => setCurrentProduct((prev: typeof currentProduct) => ({ ...prev, track_stock }))}
                                             matrix={matrix && <CombinationMatrix key={JSON.stringify(matrix.axes)}
                                                 matrix={matrix} variants={currentProduct.variants} tracking={currentProduct.track_stock}
                                                 hasTiers={Boolean(currentProduct.quantity_price_tiers?.length)}
@@ -2019,6 +1974,18 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                             onField={editVariant} onClone={cloneVariantAtIndex} onRemove={removeVariantAtIndex}
                                             onAdd={combinations ? appendNewCombinationVariant : appendNewSizeVariant}
                                         />
+                                        {currentProduct.track_stock && !currentProduct.price_on_request && (currentProduct.variants?.length > 0 || currentProduct.item_id) && (
+                                            <ProductInventory product={currentProduct} search={searchTerm} editStock={editStock}
+                                                allocations={Object.fromEntries((currentProduct.channel_items ?? [])
+                                                    .filter((item: PreparedItem) => item.preparation && preparationEdits[item.item_id])
+                                                    .map((item: PreparedItem) => [item.item_id, reservedUnits(item, preparationEdits[item.item_id])]))}
+                                                onChange={(index, fields) => setCurrentProduct((prev: typeof currentProduct) =>
+                                                    index === null ? { ...prev, ...fields } : {
+                                                        ...prev,
+                                                        variants: prev.variants.map((row: object, i: number) => i === index ? { ...row, ...fields } : row),
+                                                    })} />
+                                        )}
+
                                         </div>
 
 

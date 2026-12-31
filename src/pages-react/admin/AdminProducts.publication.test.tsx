@@ -13,7 +13,7 @@ const fetchMock = vi.mocked(apiFetch);
 const writes = () => fetchMock.mock.calls.filter(([, request]) => request?.method && request.method !== 'GET');
 const button = (name: string) => screen.getByRole('button', { name });
 const active = () => screen.getByRole('checkbox', { name: 'Active' });
-const amazon = () => screen.getByRole('checkbox', { name: 'Amazon UK' });
+const amazon = () => screen.getByRole('checkbox', { name: /^(Offer FILTER on )?Amazon UK$/ });
 const notice = () => within(screen.getByRole('region', { name: 'Sales channels' })).getByRole('status');
 const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
@@ -56,7 +56,7 @@ async function open(existing?: object) {
   if (!existing) {
     change('Name', 'Filter');
     change('Product Code (SKU)', 'FILTER');
-    change('Price', '15.00');
+    change('Website price in pounds for new size', '15.00');
     const row = screen.getByLabelText('New size label').closest('tr')!;
     fireEvent.click(within(row).getByRole('button', { name: 'Add' }));
   }
@@ -166,7 +166,7 @@ it('restores unpublished edits and submits their token, price and preparation on
   await open({ ...product, edit_draft: { token, inventory_version: 4, fields } });
   expect(screen.getByLabelText('Name')).toHaveValue('Updated filter');
   expect(amazon()).toBeChecked();
-  expect(screen.getByLabelText('Amazon UK price in pounds')).toHaveValue('17.75');
+  expect(screen.getByLabelText('Amazon UK price in pounds for FILTER')).toHaveValue('17.75');
   expect(notice()).toHaveTextContent('Category missing');
   const body = await submit('Publish', 'PUT');
   expect(body).toMatchObject({ ...fields, publication_action: 'publish', active: true, draft_token: token, inventory_version: 4 });

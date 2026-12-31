@@ -1,14 +1,14 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Copy, Trash2 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { buildVariantValueFromDimensions, normalizeShippingNumber, normalizeVariantStock } from "@/lib/adminProductUtils";
+import { buildVariantValueFromDimensions, normalizeShippingNumber, normalizeVariantStock, stripCurrencyForAdmin } from "@/lib/adminProductUtils";
 import { DIMENSION_FIELD_LABELS, DIMENSION_UNITS, dimensionColumnLabel, getDimensionUnit, type DimensionUnit } from "@/lib/dimensions";
 import { marketplaces, type Stock } from "@/lib/channelPreparation";
 import type { SizeFacts } from "@/lib/channelDefaults";
 import type { VariantTableColumn } from "@/types/product";
 import DimensionInput from "./DimensionInput";
 import { draftFor, type ChannelProduct } from "./ProductChannels";
-import { BulkChannelEdits, MarketHeading, OfferCells, offerRows, type ChannelState } from "./VariantChannels";
+import { BulkChannelEdits, GoogleCells, InitialOffers, MarketHeading, OfferCells, offerRows, StockWarnings, type ChannelState } from "./VariantChannels";
 
 export type VariantTab = "prices" | "shipping" | "matrix";
 type Shipping = {
@@ -27,6 +27,7 @@ type Props = {
     tab: VariantTab;
     matrix?: ReactNode;
     onTab: (value: VariantTab) => void;
+    onTracking: (tracking: boolean) => void;
     unit: DimensionUnit;
     onUnit: (unit: DimensionUnit) => void;
     entries: Entry[];
@@ -61,7 +62,7 @@ function Attribute({ value, name, commit }: { value: string; name: string; commi
         }} />;
 }
 
-export default function VariantEditor({ product, channelState, tab: requestedTab, matrix, onTab, unit, onUnit, entries, groups, options,
+export default function VariantEditor({ product, channelState, tab: requestedTab, matrix, onTab, onTracking, unit, onUnit, entries, groups, options,
     collapsed, onCollapse, columns, draft, onField, onClone, onRemove, onAdd }: Props) {
     const tab = requestedTab === "matrix" && !matrix ? "prices" : requestedTab;
     const prices = tab === "prices";
@@ -75,19 +76,20 @@ export default function VariantEditor({ product, channelState, tab: requestedTab
         column.key === "ships_separately" || column.key in DIMENSION_FIELD_LABELS);
     const attributes = groups ? options.filter(name => name.toLowerCase() !== "tab") : [];
     const identitySpan = 1 + attributes.length + custom.length;
-    const marketSpan = markets.reduce((n, { count }) => n + (count ? 3 : 1), 0);
+    const marketSpan = markets.reduce((n, { count }) => n + (count ? 3 : 1), markets.length ? 2 : 0);
     const totalSpan = identitySpan + (prices ? 2 + marketSpan : shipping.length) + 1;
     const hasFreight = product.shipping_class === "freight" || entries.some(({ variant }) => variant.shipping_class === "freight");
 
     function row(variant: Variant, index: number | null) {
         const adding = index === null;
         const offer = variant.item_id ? offers.get(variant.item_id) : undefined;
-        const sku = variant.sku || offer?.item.sku;
+        const single = !adding && !groups && !product.variants?.length && Boolean(product.item_id);
+        const sku = offer?.item.sku || variant.sku || (single && product.product_code);
         const name = adding ? "new size" : sku || variant.value || `row ${index + 1}`;
         const update = (field: string, value: unknown) => onField(index, field, value);
         const generated = !groups && adding && buildVariantValueFromDimensions("Size", variant.shipping_length_cm,
             variant.shipping_width_cm, variant.shipping_height_cm);
-        const size = String(variant.value || "").replace(/^Size\s*:\s*/i, "");
+        const size = single ? "Standard" : String(variant.value || "").replace(/^Size\s*:\s*/i, "");
         return <tr key={variant.item_id || (adding ? "draft" : index)} className="grid grid-cols-2 items-start px-1 py-2 align-top hover:bg-slate-50 lg:table-row">
             <th scope="row" className="col-span-2 col-start-1 row-start-1 px-1.5 py-2 pr-24 text-left font-medium text-[#10275c] lg:min-w-[9.5rem] lg:max-w-[15rem] lg:px-3">
                 {adding ? (!groups && !generated
@@ -99,6 +101,7 @@ export default function VariantEditor({ product, channelState, tab: requestedTab
                         {sku || (groups ? `Row ${index + 1}` : "New size")}
                     </span>
                 </>}
+                {prices && offer && <StockWarnings row={offer} edit={channelState.edits[offer.item.item_id] ?? {}} />}
                 {!prices && variant.shipping_class === "freight" &&
                     <span className="block text-xs font-normal text-amber-800">Saved freight rule</span>}
             </th>
@@ -121,21 +124,25 @@ export default function VariantEditor({ product, channelState, tab: requestedTab
             {prices ? <>
                 <td data-label="Website price (£)" className={cell + " border-gray-200 lg:w-28 lg:border-l"}>
                     <input type="text" inputMode="decimal" aria-label={`Website price in pounds for ${name}`} className={numeric}
-                        value={variant.price ?? ""} disabled={Boolean(product.price_on_request)}
-                        onChange={event => update("price", event.target.value)} placeholder={product.price || "£0.00"} />
+                        value={stripCurrencyForAdmin(variant.price)} disabled={Boolean(product.price_on_request)} required={single && !product.price_on_request}
+                        onChange={event => update("price", event.target.value)} placeholder={single ? "£0.00" : product.price || "£0.00"} />
                 </td>
                 <td data-label="Physical stock" className={cell + " lg:w-24"}>
                     <input id={adding ? undefined : `variant-stock-${index}`} type="number" min={0} step={1}
                         aria-label={`Physical stock for ${name}`} className={numeric} value={variant.stock ?? ""}
                         onChange={event => update("stock", adding ? event.target.value : normalizeVariantStock(event.target.value))}
                         placeholder={adding && product.track_stock ? "0" : undefined} />
+                    {offer && product.track_stock && !offer.counted && <span className="mt-1 block text-amber-800">Enter count</span>}
                     {offer && offer.available != null && <span className={"mt-1 block text-right text-xs " +
                         (offer.available < 0 ? "text-red-700" : "text-slate-600")}>{offer.available} available</span>}
                 </td>
                 {marketSpan > 0 && adding ? <td colSpan={marketSpan} className="col-span-2 px-3 py-3 text-xs text-gray-600 lg:border-l">
-                    Save and reopen new sizes to edit marketplace offers.
-                </td> : markets.map(({ market, count }) =>
-                    <OfferCells key={market} market={market} expanded={count > 0} row={offer} state={channelState} />)}
+                    New sizes need a saved SKU before you can choose channels.
+                </td> : <>
+                    {markets.map(({ market, count }) =>
+                        <OfferCells key={market} market={market} expanded={count > 0} row={offer} state={channelState} />)}
+                    {marketSpan > 0 && <GoogleCells row={offer} state={channelState} />}
+                </>}
             </> : shipping.map(column => {
                 const field = column.key;
                 const dimension = shippingKeys.find(key => key === field);
@@ -156,7 +163,7 @@ export default function VariantEditor({ product, channelState, tab: requestedTab
             <td className="col-start-2 row-start-1 justify-self-end px-1.5 py-2 text-right lg:w-24">
                 {adding ? <button type="button" onClick={onAdd}
                     className="rounded-md bg-orange px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-orange-hover">Add</button>
-                    : <div className="flex justify-end gap-1">
+                    : !single && <div className="flex justify-end gap-1">
                         <button type="button" title="Clone" aria-label="Clone" onClick={() => onClone(index)}
                             className="rounded-md p-2 text-slate-600 hover:bg-slate-100"><Copy className="h-4 w-4" /></button>
                         <button type="button" title="Remove" aria-label="Remove" onClick={() => onRemove(index)}
@@ -168,28 +175,34 @@ export default function VariantEditor({ product, channelState, tab: requestedTab
 
     return <Tabs id="product-variants" value={tab} onValueChange={value => onTab(value as VariantTab)}
         className="mt-5 min-w-0 rounded-lg border border-gray-200 bg-white text-gray-800">
-        <TabsList aria-label="Product variants" className="flex h-auto w-full justify-start rounded-none border-b bg-transparent p-0">
-            {matrix && <TabsTrigger value="matrix" className={tabStyle}>Price matrix</TabsTrigger>}
-            <TabsTrigger data-variant-prices="" value="prices" className={tabStyle + " scroll-mt-24"}>Prices &amp; stock</TabsTrigger>
-            <TabsTrigger value="shipping" className={tabStyle}>Shipping &amp; packaging</TabsTrigger>
-        </TabsList>
+        <div className="flex flex-wrap items-center justify-between gap-x-2 border-b">
+            <TabsList aria-label="Product variants" className="flex h-auto min-w-0 justify-start rounded-none bg-transparent p-0">
+                {matrix && <TabsTrigger value="matrix" className={tabStyle}>Price matrix</TabsTrigger>}
+                <TabsTrigger data-variant-prices="" value="prices" className={tabStyle + " scroll-mt-24"}>Prices &amp; stock</TabsTrigger>
+                <TabsTrigger value="shipping" className={tabStyle}>Shipping &amp; packaging</TabsTrigger>
+            </TabsList>
+            {!product.price_on_request && <label className="mx-3 flex cursor-pointer items-center gap-2 py-2 text-sm font-medium text-[#10275c]">
+                <input type="checkbox" id="track-product-stock" checked={Boolean(product.track_stock)} className="h-4 w-4 rounded accent-[#10275c]"
+                    onChange={event => onTracking(event.target.checked)} /> Track Stock
+            </label>}
+        </div>
         {matrix && <TabsContent value="matrix" className="mt-0 rounded-none">{matrix}</TabsContent>}
         {tab !== "matrix" && <TabsContent key={tab} value={tab} className="mt-0 rounded-none">
             <div className="space-y-2 px-3 py-3 text-xs leading-5 text-slate-600">
                 {prices ? <>
-                    <p>Enter the physical count once per size. {product.track_stock && "New rows without a count start at 0. "}Google Shopping and Google Ads follow the website price and availability.</p>
-                    {rows.length > 0 && <>
-                        <p>Tick a marketplace to use the website price or enter your own.
-                            {" "}<strong>All</strong> follows available stock. Enter a lower limit or 0 to pause sales.</p>
-                        {!product.track_stock && <p className="text-amber-800">Enable <button type="button" className="font-medium underline" onClick={() => {
-                            const checkbox = document.getElementById("track-product-stock");
-                            checkbox?.scrollIntoView({ block: "center" });
-                            checkbox?.focus({ preventScroll: true });
-                        }}>Track Stock</button> to set marketplace stock limits.</p>}
-                        <BulkChannelEdits rows={rows} state={channelState} />
+                    {!product.price_on_request && <>
+                        {!entries.length && !groups && <p>Enter a price and click <strong>Add</strong>. Leave the size blank for a single standard product.</p>}
+                        <p>Enter the physical count once per size. {product.track_stock && "New rows without a count start at 0. "}Google Shopping and Google Ads follow the website price and availability.</p>
+                        {rows.length > 0 && <>
+                            <p>Choose a channel to use the website price or enter an override.
+                                {" "}<strong>All</strong> follows available stock. Enter a lower limit or 0 to pause sales.</p>
+                            {!product.track_stock && <p className="text-amber-800">Tick Track Stock above, then enter a physical count to set marketplace limits.</p>}
+                            <BulkChannelEdits rows={rows} state={channelState} />
+                        </>}
+                        {product.id && entries.length > 0 && rows.length < entries.length &&
+                            <p>Only sizes with a saved SKU can have individual marketplace offers.</p>}
                     </>}
-                    {entries.length > 0 && !rows.length && !product.price_on_request &&
-                        <p>Save and reopen the product to edit individual marketplace offers for sizes with a SKU.</p>}
+                    {!product.id && <InitialOffers product={product} state={channelState} />}
                 </> : <>
                     <div className="flex flex-wrap items-center gap-3">
                         <label htmlFor="product-dimension-unit" className="text-sm font-medium">Measurement unit</label>
@@ -213,7 +226,8 @@ export default function VariantEditor({ product, channelState, tab: requestedTab
                             {prices ? <>
                                 <th scope="colgroup" colSpan={2} className="border-l border-gray-200 bg-slate-100 py-2 font-semibold text-[#10275c]">Website</th>
                                 {markets.map(({ market, count }) =>
-                                    <MarketHeading key={market} market={market} count={count} total={rows.length} />)}
+                                    <MarketHeading key={market} market={market} count={count} total={entries.length} />)}
+                                {marketSpan > 0 && <th scope="colgroup" colSpan={2} className="border-l bg-slate-100 px-2 py-2 font-semibold text-[#10275c]">Google</th>}
                             </> : shipping.map(column => <th key={column.key} scope="col" className={heading}>
                                 {dimensionColumnLabel(column.key, column.label, unit)}
                             </th>)}
@@ -229,6 +243,10 @@ export default function VariantEditor({ product, channelState, tab: requestedTab
                                     <th scope="col" className={heading}>Stock</th>
                                 </>}
                             </Fragment>)}
+                            {marketSpan > 0 && <>
+                                <th scope="col" className={heading + " border-l text-center"}>Shopping</th>
+                                <th scope="col" className={heading + " text-center"}>Ads</th>
+                            </>}
                         </tr>}
                     </thead>
                     {groups ? groups.map(group => <tbody key={group.key} className="block divide-y divide-gray-200 lg:table-row-group">
