@@ -14,6 +14,8 @@ export type PreparedItem = {
     sku: string;
     preparation?: Preparation;
     reserved?: Record<Allocation, number>;
+    // A missing key preserves a dedicated reservation. A null limit follows all available stock.
+    stock_limits?: Partial<Record<Marketplace, number | null>>;
     approved?: Marketplace[];
     has_approved_listing?: boolean;
     matches?: Partial<Record<`${Marketplace}-uk`, { listing_id: string; sku: string; title: string; conflict?: boolean; sku_mismatch?: boolean }[]>>;
@@ -44,15 +46,20 @@ export function allocation(item: PreparedItem, edit: Edit, marketplace: Marketpl
 }
 
 export function allocationTotal(item: PreparedItem, edit: Edit) {
-    const amazon = allocation(item, edit, "amazon");
-    const ebay = allocation(item, edit, "ebay");
+    const amazon = sharesStock(item, "amazon") ? 0 : allocation(item, edit, "amazon");
+    const ebay = sharesStock(item, "ebay") ? 0 : allocation(item, edit, "ebay");
     return amazon == null || ebay == null ? null : amazon + ebay;
+}
+
+export function sharesStock(item: PreparedItem, market: Marketplace) {
+    return item.stock_limits?.[market] !== undefined;
 }
 
 export function reservedUnits(item: PreparedItem, edit: Edit) {
     if (!item.reserved) return allocationTotal(item, edit);
     let total = 0;
     for (const market of marketplaces) {
+        if (sharesStock(item, market)) continue;
         const units = allocation(item, edit, market);
         if (units == null) return null;
         const held = item.reserved[`${market}_allocated`];
@@ -68,7 +75,15 @@ export function preparationChanges(items: PreparedItem[], edits: PreparationEdit
         const patch: Record<string, string | number | null> = { item_id };
         for (const [key, input] of Object.entries(edit)) {
             if (key === "amazon_allocated" || key === "ebay_allocated") {
-                const count = allocation(item, edit, key === "amazon_allocated" ? "amazon" : "ebay");
+                const market = key === "amazon_allocated" ? "amazon" : "ebay";
+                if (sharesStock(item, market)) {
+                    if (input === "all") {
+                        patch[key] = null;
+                        continue;
+                    }
+                    if (!input) throw new Error(`Enter a stock limit or choose All for ${item.sku}.`);
+                }
+                const count = allocation(item, edit, market);
                 if (count == null) throw new Error(`Enter whole, non-negative stock allocations for ${item.sku}.`);
                 patch[key] = count;
             } else if (decimal(key) && input !== "") {

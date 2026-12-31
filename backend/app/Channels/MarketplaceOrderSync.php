@@ -40,6 +40,37 @@ final class MarketplaceOrderSync
                 ->whereIn('channel_exception', ['allocation_required', 'order_changed'])->exists();
     }
 
+    /** A notification is a hint. Read the order from the seller API without moving the polling window. */
+    public function one(string $channel, string $id): bool
+    {
+        if (! $this->verified($channel) || ! preg_match($channel === 'amazon-uk'
+            ? '/^\d{3}-\d{7}-\d{7}$/D' : '/^\d{2}-\d{5}-\d{5}$/D', $id)) {
+            return false;
+        }
+
+        return Cache::lock('catalogue:'.$channel, 300)->get(function () use ($channel, $id) {
+            if (DB::table('marketplace_order_syncs')->where('channel', $channel)->where('account', '!=', ChannelApproval::account($channel))->exists()) {
+                return false;
+            }
+            $http = MarketplaceClient::authorisedRequest($channel, config("marketplaces.$channel"));
+            $amazon = $channel === 'amazon-uk';
+            $response = $amazon
+                ? $http->get(MarketplaceClient::AMAZON.'/orders/2026-01-01/orders/'.$id, ['includedData' => 'FULFILLMENT,CANCELLATION,PROCEEDS'])
+                : $http->get(EbayEnvironment::orders().'/'.$id);
+            $row = $amazon ? $response->json('order') : $response->json();
+            if (! $response->ok() || $response->json('errors') || $response->json('warnings') || ($row['orderId'] ?? null) !== $id) {
+                return false;
+            }
+            $order = $this->feed->order($channel, $row);
+            if ($order === null) {
+                return false;
+            }
+            $this->import->apply($order);
+
+            return true;
+        });
+    }
+
     public function run(string $channel): string
     {
         if (! $this->verified($channel)) {

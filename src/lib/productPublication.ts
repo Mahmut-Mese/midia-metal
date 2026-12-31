@@ -24,7 +24,7 @@ export function unpackDraft(draft?: ProductDraft) {
     }
     for (const { item_id, ...values } of preparation_changes ?? []) {
         edits[item_id] = Object.fromEntries(Object.entries(values).map(([key, value]) => [
-            key, value == null ? "" : key.endsWith("_pence") || key.endsWith("_bps")
+            key, value == null ? (key.endsWith("_allocated") ? "all" : "") : key.endsWith("_pence") || key.endsWith("_bps")
                 ? (Number(value) / 100).toFixed(2) : String(value),
         ]));
     }

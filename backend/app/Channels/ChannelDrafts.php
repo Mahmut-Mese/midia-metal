@@ -135,7 +135,9 @@ class ChannelDrafts
         if (! $product->track_stock || $item->on_hand === null) {
             $issues[] = 'Count stock and enable Track Stock.';
         } elseif ($market && $context['preparation'][$market.'_allocated'] < 1) {
-            $issues[] = 'Allocate stock to '.($market === 'amazon' ? 'Amazon UK' : 'eBay UK').'.';
+            $issues[] = array_key_exists($market, $context['stock_limits'] ?? [])
+                ? 'Check available stock and the channel limit.'
+                : 'Allocate stock to '.($market === 'amazon' ? 'Amazon UK' : 'eBay UK').'.';
         } elseif ($market && $context['preparation'][$market.'_allocated'] > $item->available() + $item->{$market.'_allocated'}) {
             $issues[] = 'Stock changed. Reduce the planned quantity before approval.';
         } elseif (! $market && $item->available() <= 0) {

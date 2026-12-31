@@ -4,6 +4,7 @@ use App\Channels\ChannelConnections;
 use App\Channels\ChannelDrafts;
 use App\Channels\GoogleSync;
 use App\Channels\MarketplaceShipping;
+use App\Channels\StockSync;
 use App\Inventory\CardHolds;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -30,6 +31,9 @@ Artisan::command('channels:check-drafts', function (ChannelDrafts $drafts) {
 
 Schedule::call(fn () => app(ChannelDrafts::class)->checkPending())
     ->name('channels:check-drafts')->everyMinute()->withoutOverlapping(2);
+
+Schedule::call(fn () => app(StockSync::class)->drain())
+    ->name('channels:stock-retries')->everyMinute()->withoutOverlapping(5);
 
 Schedule::call(fn () => app(MarketplaceShipping::class)->maintain())
     ->name('channels:dispatch')->everyMinute()->withoutOverlapping(10);

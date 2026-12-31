@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Channels\StockSync;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -56,6 +57,7 @@ class CatalogItem extends Model
         }
         $this->save();
         if ($before !== $this->balance()) {
+            StockSync::changed($this);
             DB::table('inventory_movements')->insert([
                 'item_id' => $this->id, 'reason' => $reason, 'event_key' => $key, 'admin_id' => $adminId,
                 'before' => json_encode($before, JSON_THROW_ON_ERROR),

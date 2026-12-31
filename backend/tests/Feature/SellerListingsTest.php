@@ -233,6 +233,24 @@ final class SellerListingsTest extends TestCase
         Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/offer/987/withdraw'));
     }
 
+    public function test_targeted_stock_updates_use_only_existing_offers_and_leave_prices_untouched(): void
+    {
+        $ebay = ['total' => 1, 'offers' => [self::EBAY]];
+        Http::fakeSequence()->push(self::TOKEN)->push(self::AMAZON)
+            ->push(self::TOKEN)->push(self::AMAZON)->push(['status' => 'ACCEPTED', 'sku' => 'SKU-1', 'submissionId' => '1234'], 202)
+            ->push(self::TOKEN)->push($ebay)->push(self::INVENTORY)
+            ->push(self::TOKEN)->push($ebay)->push(self::INVENTORY)
+            ->push(['responses' => [['sku' => 'SKU-1', 'statusCode' => 200, 'offerId' => '987']]]);
+        foreach (['amazon-uk' => 'SKU-1', 'ebay-uk' => '987'] as $channel => $id) {
+            $this->assertSame(4, $this->api->inspect($channel, 'SKU-1', $id)['quantity']);
+            $this->assertSame($id, $this->api->publish($channel, ['stock_only' => true] + self::ITEM, $id));
+        }
+        Http::assertSent(fn (Request $r) => $r->method() === 'PATCH' && count($r['patches']) === 1
+            && $r['patches'][0]['path'] === '/attributes/fulfillment_availability' && $r['patches'][0]['value'][0]['quantity'] === 3);
+        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/bulk_update_price_quantity')
+            && $r['requests'][0]['offers'] === [['offerId' => '987', 'availableQuantity' => 3]]);
+    }
+
     public function test_stock_changes_since_reading_the_snapshot_block_a_write(): void
     {
         Http::fakeSequence()->push(self::TOKEN)->push(self::AMAZON)

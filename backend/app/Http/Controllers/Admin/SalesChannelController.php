@@ -199,6 +199,7 @@ class SalesChannelController extends Controller
                 'size' => $item ? implode(' · ', $item->selection) : '',
                 'price_pence' => $marketplace ? ($draft->price_override_pence ?? $price) : $price, 'status' => $status,
                 'stock_units' => $units, 'planned' => $marketplace && $draft->planned_units !== null && ! $draft->approved_at,
+                'shared_stock' => $marketplace && $item && array_key_exists(explode('-', $view)[0], $contexts[$item->id]['stock_limits']),
                 'approved' => (bool) $draft?->approved_at,
                 ...($receipts === null ? [] : ['sandbox_status' => $issues ? 'blocked' : match ($receipts[$item->id] ?? null) {
                     'sandbox_accepted' => 'accepted',

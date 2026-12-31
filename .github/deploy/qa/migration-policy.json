@@ -150,6 +150,10 @@
       "sha256": "8a0e0e290465e08a668488cf602d8c3d49cfa86f6c19a3eeff950fbbebfa4e6a",
       "rationale": "An empty table holds private product edits keyed by product. Existing products and listings are untouched. Earlier writers do not depend on it. Keep it on rollback so drafts survive."
     },
+    "database/migrations/2026_12_31_203000_add_shared_channel_stock.php": {
+      "sha256": "1e071f5b3e155f33ae97c67ba42e60768fe3f4c9e1e4ecca26651ce0f443d319",
+      "rationale": "New listing columns default to dedicated stock and empty reconciliation counters. Existing reservations are unchanged. A separate empty table holds pending stock updates and order receipts. Older writers can omit these fields. Stop external sync and reconcile shared offers before rollback. Keep the new columns and event history."
+    },
     "database/migrations/2026_12_29_020000_add_admin_invitation_state.php": {
       "sha256": "6a7e471602c481bc6d2cffec0a33e7bb57a21b16b5ac9127f8579eaea06d9f4f",
       "rationale": "Adds an invitation flag defaulting to false and a nullable disable timestamp. Existing staff assignments, credentials and MFA are unchanged. Older writers can omit both columns. Keep the columns and pause invitation management during rollback."

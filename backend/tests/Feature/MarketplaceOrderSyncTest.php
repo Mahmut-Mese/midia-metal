@@ -7,7 +7,10 @@ use App\Channels\ChannelConnections;
 use App\Channels\MarketplaceClient;
 use App\Channels\MarketplaceOrderSync;
 use App\Channels\MarketplaceParcel;
+use App\Channels\SellerListings;
+use App\Channels\StockSync;
 use App\Inventory\CatalogInventory;
+use App\Inventory\InventoryReservations;
 use App\Models\CatalogItem;
 use App\Models\Order;
 use App\Models\Product;
@@ -56,6 +59,8 @@ class MarketplaceOrderSyncTest extends TestCase
                 '/commerce/identity/v1/user' => Http::response(['userId' => 'SELLER', 'registrationMarketplaceId' => 'EBAY_GB']),
                 '/sell/account/v1/fulfillment_policy' => Http::response(['fulfillmentPolicies' => []]),
                 '/orders/2026-01-01/orders' => Http::response(['orders' => $this->amazon, 'pagination' => ['nextToken' => $this->next]], $this->status),
+                '/orders/2026-01-01/orders/123-4567890-1234567' => Http::response(['order' => $this->amazon[0]], $this->status),
+                '/sell/fulfillment/v1/order/12-34567-12345' => Http::response($this->ebay[0], $this->status),
                 '/sell/fulfillment/v1/order' => Http::response(['orders' => $this->ebay, 'total' => count($this->ebay)], $this->status),
                 '/finances/2024-06-19/transactions' => Http::response(['payload' => ['transactions' => $this->refunds]]),
                 default => throw new \RuntimeException('Unexpected HTTP request'),
@@ -112,6 +117,100 @@ class MarketplaceOrderSyncTest extends TestCase
             $this->assertSame('verified', $connections->check($channel)['status']);
         }
         app(MarketplaceOrderSync::class)->run($channel);
+    }
+
+    public function test_signed_order_triggers_a_single_import_after_response_without_a_scheduled_run(): void
+    {
+        config(['order_sync.amazon_event_secret' => $secret = str_repeat('x', 32)]);
+        $this->assertSame('verified', app(ChannelConnections::class)->check('amazon-uk')['status']);
+        $item = $this->item('amazon-uk', 0);
+        DB::table('channel_listings')->update(['shared_stock' => true]);
+        $this->amazon = [$this->amazon($item->sku)];
+        $body = ['seller' => 'SELLER', 'market' => MarketplaceClient::UK, 'order' => $this->amazon[0]['orderId'], 'notification' => 'verified'];
+        $stamp = (string) now()->timestamp;
+        for ($i = 0; $i < 2; $i++) {
+            $this->postJson('/api/webhooks/orders/amazon-uk', $body, [
+                'X-Midia-Timestamp' => $stamp, 'X-Midia-Signature' => hash_hmac('sha256', $stamp.'.'.json_encode($body), $secret),
+            ])->assertNoContent();
+            $this->assertSame(4, $item->refresh()->available());
+        }
+        $this->assertDatabaseCount('inventory_holds', 1);
+        $this->assertDatabaseEmpty('marketplace_order_syncs');
+        $this->assertNotNull(DB::table('stock_sync_events')->sole()->completed_at);
+    }
+
+    public function test_notifications_and_website_share_eight_units_without_double_deductions(): void
+    {
+        $item = $this->item('amazon-uk', 0);
+        $item->forceFill(['on_hand' => 8])->save();
+        DB::table('channel_listings')->insert(['item_id' => $item->id, 'channel' => 'ebay-uk',
+            'approved_at' => now()->subDay(), 'approved_account' => ChannelApproval::account('ebay-uk')]);
+        DB::table('channel_item_profiles')->insert(['item_id' => $item->id, 'amazon_match' => 'link', 'ebay_match' => 'link',
+            'amazon_listing_id' => 'AMZ', 'ebay_listing_id' => '123']);
+        $remote = ['amazon-uk' => 8, 'ebay-uk' => 8];
+        foreach (['amazon-uk' => 'AMZ', 'ebay-uk' => '123'] as $channel => $id) {
+            config(["marketplaces.catalogue.$channel" => ['read' => true, 'write' => true]]);
+            $this->runSync($channel);
+            DB::table('channel_listings')->where('channel', $channel)->update(['shared_stock' => true, 'sync_state' => 'synced',
+                'sent_price' => 1500, 'sent_quantity' => 8, 'remote_listing_id' => $id]);
+        }
+        $api = $this->mock(SellerListings::class);
+        $api->shouldReceive('inspect')->andReturnUsing(function ($channel, $sku, $id) use (&$remote) {
+            return ['listing_id' => $id, 'sku' => $sku, 'gtin' => null, 'live' => true, 'manageable' => true,
+                'price_pence' => 1500, 'quantity' => $remote[$channel]];
+        });
+        $api->shouldReceive('publish')->times(4)->andReturnUsing(function ($channel, $data, $id) use (&$remote) {
+            $this->assertTrue($data['stock_only']);
+            $this->assertSame($remote[$channel], $data['observed_quantity']);
+            $remote[$channel] = $data['quantity'];
+
+            return $id;
+        });
+        $sync = app(StockSync::class);
+        $this->amazon = [$this->amazon($item->sku)];
+        $this->amazon[0]['orderItems'][0]['quantityOrdered'] = 5;
+        $remote['amazon-uk'] = 3;
+        $id = $this->amazon[0]['orderId'];
+        foreach (['event-a', 'event-a', 'event-b'] as $event) {
+            StockSync::receive('amazon-uk', $event, $id);
+        }
+        $this->status = 503;
+        $sync->drain();
+        $this->assertDatabaseCount('stock_sync_events', 2);
+        $this->assertSame(8, $item->refresh()->available());
+        $this->status = 200;
+        $this->travel(11)->seconds();
+        $sync->drain();
+        $this->assertSame(3, $item->refresh()->available());
+        $this->assertSame([3, 3], array_values($remote));
+        $this->runSync('amazon-uk');
+        $this->assertSame(5, $item->refresh()->held);
+        $this->assertDatabaseCount('inventory_holds', 1);
+        $inventory = app(InventoryReservations::class);
+        $line = ['product_id' => $item->product_id, 'inventory_item_id' => $item->id, 'variant_details' => [], 'quantity' => 2];
+        $inventory->reserveCard([$line], 'attempt', 'test-card');
+        $sync->drain();
+        $this->assertSame(1, $item->refresh()->available());
+        $this->assertSame([1, 1], array_values($remote));
+        $this->ebay = [$this->ebay($item->sku)];
+        $remote['ebay-uk'] = 0;
+        StockSync::receive('ebay-uk', 'event-c', $this->ebay[0]['orderId']);
+        $sync->drain();
+        $this->assertSame(0, $item->refresh()->available());
+        $this->assertSame([0, 0], array_values($remote));
+        $this->assertSame(0, (int) Product::find($item->product_id)->stock_quantity);
+        $this->ebay[0]['cancelStatus']['cancelState'] = 'CANCELED';
+        $this->ebay[0]['lastModifiedDate'] = now()->toISOString();
+        StockSync::receive('ebay-uk', 'event-d', $this->ebay[0]['orderId']);
+        config(['marketplaces.catalogue.ebay-uk.write' => false, 'marketplaces.catalogue.amazon-uk.write' => false]);
+        $sync->drain();
+        $this->runSync('ebay-uk');
+        $this->assertSame(1, $item->refresh()->available());
+        $inventory->releaseCancelledIntent('test-card');
+        $inventory->releaseCancelledIntent('test-card');
+        $this->assertSame(3, $item->refresh()->available());
+        $this->assertSame(0, $item->allocated());
+        Mail::assertNothingSent();
     }
 
     public function test_disabled_unverified_and_qa_commands_make_no_calls(): void

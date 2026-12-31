@@ -101,19 +101,27 @@ final class EbayListings
             + ['listing_id' => $offer['offerId'] ?? 'inventory-'.hash('sha256', $sku), 'price_pence' => $pence];
     }
 
+    public function inspect(string $sku, string $id): array
+    {
+        $existing = $this->existing($sku, $id);
+        $inventory = Result::json($this->http->get($this->base.'inventory_item/'.rawurlencode($sku)));
+        $row = $this->row($inventory, $existing, true);
+        Result::check($row['sku'] === $sku && $row['manageable']);
+
+        return $row;
+    }
+
     public function publish(array $item, ?string $id): string
     {
         $sku = $item['sku'];
         $quantity = $item['quantity'];
         $price = ['currency' => 'GBP', 'value' => number_format($item['price_pence'] / 100, 2, '.', '')];
         if ($id !== null) {
-            $existing = $this->existing($sku, $id);
-            $inventory = Result::json($this->http->get($this->base.'inventory_item/'.rawurlencode($sku)));
-            $row = $this->row($inventory, $existing, true);
-            Result::check($row['sku'] === $sku && $row['manageable'] && $row['quantity'] === $item['observed_quantity']);
+            $row = $this->inspect($sku, $id);
+            Result::check($row['quantity'] === $item['observed_quantity']);
             $data = Result::json($this->http->post($this->base.'bulk_update_price_quantity', ['requests' => [[
                 'sku' => $sku, 'shipToLocationAvailability' => ['quantity' => $quantity],
-                'offers' => [['offerId' => $id, 'availableQuantity' => $quantity, 'price' => $price]],
+                'offers' => [['offerId' => $id, 'availableQuantity' => $quantity] + (($item['stock_only'] ?? false) ? [] : ['price' => $price])],
             ]]]));
             $result = $data['responses'][0] ?? [];
             Result::check(count($data['responses'] ?? []) === 1 && ($result['sku'] ?? null) === $sku

@@ -7,6 +7,7 @@ use App\Channels\ChannelConnections;
 use App\Channels\MarketplaceClient;
 use App\Channels\SellerCatalogue;
 use App\Channels\SellerListings;
+use App\Channels\StockSync;
 use App\Models\AdminUser;
 use App\Models\CatalogItem;
 use App\Models\ChannelListing;
@@ -79,8 +80,9 @@ class SellerCatalogueTest extends TestCase
         $this->sync();
         $this->assertSame(4, $this->item->fresh()->available());
         $this->decision('approve');
-        $this->assertSame(1, $this->item->fresh()->available());
-        $this->assertDatabaseHas('products', ['id' => $this->item->product_id, 'stock_quantity' => 1]);
+        $this->assertSame(4, $this->item->fresh()->available());
+        $this->assertTrue(ChannelListing::sole()->shared_stock);
+        $this->assertDatabaseHas('products', ['id' => $this->item->product_id, 'stock_quantity' => 4]);
     }
 
     private function decision(string $action, int $exit = 0): void
@@ -170,12 +172,79 @@ class SellerCatalogueTest extends TestCase
         $this->artisan($approval)->assertSuccessful();
         $account = ChannelApproval::account('ebay-uk');
         $this->assertSame($account, ChannelListing::sole()->approved_account);
-        $this->assertSame(1, $this->item->fresh()->available());
+        $this->assertSame(4, $this->item->fresh()->available());
         $this->api->shouldReceive('publish')->once()->with('ebay-uk', Mockery::on(fn ($data) => $data['category'] === '12345' && $data['quantity'] === 3), null)->andReturn('987');
         $catalogue->run('ebay-uk');
         $this->assertSame('987', ChannelListing::sole()->remote_listing_id);
 
         return $catalogue;
+    }
+
+    public function test_admin_limit_and_all_update_an_approved_offer_without_reserving_inventory(): void
+    {
+        $catalogue = $this->publishSandboxDraft();
+        $this->offers = [['listing_id' => '987'] + $this->offer()];
+        $catalogue->run('ebay-uk');
+        $this->api->shouldReceive('inspect')->andReturnUsing(fn () => $this->offers[0]);
+        $this->api->shouldReceive('publish')->twice()->andReturnUsing(function ($channel, $data, $id) {
+            $this->assertTrue($data['stock_only']);
+            $this->offers[0]['quantity'] = $data['quantity'];
+
+            return $id;
+        });
+        $path = '/api/admin/products/'.$this->item->product_id;
+        foreach ([2, null] as $limit) {
+            $product = $this->getJson($path)->assertOk()->json();
+            $product['preparation_changes'] = [['item_id' => $this->item->id, 'ebay_allocated' => $limit]];
+            $this->putJson($path, $product)->assertOk();
+            $this->assertSame($limit ?? 4, $this->offers[0]['quantity']);
+            $this->assertSame(4, $this->item->refresh()->available());
+            $this->assertSame($limit, ChannelListing::sole()->planned_units);
+        }
+    }
+
+    public function test_committed_stock_change_retries_a_failed_read_then_updates_only_stock_and_preserves_newer_intent(): void
+    {
+        $catalogue = $this->publishSandboxDraft();
+        $this->offers = [['listing_id' => '987'] + $this->offer()];
+        $catalogue->run('ebay-uk');
+        $item = $this->item->refresh();
+        $change = function (int $count) use ($item) {
+            DB::transaction(function () use ($item, $count) {
+                $before = $item->refresh()->balance();
+                $item->on_hand = $count;
+                $item->record('count', 'count-'.$count, $before);
+            });
+        };
+        DB::beginTransaction();
+        $change(2);
+        DB::rollBack();
+        $this->assertDatabaseEmpty('stock_sync_events');
+        $change(3);
+        $this->api->shouldReceive('inspect')->once()->andThrow(new \RuntimeException);
+        $this->api->shouldReceive('inspect')->andReturnUsing(fn () => $this->offers[0]);
+        $this->api->shouldReceive('publish')->twice()->andReturnUsing(function ($channel, $data, $id) use ($change) {
+            $this->assertTrue($data['stock_only']);
+            $this->assertSame('987', $id);
+            $this->offers[0]['quantity'] = $data['quantity'];
+            if ($data['quantity'] === 2) {
+                $change(1);
+            }
+
+            return $id;
+        });
+        $sync = app(StockSync::class);
+        $sync->drain();
+        $this->assertDatabaseHas('stock_sync_events', ['attempts' => 1]);
+        $this->travel(11)->seconds();
+        $sync->drain();
+        $this->assertSame(2, $this->offers[0]['quantity']);
+        $this->assertDatabaseHas('stock_sync_events', ['attempts' => 0]);
+        $sync->drain();
+        $this->assertSame(0, $this->offers[0]['quantity']);
+        $this->travel(11)->seconds();
+        $sync->drain();
+        $this->assertDatabaseEmpty('stock_sync_events');
     }
 
     public function test_ebay_sandbox_approval_requires_fresh_reads_and_cannot_be_reused_in_production(): void
@@ -200,8 +269,8 @@ class SellerCatalogueTest extends TestCase
         $draft = ChannelListing::sole();
         $this->assertSame('synced', $draft->sync_state);
         $draft->price_override_pence = 1695;
+        $draft->planned_units = 4;
         $draft->save();
-        $this->item->refresh()->forceFill(['ebay_allocated' => 4])->save();
         $this->api->shouldReceive('publish')->once()->with('ebay-uk', Mockery::on(fn ($data) => $data['observed_quantity'] === 3
             && $data['quantity'] === 4 && $data['price_pence'] === 1695), '987')->andThrow(new \RuntimeException);
         $this->artisan('channels:sync-listings ebay-uk')->assertFailed();
@@ -219,7 +288,7 @@ class SellerCatalogueTest extends TestCase
         $this->assertSame('987', $draft->remote_listing_id);
     }
 
-    public function test_approval_reserves_then_sync_confirms_changes_and_releases_only_after_order_catchup(): void
+    public function test_approval_shares_then_sync_confirms_changes_and_releases_only_after_order_catchup(): void
     {
         $this->setupSeller();
         $this->api->shouldReceive('publish')->once()->with(self::CHANNEL, Mockery::on(fn ($data) => $data['quantity'] === 3 && $data['price_pence'] === 1600 && $data['observed_quantity'] === null), null)->andReturn('L1');

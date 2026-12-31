@@ -12,7 +12,7 @@ type ChannelItem = {
     status: string; price_pence: number | null; issues: string[]; checked_at: string | null;
     sandbox_status?: "accepted" | "blocked" | "failed" | "draft";
     decision?: { action: "approve" | "withdraw" | "release"; review: string } | null;
-    planned?: boolean; approved?: boolean;
+    planned?: boolean; approved?: boolean; shared_stock?: boolean;
     stock_units?: number | null;
 };
 type Summary = {
@@ -221,8 +221,12 @@ function ListingDecision({ item, result, refresh }: ListingProps) {
     const decision = item.decision;
     if (!decision || !item.sku || (view === "amazon-uk" && result.amazon_sandbox)) return null;
     if (view === "ebay-uk" && !isSandbox(result) && result.connection?.environment !== "production") return null;
-    const title = { approve: "Approve sync", withdraw: "Withdraw listing", release: "Release stock" }[decision.action];
-    const warning = decision.action === "release"
+    const title = { approve: "Approve sync", withdraw: "Withdraw listing", release: item.shared_stock ? "Confirm closure" : "Release stock" }[decision.action];
+    const warning = item.shared_stock ? {
+        approve: `Sync this offer and its price with ${destinationName(result)}. Stock is shared with the website. Simultaneous orders can oversell while updates are in transit.`,
+        withdraw: "End this offer. Stock stays shared with your other channels.",
+        release: "Confirm the offer has ended and all outstanding seller orders have been accounted for.",
+    }[decision.action] : decision.action === "release"
         ? "Confirm all outstanding seller orders have been accounted for before returning units to the website."
         : decision.action === "withdraw"
             ? isShopping(view) ? "Remove this destination from the next feed." : "End this seller offer. Stock stays reserved until closure is confirmed."
@@ -286,7 +290,7 @@ function ListingRow({ item, result, refresh }: ListingProps) {
         <div className="col-span-2 col-start-1 row-start-3 min-w-0 text-xs text-gray-600 md:col-span-1 md:col-start-auto md:row-start-auto">
             <span className={"inline-block rounded-full px-2.5 py-1 font-medium " + badge}>{label}</span>
             {item.stock_units != null && <span className="ml-2 tabular-nums">{item.stock_units} {view === "website" ?
-                "available" : isShopping(view) ? "shared with website" : item.planned ? "planned" : "allocated"}</span>}
+                "available" : isShopping(view) || item.shared_stock ? "shared with website" : item.planned ? "planned" : "allocated"}</span>}
             {item.issues.length > 0 && <p className="mt-1.5 leading-5 text-amber-900">{item.issues[0]}</p>}
             {item.issues.length > 1 && <details className="mt-1 leading-5 text-amber-900">
                 <summary className="cursor-pointer font-medium text-indigo-700 hover:underline">

@@ -3,7 +3,7 @@ import { channelNames, money } from "@/lib/adminChannels";
 import EbayCategoryField from "./EbayCategoryField";
 import type { Suggestions } from "@/lib/channelDefaults";
 import {
-    allocation, allocationTotal, reservedUnits, estimateProfit, inputValue, marketplaces,
+    allocation, allocationTotal, reservedUnits, estimateProfit, inputValue, marketplaces, sharesStock,
     type Edit, type Marketplace, type PreparedItem,
 } from "@/lib/channelPreparation";
 
@@ -45,8 +45,39 @@ export default function ChannelPreparation({ item, productName, edit, suggestion
     const held = stock.held_stock ?? 0;
     const balance = counted && total != null ? Number(stock.stock) - safety - held - total : null;
     const available = counted && reserved != null ? Number(stock.stock) - safety - held - reserved : null;
-    const released = marketplaces.some(market => Number(item.preparation?.[`${market}_allocated`]) > 0 &&
+    const shared = selected.some(market => sharesStock(item, market));
+    const released = marketplaces.some(market => !sharesStock(item, market) && Number(item.preparation?.[`${market}_allocated`]) > 0 &&
         allocation(item, edit, market) === 0);
+
+    function stockLimit(market: Marketplace) {
+        const key = `${market}_allocated` as const;
+        const name = channelNames[`${market}-uk`];
+        const external = value(`${market}_match`) === "external";
+        const disabled = external || available == null || available < 0;
+        const max = Math.max(0, available ?? 0);
+        const limit = edit[key] ?? String(item.stock_limits?.[market] ?? "all");
+        const all = limit === "all";
+        const invalid = !disabled && !all && (!/^\d+$/.test(limit) || (edit[key] != null && Number(limit) > max));
+        const displayed = disabled ? "" : all ? max : limit === "" ? "" : Math.min(max, Number(limit));
+        return <>
+            <label className="block">
+                {name} units
+                <input type="number" inputMode="numeric" className={field} min={0} max={max} step={1}
+                    required disabled={disabled} aria-invalid={invalid}
+                    value={displayed} onChange={event => {
+                        const raw = event.target.value;
+                        if (raw === "" || /^\d+$/.test(raw)) update({ [key]: raw === "" ? "" : String(Math.min(max, Number(raw))) });
+                    }} />
+            </label>
+            {external ? <p>Managed in seller portal</p> : <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
+                <button type="button" disabled={disabled} aria-label={`Use all available stock for ${name}`}
+                    className="font-medium text-indigo-700 underline underline-offset-2 disabled:text-gray-500"
+                    onClick={() => update({ [key]: "all" })}>All</button>
+                {!disabled && <span className="text-xs text-gray-600">{all ? "Automatic" : limit && `Limit ${limit}`}</span>}
+            </div>}
+            {invalid && <p role="alert" className="text-red-700">Enter 0 to {max} or choose All.</p>}
+        </>;
+    }
 
     function input(key: keyof Edit, label: string, { maxLength = 128, disabled = false, optional = false }:
         { maxLength?: number; disabled?: boolean; optional?: boolean | string } = {}) {
@@ -81,7 +112,7 @@ export default function ChannelPreparation({ item, productName, edit, suggestion
             update({
                 [`${market}_match`]: link ? "link" : choice,
                 [`${market}_listing_id`]: link ? choice.slice(5) : "",
-                ...(choice === "external" ? { [`${market}_allocated`]: "0" } : {}),
+                ...(choice === "external" ? { [`${market}_allocated`]: sharesStock(item, market) ? "all" : "0" } : {}),
             });
         }
         return <div key={market} className="min-w-0 space-y-2">
@@ -149,20 +180,22 @@ export default function ChannelPreparation({ item, productName, edit, suggestion
         </p>}
         {selected.length > 0 && <>
             <details>
-                <summary className={summary}>Stock allocation
-                    {available != null && available >= 0 && <span className="ml-2 text-xs font-normal">Website &amp; Google · {available}</span>}
+                <summary className={summary}>{shared ? "Shared stock" : "Stock allocation"}
+                    {available != null && available >= 0 && <span className="ml-2 text-xs font-normal">{shared ? `${available} available` : `Website & Google · ${available}`}</span>}
                 </summary>
                 <p className="mb-2">{counted
-                    ? `Physical count ${stock.stock} · Held ${held} · Safety stock ${safety}. Website and Google share the remaining units.`
+                    ? `Physical count ${stock.stock} · Held ${held} · Safety stock ${safety}${reserved ? " · Reserved " + reserved : ""}`
                     : "Enable Track Stock and confirm the physical count in Stock details before allocating units."}</p>
                 <div className={grid + " mb-2"}>
                     {selected.map(market => <div key={market}>
-                        {input(`${market}_allocated`, channelNames[`${market}-uk`] + " units", {
+                        {sharesStock(item, market) ? stockLimit(market) : input(`${market}_allocated`, channelNames[`${market}-uk`] + " units", {
                             maxLength: 10, disabled: value(`${market}_match`) === "external" || (!counted && allocation(item, edit, market) === 0),
                         })}
                     </div>)}
                 </div>
-                <p className="mb-2">Draft quantities are plans. Approval reserves units from website stock. Increasing an approved quantity reserves additional stock on save. Withdraw the listing before releasing it.</p>
+                {shared && <p className="mb-2">All follows available website stock as orders and restocks change it. Enter a limit to show fewer units, or 0 to pause sales. Marketplace updates can take time.</p>}
+                {selected.some(market => !sharesStock(item, market)) &&
+                    <p className="mb-2">Channels without All have dedicated stock. Withdraw an approved listing before releasing its units.</p>}
             </details>
             <details>
                 <summary className={summary}>Costs and estimated profit</summary>

@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { apiFetch } from "@/lib/api";
 import { estimateProfit, preparationChanges } from "@/lib/channelPreparation";
+import { unpackDraft } from "@/lib/productPublication";
 import AdminProducts from "@/pages-react/admin/AdminProducts";
 
 vi.mock("@/lib/api", () => ({ apiFetch: vi.fn() }));
@@ -55,6 +56,44 @@ async function save() {
     return JSON.parse(request()[1].body as string);
 }
 const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+it("shares all available stock across both marketplaces and saves a separate cap or All", async () => {
+    await open(true, false, { channel_items: [{ ...item, stock_limits: { amazon: null, ebay: null } }] });
+    fireEvent.click(screen.getByRole("checkbox", { name: "eBay UK" }));
+    fireEvent.click(screen.getByText("Shared stock"));
+    const ebay = screen.getByLabelText("eBay UK units");
+    const amazon = screen.getByLabelText("Amazon UK units");
+    expect(amazon).toHaveValue(7);
+    expect(ebay).toHaveValue(7);
+    expect(ebay).toHaveAttribute("max", "7");
+    change("eBay UK units", "9");
+    expect(ebay).toHaveValue(7);
+    change("eBay UK units", "2");
+    expect(amazon).toHaveValue(7);
+    expect(ebay).toHaveValue(2);
+    change("Amazon UK units", "0");
+    expect(screen.getByText("Limit 0")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Use all available stock for eBay UK" }));
+    expect(ebay).toHaveValue(7);
+    expect((await save()).preparation_changes).toEqual([expect.objectContaining({
+        item_id: "first", amazon_allocated: 0, ebay_allocated: null,
+    })]);
+});
+
+it("restores an explicit All and an explicit pause from a private product draft", () => {
+    const { edits } = unpackDraft({ token: "draft", inventory_version: 1,
+        fields: { preparation_changes: [{ item_id: "first", amazon_allocated: null, ebay_allocated: 0 }] } });
+    expect(edits.first).toEqual({ amazon_allocated: "all", ebay_allocated: "0" });
+});
+
+it("shows the smaller available count without losing a saved limit", async () => {
+    await open(true, false, { channel_items: [{ ...item, stock_limits: { amazon: 10, ebay: null } }] });
+    fireEvent.click(screen.getByText("Shared stock"));
+    expect(screen.getByLabelText("Amazon UK units")).toHaveValue(7);
+    expect(screen.getByText("Limit 10")).toBeVisible();
+    expect(screen.getByLabelText("Amazon UK units")).toBeValid();
+    expect(preparationChanges([{ ...item, stock_limits: { amazon: 10 } }], {})).toEqual([]);
+});
 
 it("copies current specifications into an eBay draft while saving independent edits and an inherited website price", async () => {
     await open(false, false, {

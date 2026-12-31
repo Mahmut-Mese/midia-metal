@@ -19,13 +19,17 @@ php artisan channels:sync-orders amazon-uk
 
 Review the seller portal alongside Admin → Orders. Check seller, SKU, order count, payment, dispatch deadline and reserved units. A successful account check alone cannot establish access to order or financial data. Live provider contracts still need verification with authorized accounts. Keep existing seller-managed orders in the seller portal until reconciled.
 
+## Order notifications
+
+The [shared stock setup](shared-stock.md) explains how to receive individual order changes between scheduled checks. Keep the polling jobs running for reconciliation.
+
 ## Processing and recovery
 
 - The first order window covers approximately the last 24 hours of **changes**, ending three minutes behind UTC. The importer has no automatic historical backfill. Reconcile older open orders separately at cutover.
 - Later windows resume from the last completed time, with five minutes of overlap. Each run processes up to one 100-order page per seller. The command reports when further pages are pending. The next scheduled run resumes the same window. Amazon financial transactions have their own checkpoint and a three-day overlap for delayed posting.
 - Each order commits with its inventory changes in one transaction. Retrying a page reuses the same order and stock holds. A malformed order, wrong seller, non-GBP amount or failed API call stops that page. Inspect the seller account and permissions, resolve the cause and rerun. A seller account change requires reconciliation of the existing checkpoints and reservations first.
 - Stock increases require a complete order window ending within 15 minutes and no unresolved shortage or conflicting order. An incomplete Amazon finance page can be retried separately by the next normal run. Its checkpoint is independent of stock freshness.
-- Only managed seller SKUs consume their channel allocation. A pending payment can hold units, but cannot trigger shipment. Shortages block automatic increases and are retried on each run after restocking. Website availability and the other seller's allocation remain protected. Orders created before approval, external lines and marketplace-fulfilled orders stay outside automatic stock handling. Legacy reserved allocations remain eligible.
+- Orders on approved shared listings hold units from the same balance as website orders. Earlier dedicated listings consume their reserved units. A pending payment can hold units without triggering shipment. Shortages block increases and are retried after restocking. Orders created before approval, external lines and marketplace-fulfilled orders stay outside automatic stock handling.
 - For mixed baskets, only managed lines reserve stock. Handle mixed baskets, split lines, special programmes, ambiguous changes and unsupported shipping services in the seller portal. A confirmed cancellation releases an unbooked hold. A cancellation after booking or a conflicting shipment leaves stock on hold for review. A confirmed shipment consumes held physical stock once.
 - eBay uses completed refund amounts or its full-refund status. Amazon uses distinct released refund transactions with a recognised gross refunded-sales breakdown for imported orders. Unknown amounts remain unreconciled. Verify partial, deferred and exceptional refunds in the seller portal. Refunds never automatically restock returned goods.
 - The importer keeps order references, SKU, timing, financial and fulfilment data. It discards raw responses, buyer details, addresses, notes and vendor titles. Continuation tokens are encrypted. Logs and command errors omit provider bodies and credentials.

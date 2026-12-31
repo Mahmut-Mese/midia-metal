@@ -3,6 +3,7 @@
 namespace App\Channels;
 
 use App\Models\CatalogItem;
+use App\Models\ChannelListing;
 use App\Models\Product;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Arr;
@@ -48,17 +49,29 @@ class ChannelPreparation
             $balances = $item->only('amazon_allocated', 'ebay_allocated');
             $planned = $balances;
             $approved = [];
-            foreach ($drafts->get($id, []) as $draft) {
-                $market = array_search($draft->channel, self::MARKETS, true);
+            $limits = [];
+            $selected = collect($drafts->get($id, []))->keyBy('channel');
+            foreach (self::MARKETS as $market => $channel) {
+                $draft = $selected->get($channel);
+                $field = $market.'_allocated';
+                if (ChannelListing::shares($draft, $item->$field)) {
+                    $limits[$market] = $draft?->planned_units === null ? null : (int) $draft->planned_units;
+                    if ($draft && $profiles[$id][$market.'_match'] !== 'external') {
+                        $planned[$field] = ChannelListing::offered($item, $limits[$market]);
+                    }
+                }
+                if (! $draft) {
+                    continue;
+                }
                 if ($draft->approved_at) {
                     $approved[] = $market;
-                } elseif ($draft->planned_units !== null) {
+                } elseif (! array_key_exists($market, $limits) && $draft->planned_units !== null) {
                     $planned[$market.'_allocated'] = (int) $draft->planned_units;
                 }
             }
             $result[$id] = [
                 'preparation' => $profiles[$id] + $planned,
-                'reserved' => $balances, 'approved' => $approved,
+                'reserved' => $balances, 'approved' => $approved, 'stock_limits' => $limits,
                 'matches' => $matches($item->sku, $profiles[$id]['gtin']),
             ];
         }
@@ -135,6 +148,13 @@ class ChannelPreparation
             }
             $units = (int) $patch[$field];
             $draft = $item->channelDrafts->firstWhere('channel', $channel);
+            if (ChannelListing::shares($draft, $item->$field)) {
+                // The draft may be created later in this transaction. Validate caps there.
+                continue;
+            }
+            if ($patch[$field] === null) {
+                throw ValidationException::withMessages(['preparation_changes' => 'Release reserved stock before switching to shared stock.']);
+            }
             if ($draft?->approved_at) {
                 if ($units < $item->$field || ($units !== $item->$field && ! in_array($draft->sync_state, ['synced', 'pending'], true))) {
                     throw ValidationException::withMessages(['preparation_changes' => 'Withdraw the listing and confirm closure before releasing reserved units. Only active or pending listings can be restocked.']);
@@ -166,28 +186,38 @@ class ChannelPreparation
             throw ValidationException::withMessages(['preparation_changes' => 'Edit each existing item on this product once.']);
         }
         foreach ($items as $item) {
-            $planned = 0;
             $patch = $patches[$item->id] ?? [];
-            $planning = false;
             foreach (self::MARKETS as $market => $channel) {
                 $draft = $item->channelDrafts->firstWhere('channel', $channel);
                 $field = $market.'_allocated';
                 if (($item->$field || ($patch[$field] ?? 0)) && ! $draft) {
                     throw ValidationException::withMessages(['preparation_changes' => "Select the $channel draft or release its allocation for {$item->sku}."]);
                 }
-                if (! $draft || $draft->approved_at) {
+                if (! $draft || ! array_key_exists($field, $patch)) {
                     continue;
                 }
-                $units = (int) ($patch[$field] ?? $draft->planned_units ?? $item->$field);
-                $planned += max(0, $units - $item->$field);
-                if (isset($patch[$field])) {
-                    $planning = $planning || $units > 0;
-                    $draft->planned_units = $units;
+                if (ChannelListing::shares($draft, $item->$field)) {
+                    $limit = $patch[$field] === null ? null : (int) $patch[$field];
+                    if ($limit > max(0, (int) $item->available())) {
+                        throw ValidationException::withMessages(['preparation_changes' => "The $channel limit exceeds available stock for {$item->sku}."]);
+                    }
+                    $oldLimit = $draft->planned_units;
+                    $draft->planned_units = $limit;
+                    if ($draft->isDirty('planned_units')) {
+                        $draft->save();
+                        DB::table('channel_events')->insert([
+                            'item_id' => $item->id, 'channel' => $channel, 'action' => 'stock_limit', 'admin_id' => $actor,
+                            'revision' => $product->inventory_version, 'created_at' => now(),
+                            'before' => json_encode(['limit' => $oldLimit]), 'after' => json_encode(['limit' => $limit]),
+                        ]);
+                        if ($draft->approved_at) {
+                            StockSync::changed($item, $channel);
+                        }
+                    }
+                } elseif (! $draft->approved_at) {
+                    $draft->planned_units = (int) $patch[$field];
                     $draft->save();
                 }
-            }
-            if ($planning && ($item->on_hand === null || $planned > $item->available())) {
-                throw ValidationException::withMessages(['preparation_changes' => "Check stock for {$item->sku} before planning marketplace units."]);
             }
         }
         if (! $patches) {
@@ -220,7 +250,8 @@ class ChannelPreparation
                 // A changed snapshot must never trap allocated units. Allow
                 // release and unrelated edits while the decision needs review.
                 $review = array_key_exists($market.'_match', $patch) || array_key_exists($listing, $patch)
-                    || $before['gtin'] !== $after['gtin'] || ($patch[$market.'_allocated'] ?? 0) > 0;
+                    || $before['gtin'] !== $after['gtin'] || (array_key_exists($market.'_allocated', $patch)
+                        && ($patch[$market.'_allocated'] === null || $patch[$market.'_allocated'] > 0));
                 if ($review && $decision === 'new' && $offers) {
                     throw ValidationException::withMessages(['preparation_changes' => "Review existing $channel offers for {$item->sku} before creating a new listing."]);
                 }

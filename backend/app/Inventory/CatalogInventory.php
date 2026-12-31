@@ -4,6 +4,7 @@ namespace App\Inventory;
 
 use App\Channels\ChannelDrafts;
 use App\Channels\ChannelPreparation;
+use App\Channels\StockSync;
 use App\Models\CatalogItem;
 use App\Models\Product;
 use App\Support\ProductVariantResolver;
@@ -107,7 +108,13 @@ class CatalogInventory
                     $product->save();
                 }
 
+                $visibilityChanged = $product->isDirty('active');
                 $this->synchronise($product, $fields, $actor, (bool) $previouslyTracked);
+                if ($visibilityChanged) {
+                    foreach ($product->catalogItems()->whereHas('channelDrafts', fn ($q) => $q->where('shared_stock', true))->get() as $item) {
+                        StockSync::changed($item);
+                    }
+                }
                 if ($initial) {
                     $this->drafts->createInitial($product->refresh(), $initial, $actor);
                 }
@@ -279,7 +286,8 @@ class CatalogInventory
                 // the locked holds. A reduction can free stock in this same save.
                 $this->preparation->allocate($item, $patches[$id]);
             }
-            if ((! $product->track_stock || $identityChanged) && ($item->held || $item->allocated())) {
+            if ((! $product->track_stock || $identityChanged) && ($item->held || $item->allocated()
+                || $item->channelDrafts->contains(fn ($draft) => $draft->shared_stock && $draft->approved_at))) {
                 throw ValidationException::withMessages(['stock' => 'This item has reservations or allocations. Keep its SKU, options and tracking unchanged.']);
             }
             if ($identityChanged && $this->hasOpenOrder($item)) {

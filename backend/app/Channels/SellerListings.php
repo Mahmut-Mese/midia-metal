@@ -13,6 +13,13 @@ class SellerListings
         return $this->call($channel, false, fn ($provider) => $provider->snapshot());
     }
 
+    public function inspect(string $channel, string $sku, string $id): array
+    {
+        $this->validateSku($sku);
+
+        return $this->call($channel, false, fn ($provider) => $provider->inspect($sku, $id));
+    }
+
     public function publish(string $channel, array $item, ?string $listingId): string
     {
         return $this->call($channel, true, function ($provider) use ($item, $listingId) {

@@ -43,6 +43,35 @@ class ChannelPreparationTest extends TestCase
         return $this->putJson('/api/admin/products/'.$product['id'], $product);
     }
 
+    public function test_both_channels_can_offer_the_full_count_and_a_limit_survives_sales_until_all_is_selected(): void
+    {
+        $product = $this->product();
+        $product['variants'][0]['stock'] = 9;
+        $id = $product['variants'][0]['item_id'];
+        $drafts = ['amazon-uk' => true, 'ebay-uk' => true];
+        $saved = $this->save($product, [], $drafts)->assertOk()->json();
+        $context = collect($saved['channel_items'])->sole('item_id', $id);
+        $this->assertSame(['amazon' => null, 'ebay' => null], $context['stock_limits']);
+        $this->assertSame(8, $context['preparation']['amazon_allocated']);
+        $this->assertSame(8, $context['preparation']['ebay_allocated']);
+        $saved = $this->save($saved, ['amazon_allocated' => 8, 'ebay_allocated' => 8])->assertOk()
+            ->assertJsonPath('variants.0.available_stock', 8)->json();
+        $this->save($saved, ['ebay_allocated' => 9])->assertUnprocessable();
+        $saved['variants'][0]['stock'] = 4;
+        $saved = $this->save($saved, ['amazon_allocated' => 0])->assertOk()->json();
+        $context = collect($saved['channel_items'])->sole('item_id', $id);
+        $this->assertSame(['amazon' => 0, 'ebay' => 8], $context['stock_limits']);
+        $this->assertSame(3, $context['preparation']['ebay_allocated']);
+        $this->assertSame(0, $context['preparation']['amazon_allocated']);
+        $saved['variants'][0]['stock'] = 11;
+        $saved = $this->save($saved, ['amazon_allocated' => null])->assertOk()->json();
+        $context = collect($saved['channel_items'])->sole('item_id', $id);
+        $this->assertSame(8, $context['preparation']['ebay_allocated']);
+        $this->assertSame(10, $context['preparation']['amazon_allocated']);
+        $this->assertSame(2, $saved['variants'][1]['available_stock']);
+        Http::assertNothingSent();
+    }
+
     public function test_draft_plans_leave_checkout_stock_available_and_respect_holds_and_safety_stock(): void
     {
         $product = $this->product();
@@ -71,7 +100,7 @@ class ChannelPreparationTest extends TestCase
         }
         $this->save($saved, ['amazon_allocated' => 1])->assertConflict();
         $current = $this->getJson('/api/admin/products/'.$product['id'])->assertOk()->json();
-        $this->save($current, ['amazon_allocated' => 5])->assertUnprocessable();
+        $this->save($current, ['amazon_allocated' => 8])->assertUnprocessable();
         $this->assertSame(7, $current['variants'][0]['available_stock']);
         $this->save($current, ['amazon_match' => 'external'])->assertUnprocessable();
         $this->assertDatabaseHas('catalog_items', ['id' => $id, 'held' => 2, 'amazon_allocated' => 0, 'ebay_allocated' => 0]);
@@ -129,7 +158,7 @@ class ChannelPreparationTest extends TestCase
         foreach ([
             ['gtin' => '036000291453'], ['gtin' => '00000000'], ['gtin' => '1234'], ['gtin' => 4006381333931],
             ['item_id' => $other['variants'][0]['item_id']], ['amazon_allocated' => -1], ['ebay_allocated' => 1],
-            ['amazon_allocated' => 10], ['amazon_allocated' => null], ['google_allocated' => 1],
+            ['amazon_allocated' => 10], ['amazon_allocated' => 1.5], ['google_allocated' => 1],
             ['unit_cost_pence' => -1], ['ebay_fee_bps' => 10001], ['amazon_match' => 'publish'], ['amazon_listing_id' => 'arbitrary'],
         ] as $patch) {
             $this->save($product, $patch, ['amazon-uk' => true])->assertUnprocessable();

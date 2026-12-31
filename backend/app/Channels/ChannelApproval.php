@@ -74,14 +74,22 @@ final class ChannelApproval
                         $this->require((bool) self::snapshotTime($channel), 'Refresh the seller catalogue first.');
                         $market = explode('-', $channel)[0];
                         $draft->remote_listing_id = $context['preparation'][$market.'_listing_id'];
-                        $item->$field = $context['preparation'][$field];
+                        $draft->shared_stock = array_key_exists($market, $context['stock_limits']);
+                        $draft->sold_since_sync = 0;
+                        $draft->stock_observed = null;
+                        $units = $context['preparation'][$field];
+                        if (! $draft->shared_stock) {
+                            $item->$field = $units;
+                            $draft->planned_units = null;
+                        }
                         if ($draft->remote_listing_id !== null) {
                             $offer = self::offer($draft);
                             $this->require($offer && $offer->manageable && ($channel !== 'ebay-uk' || $offer->live) && $offer->sku === $sku
-                                && $offer->quantity !== null && (int) $offer->quantity === $item->$field,
+                                && $offer->quantity !== null && (int) $offer->quantity === $units,
                                 'Match the active seller SKU and quantity before taking over this offer.');
+                            $draft->sent_quantity = $units;
+                            $draft->sent_price = $offer->price_pence;
                         }
-                        $draft->planned_units = null;
                         $draft->sync_state = 'ready';
                     }
                     $draft->approved_account = $account;
@@ -105,7 +113,10 @@ final class ChannelApproval
                                 'Wait for confirmed closure and a later order import before releasing stock.');
                             $draft->approved_account = $draft->approved_at = $draft->sync_state = $draft->remote_listing_id = null;
                             $draft->sent_price = $draft->sent_quantity = null;
-                            $draft->planned_units = $item->$field;
+                            if (! $draft->shared_stock) {
+                                $draft->planned_units = $item->$field;
+                            }
+                            $draft->shared_stock = false;
                             $item->$field = 0;
                         } elseif ($action === 'adopt') {
                             $context = app(ChannelPreparation::class)->forItems([$item])[$item->id];

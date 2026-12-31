@@ -273,7 +273,8 @@ final class AmazonSandboxSubmissionTest extends TestCase
         $this->putJson(self::PRODUCTS.'/'.$product['id'], ['publication_action' => 'publish'] + $product)
             ->assertOk()->assertJsonPath('publication.amazon.0.status', $status)->assertJsonPath('publication.other.0.status', 'approved');
         $this->assertDatabaseHas('channel_listings', ['item_id' => $id, 'channel' => 'ebay-uk', 'sync_state' => 'ready']);
-        $this->assertDatabaseHas('catalog_items', ['id' => $id, 'amazon_allocated' => 0, 'ebay_allocated' => 2]);
+        $this->assertDatabaseHas('catalog_items', ['id' => $id, 'amazon_allocated' => 0, 'ebay_allocated' => 0]);
+        $this->assertDatabaseHas('channel_listings', ['item_id' => $id, 'channel' => 'ebay-uk', 'shared_stock' => true, 'planned_units' => 2]);
         $this->getJson(self::AMAZON)->assertOk()->assertJsonPath('items.0.sandbox_status', $status);
         Http::assertSentCount($status === 'blocked' ? 3 : 5);
     }

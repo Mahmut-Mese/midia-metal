@@ -34,6 +34,12 @@ Route::get('/health', function () {
 
 Route::get('/google/merchant.xml', [GoogleMerchant::class, 'feed'])->middleware('throttle:12,1');
 
+Route::middleware('throttle:120,1')->group(function () {
+    Route::get('/webhooks/orders/ebay-uk', [Api\MarketplaceOrderWebhook::class, 'challenge']);
+    Route::post('/webhooks/orders/ebay-uk', [Api\MarketplaceOrderWebhook::class, 'ebay']);
+    Route::post('/webhooks/orders/amazon-uk', [Api\MarketplaceOrderWebhook::class, 'amazon']);
+});
+
 // Public API Routes (Frontend)
 Route::prefix('v1')->group(function () {
     Route::get('/sitemap', Api\SitemapController::class);

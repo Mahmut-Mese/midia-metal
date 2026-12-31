@@ -70,6 +70,11 @@ final class AmazonListings
         return compact('sku', 'title', 'gtin', 'live', 'quantity', 'manageable') + ['listing_id' => $sku, 'price_pence' => $pence];
     }
 
+    public function inspect(string $sku, string $id): array
+    {
+        return $this->row($this->existing($sku, $id));
+    }
+
     public function publish(array $item, ?string $id): string
     {
         $sku = $item['sku'];
@@ -81,6 +86,13 @@ final class AmazonListings
         if ($id !== null) {
             $existing = $this->existing($sku, $id);
             Result::check($existing['fulfillmentAvailability'][0]['quantity'] === $item['observed_quantity']);
+            $quantityPatch = ['op' => 'merge', 'path' => '/attributes/fulfillment_availability', 'value' => $stock];
+            if ($item['stock_only'] ?? false) {
+                $response = $this->http->patch($target, ['productType' => 'PRODUCT', 'patches' => [$quantityPatch]]);
+                $this->accepted($response, $sku);
+
+                return $sku;
+            }
             // Do not replace a seller's promotions, rules, tiered prices or extra fulfillment channels.
             $old = $existing['attributes']['purchasable_offer'] ?? [];
             Result::check(count($old) === 1 && ! array_diff(array_keys($old[0]), ['currency', 'marketplace_id', 'our_price', 'audience'])
@@ -88,7 +100,7 @@ final class AmazonListings
                 && count($old[0]['our_price'][0]['schedule']) === 1
                 && array_keys($old[0]['our_price'][0]['schedule'][0]) === ['value_with_tax']);
             $response = $this->http->patch($target, ['productType' => 'PRODUCT', 'patches' => [
-                ['op' => 'merge', 'path' => '/attributes/fulfillment_availability', 'value' => $stock],
+                $quantityPatch,
                 ['op' => 'replace', 'path' => '/attributes/purchasable_offer', 'value' => $offer],
             ]]);
         } else {

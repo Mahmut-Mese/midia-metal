@@ -254,10 +254,14 @@ final class MarketplaceOrderImport
         }
         $lines = $lines->filter(fn ($line) => in_array($line->sku, $managed, true));
         $needed = $lines->groupBy('sku')->map(fn ($rows) => $rows->sum('quantity'));
+        $shared = [];
         foreach ($needed as $sku => $quantity) {
             $item = $balances->get($sku);
+            $shared[$sku] = $item && $item->channelDrafts()->where('channel', $order->order_channel)
+                ->where('approved_account', ChannelApproval::account($order->order_channel))
+                ->whereNotNull('approved_at')->where('shared_stock', true)->exists();
             if (! $item || (string) $sku !== $item->sku || ! $products[$item->product_id]->track_stock
-                || $item->on_hand === null || $quantity > $item->$field) {
+                || $item->on_hand === null || $quantity > ($shared[$sku] ? $item->available() : $item->$field)) {
                 $order->channel_exception = 'allocation_required';
                 $order->saveQuietly();
 
@@ -278,7 +282,11 @@ final class MarketplaceOrderImport
         foreach ($needed as $sku => $quantity) {
             $item = $balances[$sku];
             $before = $item->balance();
-            $item->$field -= $quantity;
+            if (! $shared[$sku]) {
+                $item->$field -= $quantity;
+            } else {
+                $item->channelDrafts()->where('channel', $order->order_channel)->increment('sold_since_sync', $quantity);
+            }
             $item->held += $quantity;
             $item->record('marketplace_hold', 'seller:'.$order->id, $before);
             DB::table('inventory_holds')->insert(['order_id' => $order->id, 'item_id' => $item->id,
@@ -310,7 +318,7 @@ final class MarketplaceOrderImport
                 $item->held -= $hold->quantity;
                 if ($item->channelDrafts()->where('channel', $order->order_channel)
                     ->where('approved_account', ChannelApproval::account($order->order_channel))
-                    ->whereNotNull('approved_at')->exists()) {
+                    ->whereNotNull('approved_at')->where('shared_stock', false)->exists()) {
                     $item->$field += $hold->quantity;
                 }
                 $item->record('seller_cancelled', 'seller_cancel:'.$hold->id, $before);

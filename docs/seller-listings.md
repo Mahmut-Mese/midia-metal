@@ -34,7 +34,7 @@ Brand, MPN and barcode fields come from the product. Additional aspects apply on
 
 ## Publish, check and withdraw
 
-Once the read-only results match, enable the relevant write switch and grant write access to Listings Items or Sell Inventory. Check planned units, outstanding sales and the final selling price. An existing offer must match the approved seller SKU and quantity. Planned stock becomes reserved on approval. The first command below authorises publishing and future stock and price changes for that SKU. The second processes all approved items on this seller account.
+Once the read-only results match, enable the relevant write switch and grant write access to Listings Items or Sell Inventory. Check available units, outstanding sales and the final selling price. An existing offer must match the approved seller SKU and quantity. New approvals use [shared stock and optional channel limits](shared-stock.md). The first command below authorises publishing and future stock and price changes for that SKU. The second processes all approved items on this seller account.
 
 ```sh
 php artisan channels:listing approve amazon-uk SKU-1 --confirm
@@ -43,7 +43,7 @@ php artisan channels:sync-listings amazon-uk
 
 Check the next snapshot and seller portal. Amazon accepts submissions asynchronously. Check both SKU and offer ID on eBay. An API acknowledgement does not guarantee that shoppers can buy the item. Reconcile a change in remote stock before attempting to raise it. Turning off the write switch pauses writes while existing offers can remain on sale.
 
-To remove a listing, use `channels:listing withdraw amazon-uk SKU-1 --confirm`. This requests deletion of the Amazon seller listing or withdrawal of the eBay offer. Wait for a later sync to verify closure and a later order import to complete. Only after reviewing outstanding sales, use `channels:listing release amazon-uk SKU-1 --confirm` to release reserved units.
+To remove a listing, use `channels:listing withdraw amazon-uk SKU-1 --confirm`. This requests deletion of the Amazon seller listing or withdrawal of the eBay offer. Wait for a later sync to verify closure and a later order import to complete. After reviewing outstanding sales, use `channels:listing release amazon-uk SKU-1 --confirm` to confirm closure. This also releases any dedicated stock on older listings.
 
 After an interrupted request, refresh with `--read-only` and inspect the seller portal before taking further action. An eBay failure may have left an inventory item or unpublished offer. Resolve partial records in Seller Hub first. Use the `adopt` action for a single matching confirmed creation, or `retry` only after confirming the previous change did not take effect. Both actions use the same SKU, seller and `--confirm` syntax as approval. Avoid repeating a create request after a timeout.
 

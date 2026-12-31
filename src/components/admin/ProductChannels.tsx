@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { channelNames, destinations, money, type Destination } from "@/lib/adminChannels";
-import { allocation, hundredths, inputValue, marketplaces, preparationChanges, type Edit, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
+import { allocation, hundredths, inputValue, marketplaces, preparationChanges, reservedUnits, sharesStock, type Edit, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
 import { channelDefaults, type ProductFacts, type SizeFacts } from "@/lib/channelDefaults";
 import ChannelPreparation, { type Stock } from "./ChannelPreparation";
 import type { QuantityPriceTierDraft } from "./QuantityPricingEditor";
@@ -96,13 +96,19 @@ type Props = {
 // Show the next action from the current form. The server checks every requirement again on Publish.
 function nextAction(product: ChannelProduct, item: Item | undefined, edit: Edit, channel: Destination) {
     const market = channel === "amazon-uk" ? "amazon" : channel === "ebay-uk" ? "ebay" : null;
-    if (!item) return market ? "Save a draft and reopen it to choose a category and allocate stock." : "";
+    if (!item) return market ? "Save a draft and reopen it to choose a category and review shared stock." : "";
     const value = (key: keyof Edit) => inputValue(item, edit, key).trim();
     const decision = market && value(`${market}_match`);
     if (decision === "external") return "This listing is managed outside Midia.";
     if (market && !value(`${market}_category`)) return "Category missing. Choose one in Marketplace details.";
     if (!product.track_stock) return "Enable Track Stock and enter a stock count.";
-    if (market && !allocation(item, edit, market)) return "Assign units in Stock allocation.";
+    if (market && sharesStock(item, market)) {
+        const variant = product.variants?.find(row => row.item_id === item.item_id);
+        const stock = variant ?? { ...product, stock: product.stock_quantity };
+        const available = Number(stock.stock || 0) - Number(stock.safety_stock || 0) - (stock.held_stock ?? 0) - (reservedUnits(item, edit) ?? 0);
+        const cap = edit[`${market}_allocated`] ?? item.stock_limits?.[market] ?? "all";
+        if (available <= 0 || (cap !== "all" && !Number(cap))) return "Check available units and the limit in Shared stock.";
+    } else if (market && !allocation(item, edit, market)) return "Assign units in Stock allocation.";
     if (market && (!decision || decision === "unreviewed")) return "Choose a listing decision in Marketplace details.";
     if (market && decision === "new" && item.matches?.[`${market}-uk`]?.length) return "Review possible matches in Marketplace details.";
     if (!value("brand")) return "Add a brand in Marketplace details.";
@@ -144,7 +150,7 @@ function PublicationNotice({ product, changes, preparationEdits = {}, current, b
                 </> : amazon ? "Publish sends only sizes that pass final checks. No public listing is created."
                     : channel === "ebay-uk" ? "" : "Google publishing is off on QA."}
                 {channel === "ebay-uk" && (ebayReady
-                    ? " Publish reserves stock for eligible sizes and approves them for eBay sandbox sync."
+                    ? " Publish approves eligible sizes for eBay sandbox sync using the selected stock settings."
                     : " eBay sandbox publishing is unavailable. Check Sales Channels.")}
             </p>;
         })}
@@ -222,7 +228,8 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
                         if (blocked) return;
                         if (!creating && patch.selected === false && (channel === "amazon-uk" || channel === "ebay-uk")) {
                             const market = channel === "amazon-uk" ? "amazon" : "ebay";
-                            if (allocation(item, edit, market) !== 0) prepare({ [`${market}_allocated`]: "0" });
+                            if (sharesStock(item, market)) prepare({ [`${market}_allocated`]: "all" });
+                            else if (allocation(item, edit, market) !== 0) prepare({ [`${market}_allocated`]: "0" });
                         }
                         onChange({ ...changes, [(current.item_id ?? "") + channel]: { ...current, ...patch } });
                     };

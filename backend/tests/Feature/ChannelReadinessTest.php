@@ -41,7 +41,7 @@ class ChannelReadinessTest extends TestCase
         $product = $this->prepared();
         $checks = $product['channel_items'][0]['readiness'];
         $this->assertSame([], $checks['amazon-uk']);
-        $this->assertContains('Allocate stock to eBay UK.', $checks['ebay-uk']);
+        $this->assertNull($product['channel_items'][0]['stock_limits']['ebay']);
         $this->assertContains('Choose a marketplace category.', $checks['ebay-uk']);
         $this->assertSame([], $checks['google-shopping']);
         $this->assertSame($checks['google-shopping'], $checks['google-ads']);
@@ -50,7 +50,7 @@ class ChannelReadinessTest extends TestCase
             $this->getJson('/api/admin/sales-channels/'.$channel)->assertOk()
                 ->assertJsonPath('items.0.issues', $issues)->assertJsonPath('items.0.status', 'Draft')
                 ->assertJsonPath('items.0.checked_at', fn ($time) => is_string($time))
-                ->assertJsonPath('items.0.stock_units', $channel === 'ebay-uk' ? 0 : 4)
+                ->assertJsonPath('items.0.stock_units', 4)
                 ->assertJsonPath('live_count', 0);
         }
         // A later offline snapshot invalidates an earlier decision to create.

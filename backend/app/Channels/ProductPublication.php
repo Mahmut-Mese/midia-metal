@@ -49,7 +49,7 @@ final class ProductPublication
             }
         }
 
-        // A successful eBay stock reservation increments the product revision.
+        // A successful eBay approval increments the product revision.
         // Record Amazon receipts against that final revision, never a later edit.
         foreach ($others as $row) {
             $status = 'blocked';
