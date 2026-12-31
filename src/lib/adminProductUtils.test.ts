@@ -334,7 +334,7 @@ describe("createEmptySizeVariant", () => {
       shipping_length_cm: "",
       shipping_width_cm: "",
       shipping_height_cm: "",
-      shipping_class: "standard",
+      shipping_class: "",
       ships_separately: false,
       custom_fields: {},
     });

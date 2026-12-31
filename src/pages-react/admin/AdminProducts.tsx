@@ -3,7 +3,7 @@ import { priceRangeError } from "@/lib/price-filter";
 import { useState, useEffect, useRef } from "react";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
-import { Plus, Edit2, Trash2, X, Copy, ChevronDown, ChevronRight } from "lucide-react";
+import { Plus, Edit2, Trash2, X, Copy } from "lucide-react";
 import ImageUpload from "@/components/admin/ImageUpload";
 import ProductSearchFields, { ProductPhotoAltField } from "@/components/admin/ProductSearchFields";
 import { DEFAULT_SITE_NAME } from "@/lib/seo";
@@ -11,7 +11,7 @@ import { useSiteSettings } from "@/lib/use-site-settings";
 import ProductImage from "@/components/ProductImage";
 import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
 import VariantColumnManager from "@/components/admin/VariantColumnManager";
-import DimensionInput from "@/components/admin/DimensionInput";
+import VariantEditor, { type VariantTab } from "@/components/admin/VariantEditor";
 import ProductCodeField from "@/components/admin/ProductCodeField";
 import ProductChannels, { channelChanges, createdDraftSummary, initialChannels, productPreparationChanges, ProductDraftSummary, type Changes, type ChannelProduct } from "@/components/admin/ProductChannels";
 import { reservedUnits, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
@@ -20,7 +20,7 @@ import { publicationSummary, unpackDraft, type Publication } from "@/lib/product
 import ProductInventory from "@/components/admin/ProductInventory";
 import RepeatedOptions, { repeatedRowCount } from "@/components/admin/RepeatedOptions";
 import QuantityPricingEditor, { quantityPriceTiersForStorage, toQuantityPriceTierDrafts, validateQuantityPriceTiers } from "@/components/admin/QuantityPricingEditor";
-import { DIMENSION_UNITS, DIMENSION_FIELD_LABELS, getDimensionUnit, dimensionColumnLabel } from "@/lib/dimensions";
+import { getDimensionUnit } from "@/lib/dimensions";
 import { SortableTableHeader, sortRows, useTableSort } from "@/components/admin/SortableTableHeader";
 import {
     getSelectionTableSourceValues,
@@ -50,7 +50,6 @@ import {
     createEmptyCombinationVariant,
     mapCombinationVariantsToAdmin,
     mapCombinationVariantsForStorage,
-    SHIPPING_CLASS_OPTIONS,
     DEFAULT_VARIANT_TABLE_COLUMNS,
     FIXED_SIZE_COLUMNS,
     buildCustomColumnKey,
@@ -72,38 +71,6 @@ function validateSpecifications(rows: SpecificationRow[]): string {
         names.add(normalizedName);
     }
     return "";
-}
-
-function CombinationAttributeInput({
-    value,
-    optionName,
-    onCommit,
-}: {
-    value: string;
-    optionName: string;
-    onCommit: (value: string) => void;
-}) {
-    const [draft, setDraft] = useState(value);
-
-    useEffect(() => {
-        setDraft(value);
-    }, [value]);
-
-    return (
-        <input
-            type="text"
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={() => {
-                if (draft !== value) onCommit(draft);
-            }}
-            onKeyDown={(event) => {
-                if (event.key === "Enter") event.currentTarget.blur();
-            }}
-            className="w-28 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none"
-            placeholder={optionName}
-        />
-    );
 }
 
 export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
@@ -132,6 +99,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     const [tagsInput, setTagsInput] = useState("");
     const [newSizeVariant, setNewSizeVariant] = useState(createEmptySizeVariant());
     const [newCombinationVariant, setNewCombinationVariant] = useState(createEmptyCombinationVariant());
+    const [variantTab, setVariantTab] = useState<VariantTab>("prices");
     const [collapsedCombinationGroups, setCollapsedCombinationGroups] = useState<Record<string, boolean>>({});
     const [newCombinationOptionName, setNewCombinationOptionName] = useState("");
     const [newSelectionTableTabValue, setNewSelectionTableTabValue] = useState("");
@@ -347,6 +315,8 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
         setNewSizeVariant(createEmptySizeVariant());
         setNewCombinationVariant(createEmptyCombinationVariant(prod?.combination_variant_options_draft || prod?.variant_options || []));
         setNewCombinationOptionName("");
+        setVariantTab("prices");
+        setCollapsedCombinationGroups({});
         setIsEditing(true);
     };
 
@@ -817,46 +787,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
         });
     };
 
-    const updateVariantCustomField = (index: number, customKey: string, value: string) => {
-        setCurrentProduct((prev: any) => {
-            if (!prev) return prev;
-
-            const variants = [...(prev.variants || [])];
-            const variant = variants[index] || {};
-            const customFields = normalizeVariantCustomFields(variant.custom_fields);
-            variants[index] = {
-                ...variant,
-                custom_fields: {
-                    ...customFields,
-                    [customKey]: value,
-                },
-            };
-
-            return {
-                ...prev,
-                variants,
-            };
-        });
-    };
-
-    const updateNewVariantCustomField = (
-        section: VariantTableSection,
-        customKey: string,
-        value: string,
-    ) => {
-        if (section !== "size") {
-            return;
-        }
-
-        setNewSizeVariant((prev) => ({
-            ...prev,
-            custom_fields: {
-                ...normalizeVariantCustomFields(prev.custom_fields),
-                [customKey]: value,
-            },
-        }));
-    };
-
     const updateSizeVariantField = (index: number, field: string, value: unknown) => {
         setCurrentProduct((prev: any) => {
             if (!prev) return prev;
@@ -907,6 +837,17 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     };
 
     const removeVariantAtIndex = (index: number) => {
+        const id = currentProduct.variants[index]?.item_id;
+        if (id) {
+            const item = (currentProduct.channel_items as ChannelProduct["channel_items"])?.find(item => item.item_id === id);
+            if (item?.drafts.length) {
+                toast.error(`Remove and save the sales channel drafts for ${item.sku} before removing this size.`);
+                return;
+            }
+            // A channel selection made in this edit must not survive removing its size.
+            setDraftChanges(prev => Object.fromEntries(Object.entries(prev).filter(([, change]) => change.item_id !== id)));
+            setPreparationEdits(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== id)));
+        }
         setCurrentProduct((prev: any) => {
             if (!prev) return prev;
 
@@ -915,6 +856,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
 
             return {
                 ...prev,
+                channel_items: id ? prev.channel_items?.filter((item: PreparedItem) => item.item_id !== id) : prev.channel_items,
                 variants,
             };
         });
@@ -1124,26 +1066,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
         }));
     };
 
-    const updateCombinationVariantAttribute = (index: number, optionName: string, value: string) => {
-        setCurrentProduct((prev: any) => {
-            if (!prev) return prev;
-
-            const variants = [...(prev.variants || [])];
-            variants[index] = {
-                ...variants[index],
-                attributes: {
-                    ...normalizeCombinationAttributes(variants[index]?.attributes, normalizeVariantOptionList(prev.variant_options)),
-                    [optionName]: value,
-                },
-            };
-
-            return {
-                ...prev,
-                variants,
-            };
-        });
-    };
-
     const updateCombinationVariantField = (index: number, field: string, value: unknown) => {
         setCurrentProduct((prev: any) => {
             if (!prev) return prev;
@@ -1253,6 +1175,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     }, []);
 
     const editStock = (index: number) => {
+        setVariantTab("prices");
         const group = combinationGroups.find(group => group.items.some(item => item.index === index));
         if (group && collapsedCombinationGroups[group.key]) {
             setCollapsedCombinationGroups(prev => ({ ...prev, [group.key]: false }));
@@ -1264,253 +1187,24 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
         });
     };
 
-    const renderSizeVariantCell = (columnKey: string, variant: any, index: number) => {
-        const baseInputClass = "rounded border border-gray-300 bg-white px-1.5 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none";
-        const customKey = columnKey.startsWith("custom:") ? columnKey.slice("custom:".length) : null;
+    const combinations = currentProduct?.variant_mode === "combination";
+    const sizeRows = combinations ? combinationVariantEntries : sizeVariantEntries;
 
-        if (customKey) {
-            return (
-                <input
-                    type="text"
-                    value={variant?.custom_fields?.[customKey] ?? ""}
-                    onChange={(event) => updateVariantCustomField(index, customKey, event.target.value)}
-                    className={`w-24 ${baseInputClass}`}
-                    placeholder="Value"
-                />
-            );
-        }
-
-        switch (columnKey) {
-            case "value":
-                return (
-                    <input
-                        type="text"
-                        value={variant.value ?? ""}
-                        onChange={(event) => updateSizeVariantField(index, "value", event.target.value)}
-                        className={`w-40 ${baseInputClass}`}
-                        placeholder="e.g. H600 x W1200 x D500mm"
-                    />
-                );
-            case "price":
-                return (
-                    <input
-                        type="text"
-                        value={variant.price ?? ""}
-                        disabled={Boolean(currentProduct?.price_on_request)}
-                        onChange={(event) => updateSizeVariantField(index, "price", event.target.value)}
-                        className={`w-16 ${baseInputClass}`}
-                        placeholder={currentProduct?.price || "£0.00"}
-                    />
-                );
-            case "stock":
-                return (
-                    <input
-                        id={`variant-stock-${index}`}
-                        type="number"
-                        min={0}
-                        value={variant.stock ?? ""}
-                        onChange={(event) => updateSizeVariantField(index, "stock", normalizeVariantStock(event.target.value))}
-                        className={`w-16 ${baseInputClass}`}
-                    />
-                );
-            case "shipping_weight_kg":
-                return (
-                    <input
-                        type="number"
-                        min={0.01}
-                        step="0.001"
-                        aria-label="Weight (kg)"
-                        value={variant.shipping_weight_kg ?? ""}
-                        onChange={(event) => updateSizeVariantField(index, "shipping_weight_kg", normalizeShippingNumber(event.target.value))}
-                        className={`w-16 ${baseInputClass}`}
-                        placeholder={String(currentProduct.shipping_weight_kg ?? "")}
-                    />
-                );
-            case "shipping_length_cm":
-            case "shipping_width_cm":
-            case "shipping_height_cm":
-                return (
-                    <DimensionInput
-                        valueCm={variant[columnKey]}
-                        fallbackCm={currentProduct[columnKey]}
-                        unit={dimensionUnit}
-                        label={DIMENSION_FIELD_LABELS[columnKey]}
-                        onChangeCm={(value) => updateSizeVariantField(index, columnKey, value)}
-                        className={`w-20 ${baseInputClass}`}
-                    />
-                );
-            case "shipping_class":
-                return (
-                    <select
-                        value={variant.shipping_class ?? ""}
-                        onChange={(event) => updateSizeVariantField(index, "shipping_class", event.target.value)}
-                        className={`w-24 ${baseInputClass}`}
-                    >
-                        <option value="">Default</option>
-                        {SHIPPING_CLASS_OPTIONS.map((option) => (
-                            <option key={option.value} value={option.value}>{option.label}</option>
-                        ))}
-                    </select>
-                );
-            case "ships_separately":
-                return (
-                    <label className="flex items-center gap-2 text-sm text-gray-600">
-                        <input
-                            type="checkbox"
-                            checked={Boolean(variant.ships_separately)}
-                            onChange={(event) => updateSizeVariantField(index, "ships_separately", event.target.checked)}
-                            className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
-                        />
-                        <span>Yes</span>
-                    </label>
-                );
-            default:
-                return null;
-        }
+    const editPrices = () => {
+        setVariantTab("prices");
+        requestAnimationFrame(() => {
+            const tab = document.querySelector<HTMLElement>('#product-variants [role="tab"]');
+            tab?.scrollIntoView({ block: "start" });
+            tab?.focus({ preventScroll: true });
+        });
     };
 
-    const renderNewSizeVariantCell = (columnKey: string) => {
-        const baseInputClass = "rounded border border-gray-300 bg-white px-1.5 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none";
-        const customKey = columnKey.startsWith("custom:") ? columnKey.slice("custom:".length) : null;
-
-        if (customKey) {
-            return (
-                <input
-                    type="text"
-                    value={newSizeVariant.custom_fields?.[customKey] ?? ""}
-                    onChange={(event) => updateNewVariantCustomField("size", customKey, event.target.value)}
-                    className={`w-24 ${baseInputClass}`}
-                    placeholder="Value"
-                />
-            );
-        }
-
-        switch (columnKey) {
-            case "value":
-                return (
-                    <input
-                        type="text"
-                        value={newSizeVariant.value}
-                        onChange={(event) => setNewSizeVariant((prev) => ({ ...prev, value: event.target.value }))}
-                        className={`w-40 ${baseInputClass}`}
-                        placeholder="Optional manual label"
-                    />
-                );
-            case "price":
-                return (
-                    <input
-                        type="text"
-                        value={newSizeVariant.price}
-                        disabled={Boolean(currentProduct?.price_on_request)}
-                        onChange={(event) => setNewSizeVariant((prev) => ({ ...prev, price: event.target.value }))}
-                        className={`w-16 ${baseInputClass}`}
-                        placeholder={currentProduct?.price || "£0.00"}
-                    />
-                );
-            case "stock":
-                return (
-                    <input
-                        type="number"
-                        value={newSizeVariant.stock}
-                        onChange={(event) => setNewSizeVariant((prev) => ({ ...prev, stock: event.target.value }))}
-                        className={`w-16 ${baseInputClass}`}
-                        placeholder="10"
-                    />
-                );
-            case "shipping_weight_kg":
-                return (
-                    <input
-                        type="number"
-                        min={0.01}
-                        step="0.001"
-                        aria-label="Weight (kg)"
-                        value={newSizeVariant.shipping_weight_kg}
-                        onChange={(event) => setNewSizeVariant((prev) => ({ ...prev, shipping_weight_kg: event.target.value }))}
-                        className={`w-16 ${baseInputClass}`}
-                        placeholder={String(currentProduct.shipping_weight_kg ?? "")}
-                    />
-                );
-            case "shipping_length_cm":
-            case "shipping_width_cm":
-            case "shipping_height_cm":
-                return (
-                    <DimensionInput
-                        valueCm={newSizeVariant[columnKey]}
-                        fallbackCm={currentProduct[columnKey]}
-                        unit={dimensionUnit}
-                        label={DIMENSION_FIELD_LABELS[columnKey]}
-                        onChangeCm={(value) => setNewSizeVariant((prev) => ({ ...prev, [columnKey]: value === null ? "" : String(value) }))}
-                        className={`w-20 ${baseInputClass}`}
-                    />
-                );
-            case "shipping_class":
-                return (
-                    <select
-                        value={newSizeVariant.shipping_class}
-                        onChange={(event) => setNewSizeVariant((prev) => ({ ...prev, shipping_class: event.target.value }))}
-                        className={`w-24 ${baseInputClass}`}
-                    >
-                        <option value="">Default</option>
-                        {SHIPPING_CLASS_OPTIONS.map((option) => (
-                            <option key={option.value} value={option.value}>{option.label}</option>
-                        ))}
-                    </select>
-                );
-            case "ships_separately":
-                return (
-                    <label className="flex items-center gap-2 text-sm text-gray-600">
-                        <input
-                            type="checkbox"
-                            checked={newSizeVariant.ships_separately}
-                            onChange={(event) => setNewSizeVariant((prev) => ({ ...prev, ships_separately: event.target.checked }))}
-                            className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
-                        />
-                        <span>Yes</span>
-                    </label>
-                );
-            default:
-                return null;
-        }
-    };
-
-    const renderCombinationCustomFieldCell = (variant: any, index: number, columnKey: string) => {
-        const customKey = columnKey.startsWith("custom:") ? columnKey.slice("custom:".length) : "";
-        if (!customKey) {
-            return null;
-        }
-
-        return (
-            <input
-                type="text"
-                value={variant?.custom_fields?.[customKey] ?? ""}
-                onChange={(event) => updateVariantCustomField(index, customKey, event.target.value)}
-                className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none"
-                placeholder="Value"
-            />
-        );
-    };
-
-    const renderNewCombinationCustomFieldCell = (columnKey: string) => {
-        const customKey = columnKey.startsWith("custom:") ? columnKey.slice("custom:".length) : "";
-        if (!customKey) {
-            return null;
-        }
-
-        return (
-            <input
-                type="text"
-                value={newCombinationVariant.custom_fields?.[customKey] ?? ""}
-                onChange={(event) => setNewCombinationVariant((prev) => ({
-                    ...prev,
-                    custom_fields: {
-                        ...normalizeVariantCustomFields(prev.custom_fields),
-                        [customKey]: event.target.value,
-                    },
-                }))}
-                className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none"
-                placeholder="Value"
-            />
-        );
+    const editVariant = (index: number | null, field: string, value: unknown) => {
+        if (index === null) {
+            if (combinations) setNewCombinationVariant(prev => ({ ...prev, [field]: value }));
+            else setNewSizeVariant(prev => ({ ...prev, [field]: value }));
+        } else if (combinations) updateCombinationVariantField(index, field, value);
+        else updateSizeVariantField(index, field, value);
     };
 
     if (loading) return <div>Loading...</div>;
@@ -1658,7 +1352,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
             {
                 isEditing && (
                     <AdminDialog onClose={closeProduct}>
-                        <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90dvh] overflow-y-auto">
+                        <div className="bg-white rounded-lg shadow-xl w-full max-w-6xl max-h-[90dvh] overflow-y-auto">
                             <div className="flex items-center justify-between p-6 border-b border-gray-100 sticky top-0 bg-white z-10">
                                 <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold font-sans text-[#10275c]">{currentProduct.id ? "Edit Product" : "New Product"}</AdminDialogTitle>
                                 <button aria-label="Close product editor" type="button" onClick={closeProduct} className="text-gray-400 hover:text-gray-500">
@@ -1685,7 +1379,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                     <ProductCodeField name={currentProduct.name || ""} productId={currentProduct.id}
                                         value={currentProduct.product_code || ""}
                                         onChange={product_code => setCurrentProduct({ ...currentProduct, product_code })} />
-                                    <ProductChannels product={{ ...currentProduct, specifications }} publication={publication} ebayReady={ebayReady} focusItem={focusItem ?? undefined}
+                                    <ProductChannels onEditSizes={sizeRows.length ? editPrices : undefined} product={{ ...currentProduct, specifications }} publication={publication} ebayReady={ebayReady} focusItem={focusItem ?? undefined}
                                         preparationEdits={preparationEdits} onPrepare={setPreparationEdits}
                                         changes={draftChanges} onChange={setDraftChanges} />
                                     <div className="col-span-2">
@@ -1970,7 +1664,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                         <label className="flex items-center">
                                             <input
                                                 type="checkbox"
-                                                checked={currentProduct.track_stock}
+                                                id="track-product-stock" checked={currentProduct.track_stock}
                                                 onChange={(e) => setCurrentProduct({ ...currentProduct, track_stock: e.target.checked })}
                                                 className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
                                             />
@@ -2145,34 +1839,12 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                         )}
                                     </div>
 
-                                    <div className="col-span-2 border-t pt-6 bg-gray-50/50 py-6 px-1 rounded-lg">
+                                    <div className="col-span-2 min-w-0 border-t bg-gray-50/50 py-6 px-1 rounded-lg">
                                         <div className="px-4">
                                             <label className="block text-sm font-bold text-[#10275c] mb-2 uppercase tracking-wider">Product Variants</label>
                                             <p className="text-xs text-gray-500">
-                                                Choose the simplest structure that matches how the product is sold, then fill in price, stock, and delivery overrides only where they genuinely differ.
+                                                Choose how the product is sold, then set prices, stock and shipping measurements for each size.
                                             </p>
-                                            <div className="mt-4 flex flex-wrap items-center gap-3">
-                                                <label htmlFor="product-dimension-unit" className="text-sm font-medium text-gray-700">Measurement unit</label>
-                                                <select
-                                                    id="product-dimension-unit"
-                                                    value={dimensionUnit}
-                                                    onChange={(event) => {
-                                                        const unit = getDimensionUnit(event.target.value);
-                                                        setCurrentProduct((prev: any) => ({
-                                                            ...prev,
-                                                            variant_table_columns: {
-                                                                ...normalizeVariantTableColumns(prev.variant_table_columns),
-                                                                dimension_unit: unit,
-                                                            },
-                                                        }));
-                                                    }}
-                                                    aria-describedby="product-dimension-unit-help"
-                                                    className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700 focus:border-orange focus:outline-none"
-                                                >
-                                                    {DIMENSION_UNITS.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
-                                                </select>
-                                                <p id="product-dimension-unit-help" className="text-xs text-gray-500">Length, Width and Height for this product. Values convert automatically when you change the unit.</p>
-                                            </div>
                                         </div>
 
                                         <div className="mt-4 px-4">
@@ -2263,266 +1935,25 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                                         onAddColumn={(label) => addVariantTableColumn("combination", label)}
                                                     />
                                                 </div>
-
-                                                <div className="px-4 text-[11px] text-gray-400">Scroll sideways to edit all columns.</div>
-                                                <div className="space-y-4">
-                                                    {combinationGroups.length === 0 ? (
-                                                        <div className="rounded-md border border-dashed border-gray-200 bg-white px-4 py-6 text-center text-sm text-gray-400">
-                                                            No combination rows yet.
-                                                        </div>
-                                                    ) : combinationGroups.map((group: typeof combinationGroups[number]) => {
-                                                        const isCollapsed = Boolean(collapsedCombinationGroups[group.key]);
-
-                                                        return (
-                                                            <div key={group.key} className="rounded-md border border-gray-200 bg-white shadow-sm overflow-hidden">
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => setCollapsedCombinationGroups((prev) => ({ ...prev, [group.key]: !prev[group.key] }))}
-                                                                    className="flex w-full items-center justify-between bg-gray-50 px-4 py-3 text-left"
-                                                                >
-                                                                    <span className="flex items-center gap-2 text-sm font-semibold text-gray-700">
-                                                                        {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                                                                        <span>{group.label}</span>
-                                                                        <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-gray-500">{group.items.length} row{group.items.length === 1 ? "" : "s"}</span>
-                                                                    </span>
-                                                                </button>
-
-                                                                {!isCollapsed && (
-                                                                    <div>
-                                                                        <div className="overflow-x-auto">
-                                                                            <table className="w-max min-w-full divide-y divide-gray-200">
-                                                                                <thead className="bg-gray-50">
-                                                                                    <tr>
-                                                                                        {combinationOptionNames.filter((optionName) => optionName.toLowerCase() !== "tab").map((optionName) => (
-                                                                                            <th key={optionName} className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">{optionName}</th>
-                                                                                        ))}
-                                                                                        {visibleCombinationCustomColumns.map((column) => (
-                                                                                            <th key={column.key} className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">{column.label}</th>
-                                                                                        ))}
-                                                                                        <th className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">Price</th>
-                                                                                        <th className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">Stock</th>
-                                                                                        <th className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">Weight (kg)</th>
-                                                                                        <th className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">{`Length (${dimensionUnit})`}</th>
-                                                                                        <th className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">{`Width (${dimensionUnit})`}</th>
-                                                                                        <th className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">{`Height (${dimensionUnit})`}</th>
-                                                                                        <th className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">Delivery Type</th>
-                                                                                        <th className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">Own Parcel</th>
-                                                                                        <th className="px-2 py-2 text-right"></th>
-                                                                                    </tr>
-                                                                                </thead>
-                                                                                <tbody className="divide-y divide-gray-200 bg-white">
-                                                                                    {group.items.map(({ variant, index }) => (
-                                                                                        <tr key={index} className="hover:bg-gray-50 transition-colors align-top">
-                                                                                            {combinationOptionNames.filter((optionName) => optionName.toLowerCase() !== "tab").map((optionName) => (
-                                                                                                <td key={optionName} className="px-2 py-2">
-                                                                                                    <CombinationAttributeInput
-                                                                                                        value={String(variant.attributes?.[optionName] ?? "")}
-                                                                                                        optionName={optionName}
-                                                                                                        onCommit={(value) => updateCombinationVariantAttribute(index, optionName, value)}
-                                                                                                    />
-                                                                                                </td>
-                                                                                            ))}
-                                                                                            {visibleCombinationCustomColumns.map((column) => (
-                                                                                                <td key={column.key} className="px-2 py-2">{renderCombinationCustomFieldCell(variant, index, column.key)}</td>
-                                                                                            ))}
-                                                                                            <td className="px-2 py-2"><input type="text" disabled={Boolean(currentProduct?.price_on_request)} value={variant.price ?? ""} onChange={(event) => updateCombinationVariantField(index, "price", event.target.value)} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" placeholder={currentProduct.price || "£0.00"} /></td>
-                                                                                            <td className="px-2 py-2"><input id={`variant-stock-${index}`} type="number" min={0} value={variant.stock ?? ""} onChange={(event) => updateCombinationVariantField(index, "stock", normalizeVariantStock(event.target.value))} className="w-16 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" /></td>
-                                                                                            <td className="px-2 py-2"><input type="number" min={0.01} step="0.001" aria-label="Weight (kg)" value={variant.shipping_weight_kg ?? ""} onChange={(event) => updateCombinationVariantField(index, "shipping_weight_kg", normalizeShippingNumber(event.target.value))} className="w-16 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" placeholder={String(currentProduct.shipping_weight_kg ?? "")} /></td>
-                                                                                            <td className="px-2 py-2"><DimensionInput valueCm={variant.shipping_length_cm} fallbackCm={currentProduct.shipping_length_cm} unit={dimensionUnit} label="Length" onChangeCm={(value) => updateCombinationVariantField(index, "shipping_length_cm", value)} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" /></td>
-                                                                                            <td className="px-2 py-2"><DimensionInput valueCm={variant.shipping_width_cm} fallbackCm={currentProduct.shipping_width_cm} unit={dimensionUnit} label="Width" onChangeCm={(value) => updateCombinationVariantField(index, "shipping_width_cm", value)} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" /></td>
-                                                                                            <td className="px-2 py-2"><DimensionInput valueCm={variant.shipping_height_cm} fallbackCm={currentProduct.shipping_height_cm} unit={dimensionUnit} label="Height" onChangeCm={(value) => updateCombinationVariantField(index, "shipping_height_cm", value)} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" /></td>
-                                                                                            <td className="px-2 py-2"><select value={variant.shipping_class ?? ""} onChange={(event) => updateCombinationVariantField(index, "shipping_class", event.target.value)} className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none"><option value="">Default</option>{SHIPPING_CLASS_OPTIONS.map((option) => (<option key={option.value} value={option.value}>{option.label}</option>))}</select></td>
-                                                                                            <td className="px-2 py-2"><label className="flex items-center gap-2 text-xs text-gray-600"><input type="checkbox" checked={Boolean(variant.ships_separately)} onChange={(event) => updateCombinationVariantField(index, "ships_separately", event.target.checked)} className="rounded border-gray-300 text-[#eb5c10] focus:ring-[#eb5c10]" /><span>Yes</span></label></td>
-                                                                                            <td className="px-2 py-2 text-right"><div className="flex items-center justify-end gap-1"><button type="button" onClick={() => cloneVariantAtIndex(index)} className="inline-flex items-center gap-1 rounded border border-gray-200 px-2 py-1 text-[11px] font-medium text-gray-600 hover:bg-gray-50"><Copy className="w-3.5 h-3.5" />Clone</button><button type="button" onClick={() => removeVariantAtIndex(index)} className="inline-flex items-center gap-1 rounded border border-red-200 px-2 py-1 text-[11px] font-medium text-red-500 hover:bg-red-50"><Trash2 className="w-3.5 h-3.5" />Remove</button></div></td>
-                                                                                        </tr>
-                                                                                    ))}
-                                                                                </tbody>
-                                                                            </table>
-                                                                        </div>
-                                                                    </div>
-                                                                )}
-                                                            </div>
-                                                        );
-                                                    })}
-
-                                                    <div className="border border-gray-200 rounded-md overflow-x-auto shadow-sm bg-white">
-                                                        <table className="w-max min-w-full divide-y divide-gray-200">
-                                                            <thead className="bg-gray-50">
-                                                                <tr>
-                                                                    {combinationOptionNames.filter((optionName) => optionName.toLowerCase() !== "tab").map((optionName) => (
-                                                                        <th key={optionName} className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">
-                                                                            {optionName}
-                                                                        </th>
-                                                                    ))}
-                                                                    {visibleCombinationCustomColumns.map((column) => (
-                                                                        <th key={column.key} className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">
-                                                                            {column.label}
-                                                                        </th>
-                                                                    ))}
-                                                                    <th className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">Price</th>
-                                                                    <th className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">Stock</th>
-                                                                    <th className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">Weight (kg)</th>
-                                                                    <th className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">{`Length (${dimensionUnit})`}</th>
-                                                                    <th className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">{`Width (${dimensionUnit})`}</th>
-                                                                    <th className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">{`Height (${dimensionUnit})`}</th>
-                                                                    <th className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">Delivery Type</th>
-                                                                    <th className="px-2 py-2 text-left text-[10px] font-bold uppercase text-gray-500">Own Parcel</th>
-                                                                    <th className="px-2 py-2 text-right"></th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tfoot className="sticky bottom-0 bg-gray-50 border-t-2 border-gray-200">
-                                                                <tr>
-                                                                    {combinationOptionNames.filter((optionName) => optionName.toLowerCase() !== "tab").map((optionName) => (
-                                                                        <td key={optionName} className="px-2 py-2">
-                                                                            <input
-                                                                                type="text"
-                                                                                value={newCombinationVariant.attributes?.[optionName] ?? ""}
-                                                                                onChange={(event) => setNewCombinationVariant((prev) => ({
-                                                                                    ...prev,
-                                                                                    attributes: {
-                                                                                        ...normalizeCombinationAttributes(prev.attributes, combinationOptionNames),
-                                                                                        [optionName]: event.target.value,
-                                                                                    },
-                                                                                }))}
-                                                                                className="w-28 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none"
-                                                                                placeholder={optionName}
-                                                                            />
-                                                                        </td>
-                                                                    ))}
-                                                                    {visibleCombinationCustomColumns.map((column) => (
-                                                                        <td key={column.key} className="px-2 py-2">
-                                                                            {renderNewCombinationCustomFieldCell(column.key)}
-                                                                        </td>
-                                                                    ))}
-                                                                    <td className="px-2 py-2">
-                                                                        <input
-                                                                            type="text"
-                                                                            value={newCombinationVariant.price}
-                                                                            disabled={Boolean(currentProduct?.price_on_request)}
-                                                                            onChange={(event) => setNewCombinationVariant((prev) => ({ ...prev, price: event.target.value }))}
-                                                                            className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none"
-                                                                            placeholder={currentProduct.price || "£0.00"}
-                                                                        />
-                                                                    </td>
-                                                                    <td className="px-2 py-2">
-                                                                        <input
-                                                                            type="number"
-                                                                            value={newCombinationVariant.stock}
-                                                                            onChange={(event) => setNewCombinationVariant((prev) => ({ ...prev, stock: event.target.value }))}
-                                                                            className="w-16 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none"
-                                                                            placeholder="10"
-                                                                        />
-                                                                    </td>
-                                                                    <td className="px-2 py-2">
-                                                                        <input
-                                                                            type="number"
-                                                                            min={0.01}
-                                                                            step="0.001"
-                                                                            aria-label="Weight (kg)"
-                                                                            value={newCombinationVariant.shipping_weight_kg}
-                                                                            onChange={(event) => setNewCombinationVariant((prev) => ({ ...prev, shipping_weight_kg: event.target.value }))}
-                                                                            className="w-16 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none"
-                                                                            placeholder={String(currentProduct.shipping_weight_kg ?? "")}
-                                                                        />
-                                                                    </td>
-                                                                    <td className="px-2 py-2">
-                                                                        <DimensionInput valueCm={newCombinationVariant.shipping_length_cm} fallbackCm={currentProduct.shipping_length_cm} unit={dimensionUnit} label="Length" onChangeCm={(value) => setNewCombinationVariant((prev) => ({ ...prev, shipping_length_cm: value === null ? "" : String(value) }))} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" />
-                                                                    </td>
-                                                                    <td className="px-2 py-2">
-                                                                        <DimensionInput valueCm={newCombinationVariant.shipping_width_cm} fallbackCm={currentProduct.shipping_width_cm} unit={dimensionUnit} label="Width" onChangeCm={(value) => setNewCombinationVariant((prev) => ({ ...prev, shipping_width_cm: value === null ? "" : String(value) }))} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" />
-                                                                    </td>
-                                                                    <td className="px-2 py-2">
-                                                                        <DimensionInput valueCm={newCombinationVariant.shipping_height_cm} fallbackCm={currentProduct.shipping_height_cm} unit={dimensionUnit} label="Height" onChangeCm={(value) => setNewCombinationVariant((prev) => ({ ...prev, shipping_height_cm: value === null ? "" : String(value) }))} className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none" />
-                                                                    </td>
-                                                                    <td className="px-2 py-2">
-                                                                        <select
-                                                                            value={newCombinationVariant.shipping_class}
-                                                                            onChange={(event) => setNewCombinationVariant((prev) => ({ ...prev, shipping_class: event.target.value }))}
-                                                                            className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none"
-                                                                        >
-                                                                            <option value="">Default</option>
-                                                                            {SHIPPING_CLASS_OPTIONS.map((option) => (
-                                                                                <option key={option.value} value={option.value}>{option.label}</option>
-                                                                            ))}
-                                                                        </select>
-                                                                    </td>
-                                                                    <td className="px-2 py-2">
-                                                                        <label className="flex items-center gap-2 text-xs text-gray-600">
-                                                                            <input
-                                                                                type="checkbox"
-                                                                                checked={newCombinationVariant.ships_separately}
-                                                                                onChange={(event) => setNewCombinationVariant((prev) => ({ ...prev, ships_separately: event.target.checked }))}
-                                                                                className="rounded border-gray-300 text-[#eb5c10] focus:ring-[#eb5c10]"
-                                                                            />
-                                                                            <span>Yes</span>
-                                                                        </label>
-                                                                    </td>
-                                                                    <td className="px-2 py-2 text-right">
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={appendNewCombinationVariant}
-                                                                            className="bg-orange text-white py-1.5 px-3 rounded text-xs font-bold hover:bg-orange-hover transition-colors shadow-sm whitespace-nowrap"
-                                                                        >
-                                                                            Add
-                                                                        </button>
-                                                                    </td>
-                                                                </tr>
-                                                            </tfoot>
-                                                        </table>
-                                                    </div>
-                                                </div>
                                             </div>
-                                            ) : (
-                                                <div className="space-y-4">
-                                                    <div className="border border-gray-200 rounded-md overflow-x-auto shadow-sm bg-white">
-                                                        <table className="w-max min-w-full divide-y divide-gray-200">
-                                                            <thead className="bg-gray-50">
-                                                                <tr>
-                                                                    {visibleSizeColumns.map((column) => (
-                                                                        <th key={column.key} className="px-2 py-2 text-left text-[10px] font-bold text-gray-500 uppercase">
-                                                                            {dimensionColumnLabel(column.key, column.label, dimensionUnit)}
-                                                                        </th>
-                                                                    ))}
-                                                                    <th className="px-2 py-2 text-right"></th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody className="bg-white divide-y divide-gray-200">
-                                                                {sizeVariantEntries.map(({ variant, index }) => (
-                                                                    <tr key={index} className="hover:bg-gray-50 transition-colors align-top">
-                                                                        {visibleSizeColumns.map((column) => (
-                                                                            <td key={column.key} className="px-2 py-2">
-                                                                                {renderSizeVariantCell(column.key, variant, index)}
-                                                                            </td>
-                                                                        ))}
-                                                                        <td className="px-2 py-2 text-right">
-                                                                            <div className="flex items-center justify-end gap-1">
-                                                                                <button type="button" onClick={() => cloneVariantAtIndex(index)} className="inline-flex items-center gap-1 rounded border border-gray-200 px-2 py-1 text-[11px] font-medium text-gray-600 hover:bg-gray-50"><Copy className="w-3.5 h-3.5" />Clone</button>
-                                                                                <button type="button" onClick={() => removeVariantAtIndex(index)} className="inline-flex items-center gap-1 rounded border border-red-200 px-2 py-1 text-[11px] font-medium text-red-500 hover:bg-red-50"><Trash2 className="w-3.5 h-3.5" />Remove</button>
-                                                                            </div>
-                                                                        </td>
-                                                                    </tr>
-                                                                ))}
-                                                            </tbody>
-                                                            <tfoot className="sticky bottom-0 bg-gray-50 border-t-2 border-gray-200">
-                                                                <tr>
-                                                                    {visibleSizeColumns.map((column) => (
-                                                                        <td key={column.key} className="px-2 py-2">
-                                                                            {renderNewSizeVariantCell(column.key)}
-                                                                        </td>
-                                                                    ))}
-                                                                    <td className="px-2 py-2 text-right">
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={appendNewSizeVariant}
-                                                                            className="bg-orange text-white py-1.5 px-3 rounded text-xs font-bold hover:bg-orange-hover transition-colors shadow-sm whitespace-nowrap"
-                                                                        >Add</button>
-                                                                    </td>
-                                                                </tr>
-                                                            </tfoot>
-                                                        </table>
-                                                    </div>
-                                                </div>
-                                            )}
+                                        ) : null}
+                                        <VariantEditor
+                                            product={currentProduct}
+                                            channelState={{ changes: draftChanges, edits: preparationEdits, onChange: setDraftChanges, onPrepare: setPreparationEdits }}
+                                            tab={variantTab} onTab={setVariantTab}
+                                            unit={dimensionUnit} onUnit={unit => setCurrentProduct((prev: typeof currentProduct) => ({
+                                                ...prev,
+                                                variant_table_columns: { ...normalizeVariantTableColumns(prev.variant_table_columns), dimension_unit: unit },
+                                            }))}
+                                            entries={sizeRows} groups={combinations ? combinationGroups : undefined}
+                                            options={combinationOptionNames}
+                                            collapsed={collapsedCombinationGroups}
+                                            onCollapse={key => setCollapsedCombinationGroups(prev => ({ ...prev, [key]: !prev[key] }))}
+                                            columns={combinations ? [...visibleCombinationCustomColumns, ...DEFAULT_VARIANT_TABLE_COLUMNS.size, ...FIXED_SIZE_COLUMNS] : visibleSizeColumns}
+                                            draft={combinations ? newCombinationVariant : newSizeVariant}
+                                            onField={editVariant} onClone={cloneVariantAtIndex} onRemove={removeVariantAtIndex}
+                                            onAdd={combinations ? appendNewCombinationVariant : appendNewSizeVariant}
+                                        />
                                         </div>
 
 

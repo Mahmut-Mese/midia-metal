@@ -259,13 +259,6 @@ export const mapCombinationVariantsForStorage = (
     }))
     .filter((variant) => optionNames.every((optionName) => String(variant.attributes?.[optionName] ?? "").trim()));
 
-// -- Shipping class options --------------------------------------------------
-
-export const SHIPPING_CLASS_OPTIONS = [
-    { value: "standard", label: "Standard" },
-    { value: "freight", label: "Freight (Pallet)" },
-];
-
 // -- Variant table column config ---------------------------------------------
 
 export const DEFAULT_VARIANT_TABLE_COLUMNS: VariantTableColumns = {
@@ -286,11 +279,10 @@ export const DEFAULT_VARIANT_TABLE_COLUMNS: VariantTableColumns = {
 };
 
 export const FIXED_SIZE_COLUMNS: VariantTableColumn[] = [
-    { key: "shipping_class", label: "Delivery Type", visible: true, frontendVisible: true },
     { key: "ships_separately", label: "Own Parcel", visible: true, frontendVisible: true },
 ];
 export const HIDDEN_SIZE_COLUMN_KEYS = new Set(["value"]);
-export const FIXED_SIZE_COLUMN_KEYS = new Set(FIXED_SIZE_COLUMNS.map((column) => column.key));
+export const FIXED_SIZE_COLUMN_KEYS = new Set(["shipping_class", ...FIXED_SIZE_COLUMNS.map((column) => column.key)]);
 
 export const buildCustomColumnKey = (label: string, existingKeys: string[]) => {
     const base = label
@@ -384,8 +376,8 @@ export const createEmptySizeVariant = () => ({
     shipping_length_cm: "",
     shipping_width_cm: "",
     shipping_height_cm: "",
-    shipping_class: "standard",
-    ships_separately: false, // derived from shipping_class at save time
+    shipping_class: "",
+    ships_separately: false,
     custom_fields: {},
 });
 

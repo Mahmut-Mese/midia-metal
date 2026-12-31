@@ -57,7 +57,7 @@ async function open(existing?: object) {
     change('Name', 'Filter');
     change('Product Code (SKU)', 'FILTER');
     change('Price', '15.00');
-    const row = screen.getByLabelText('Length (cm)').closest('tr')!;
+    const row = screen.getByLabelText('New size label').closest('tr')!;
     fireEvent.click(within(row).getByRole('button', { name: 'Add' }));
   }
 }

@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { channelNames, destinations, money, type Destination } from "@/lib/adminChannels";
-import { allocation, hundredths, inputValue, marketplaces, preparationChanges, reservedUnits, sharesStock, type Edit, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
+import { allocation, hundredths, inputValue, marketplaces, preparationChanges, reservedUnits, sharesStock, type Edit, type PreparationEdits, type PreparedItem, type Stock } from "@/lib/channelPreparation";
 import { channelDefaults, type ProductFacts, type SizeFacts } from "@/lib/channelDefaults";
-import ChannelPreparation, { type Stock } from "./ChannelPreparation";
+import ChannelPreparation from "./ChannelPreparation";
 import type { QuantityPriceTierDraft } from "./QuantityPricingEditor";
 
 type Draft = { channel: Destination; price_override_pence: number | null };
-type Item = PreparedItem & {
+export type ChannelItem = PreparedItem & {
     size: string; website_price_pence: number;
     issues: string[]; drafts: Draft[];
 };
 export type ChannelProduct = Stock & Omit<ProductFacts, "variants" | "channel_items"> & {
-    id?: number; active?: boolean; price_on_request?: boolean; channel_items?: Item[]; price?: string;
+    id?: number; active?: boolean; price_on_request?: boolean; channel_items?: ChannelItem[]; price?: string;
     inventory_review?: string;
     track_stock?: boolean; stock_quantity?: Stock["stock"];
     variants?: (Stock & SizeFacts & { price?: string })[]; quantity_price_tiers?: QuantityPriceTierDraft[];
@@ -20,7 +20,7 @@ export type ChannelProduct = Stock & Omit<ProductFacts, "variants" | "channel_it
 type Change = { item_id?: string; channel: Destination; selected: boolean; price: string };
 export type Changes = Record<string, Change>;
 
-function draftFor(changes: Changes, row: Item | undefined, channel: Destination): Change {
+export function draftFor(changes: Changes, row: ChannelItem | undefined, channel: Destination): Change {
     const saved = row?.drafts.find(entry => entry.channel === channel);
     return changes[(row?.item_id ?? "") + channel] ?? {
         item_id: row?.item_id, channel, selected: Boolean(saved),
@@ -28,7 +28,54 @@ function draftFor(changes: Changes, row: Item | undefined, channel: Destination)
     };
 }
 
-function selectedChannels(changes: Changes, row?: Item) {
+export function websitePrice(product: ChannelProduct, variantPrice?: string, item?: ChannelItem) {
+    const tier = product.quantity_price_tiers?.find(row => Number(row.min_quantity) === 1);
+    const amount = Number(String(tier?.price ?? (variantPrice || product.price || "")).replace(/[£,]/g, ""));
+    return Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) : item?.website_price_pence;
+}
+
+// Both views edit the very same draft. Keep removal semantics identical, including
+// the distinction between an old dedicated reservation and a shared stock limit.
+export function updateChannel(changes: Changes, edits: PreparationEdits, item: ChannelItem | undefined,
+    channel: Destination, patch: Partial<Pick<Change, "price" | "selected">>) {
+    const current = draftFor(changes, item, channel);
+    const next = { ...changes, [(current.item_id ?? "") + channel]: { ...current, ...patch } };
+    if (item && patch.selected === false && (channel === "amazon-uk" || channel === "ebay-uk")) {
+        const market = channel === "amazon-uk" ? "amazon" : "ebay";
+        const edit = edits[item.item_id] ?? {};
+        const shared = sharesStock(item, market);
+        if (shared || allocation(item, edit, market) !== 0) {
+            edits = { ...edits, [item.item_id]: { ...edit, [`${market}_allocated`]: shared ? "all" : "0" } };
+        }
+    }
+    return { changes: next, edits };
+}
+
+export function ChannelPrice({ name, price, override, onChange, sku, perSize }: {
+    name: string; price?: number | null; override: string; onChange: (price: string) => void; sku?: string; perSize?: boolean;
+}) {
+    const [clearing, setClearing] = useState(false);
+    return <div className="text-right text-xs text-gray-600">
+        <label className="flex flex-wrap items-center justify-end gap-2">
+            {!sku && "Price (£) (optional)"}
+            <input type="text" inputMode="decimal" aria-label={name + " price in pounds" + (sku ? " for " + sku : "")}
+                className={(sku ? "w-full min-w-[5rem] py-1.5" : "w-24 py-1") + " rounded-md border border-gray-300 bg-white px-2 text-right text-sm text-gray-900"}
+                placeholder={perSize ? "Per size" : "Website"}
+                value={override || (!clearing && price ? (price / 100).toFixed(2) : "")}
+                onBlur={() => setClearing(false)}
+                onChange={event => {
+                    setClearing(!event.target.value);
+                    onChange(event.target.value);
+                }} />
+        </label>
+        {override ? <button type="button" className="mt-1 text-indigo-700 underline underline-offset-2"
+            aria-label={`Use website price for ${name}${sku ? " · " + sku : ""}`} onClick={() => onChange("")}>
+            {sku ? "Reset" : <>Use website price{price ? " · " + money(price) : ""}</>}
+        </button> : <span className="mt-1 block">{sku ? "Website" : "Uses website price"}{perSize && " per size"}</span>}
+    </div>;
+}
+
+function selectedChannels(changes: Changes, row?: ChannelItem) {
     return destinations.filter(channel => draftFor(changes, row, channel).selected);
 }
 
@@ -90,11 +137,11 @@ export function createdDraftSummary(product: ChannelProduct) {
 type Props = {
     product: ChannelProduct; focusItem?: string; changes: Changes; onChange: (changes: Changes) => void;
     preparationEdits?: PreparationEdits; onPrepare?: (edits: PreparationEdits) => void;
-    publication?: boolean; ebayReady?: boolean;
+    publication?: boolean; ebayReady?: boolean; onEditSizes?: () => void;
 };
 
 // Show the next action from the current form. The server checks every requirement again on Publish.
-function nextAction(product: ChannelProduct, item: Item | undefined, edit: Edit, channel: Destination) {
+function nextAction(product: ChannelProduct, item: ChannelItem | undefined, edit: Edit, channel: Destination) {
     const market = channel === "amazon-uk" ? "amazon" : channel === "ebay-uk" ? "ebay" : null;
     if (!item) return market ? "Save a draft and reopen it to choose a category and review shared stock." : "";
     const value = (key: keyof Edit) => inputValue(item, edit, key).trim();
@@ -121,7 +168,7 @@ function nextAction(product: ChannelProduct, item: Item | undefined, edit: Edit,
 }
 
 function PublicationNotice({ product, changes, preparationEdits = {}, current, blocked, ebayReady }: Pick<Props, "product" | "changes" | "preparationEdits" | "ebayReady"> & {
-    current?: Item; blocked: string;
+    current?: ChannelItem; blocked: string;
 }) {
     const sizes = blocked ? [] : product.id ? product.channel_items ?? [] : [undefined];
     const rows = sizes.map(item => {
@@ -157,11 +204,10 @@ function PublicationNotice({ product, changes, preparationEdits = {}, current, b
     </div>;
 }
 
-export default function ProductChannels({ product, focusItem, changes, onChange, preparationEdits = {}, onPrepare, publication = false, ebayReady }: Props) {
+export default function ProductChannels({ product, focusItem, changes, onChange, preparationEdits = {}, onPrepare, publication = false, ebayReady, onEditSizes }: Props) {
     const creating = !product.id;
     const items = creating ? [] : product.channel_items ?? [];
     const [selection, setSelection] = useState(focusItem);
-    const [clearing, setClearing] = useState<Destination>();
     const item = items.find(row => row.item_id === selection) ?? items[0];
     const picker = useRef<HTMLSelectElement>(null);
     const section = useRef<HTMLElement>(null);
@@ -182,9 +228,8 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
         : !creating && (product.inventory_review || !item) ? "Review the options and save each sellable size before choosing channels." : "";
     const tier = product.quantity_price_tiers?.find(tier => Number(tier.min_quantity) === 1);
     const variant = creating ? product.variants?.[0] : product.variants?.find(row => row.item_id === item?.item_id);
-    const amount = Number(String(tier?.price ?? (variant?.price || product.price || "")).replace(/[£,]/g, ""));
     const perSize = creating && !tier && (product.variants?.length ?? 0) > 1;
-    const price = perSize ? null : Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) : item?.website_price_pence;
+    const price = perSize ? null : websitePrice(product, variant?.price, item);
     const edit = preparationEdits[item?.item_id] ?? {};
     const prepare = (patch: Edit) => onPrepare?.({ ...preparationEdits, [item.item_id]: { ...edit, ...patch } });
     const selected = blocked ? [] : selectedChannels(changes, item);
@@ -204,6 +249,10 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
                         : count ? count + (count === 1 ? " draft" : " drafts") : "No drafts"}
                 </span>
             </div>
+            {onEditSizes && <button type="button" onClick={onEditSizes}
+                className="text-sm font-medium text-indigo-700 underline underline-offset-2">
+                Edit prices and stock by size
+            </button>}
             {blocked ? <p id={publication ? "product-channels-blocked" : "product-channels-help"} className="text-xs leading-5 text-amber-900">{blocked}</p> : !creating &&
                 <label className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-gray-700">
                     Product or size
@@ -219,43 +268,27 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
                     const current = draftFor(changes, item, channel);
                     const label = googleLabel(channel);
                     const name = channelNames[channel];
+                    const locked = current.selected && marketplaces.some(market =>
+                        channel === `${market}-uk` && item?.approved?.includes(market));
                     const update = (patch: Partial<Change>) => {
                         if (blocked) return;
-                        if (!creating && patch.selected === false && (channel === "amazon-uk" || channel === "ebay-uk")) {
-                            const market = channel === "amazon-uk" ? "amazon" : "ebay";
-                            if (sharesStock(item, market)) prepare({ [`${market}_allocated`]: "all" });
-                            else if (allocation(item, edit, market) !== 0) prepare({ [`${market}_allocated`]: "0" });
-                        }
-                        onChange({ ...changes, [(current.item_id ?? "") + channel]: { ...current, ...patch } });
+                        const next = updateChannel(changes, preparationEdits, item, channel, patch);
+                        if (next.edits !== preparationEdits) onPrepare?.(next.edits);
+                        onChange(next.changes);
                     };
                     return <div key={channel} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-gray-200 py-2">
                         <label className={"flex items-center gap-2 text-sm font-medium " +
                             (blocked ? "cursor-not-allowed text-gray-500" : "cursor-pointer text-[#10275c]")}>
-                            <input type="checkbox" disabled={Boolean(blocked)} className="h-4 w-4 rounded accent-[#10275c]"
+                            <input type="checkbox" disabled={Boolean(blocked) || locked} className="h-4 w-4 rounded accent-[#10275c]"
+                                title={locked ? "Withdraw this approved listing in Sales Channels first" : undefined}
                                 aria-label={label ? name + " – " + label : name}
                                 aria-describedby={blocked && publication ? "product-channels-blocked product-channels-help" : "product-channels-help"}
                                 checked={current.selected} onChange={event => update({ selected: event.target.checked })} />
                             {name}
                         </label>
                         {label ? <span className="text-xs text-gray-600">{label}{!blocked && price ? " · " + money(price) : ""}</span>
-                            : !blocked && current.selected && <div className="text-right text-xs text-gray-600">
-                                <label className="flex flex-wrap items-center justify-end gap-2">
-                                    Price (£) (optional)
-                                    <input type="text" inputMode="decimal" aria-label={name + " price in pounds"}
-                                        className="w-24 rounded-md border border-gray-300 bg-white px-2 py-1 text-right text-sm text-gray-900"
-                                        placeholder={perSize ? "Per size" : "Website"}
-                                        value={current.price || (clearing !== channel && price ? (price / 100).toFixed(2) : "")}
-                                        onBlur={() => setClearing(undefined)}
-                                        onChange={event => {
-                                            setClearing(event.target.value ? undefined : channel);
-                                            update({ price: event.target.value });
-                                        }} />
-                                </label>
-                                {current.price ? <button type="button" className="mt-1 text-indigo-700 underline underline-offset-2"
-                                    aria-label={`Use website price for ${name}`} onClick={() => update({ price: "" })}>
-                                    Use website price{price ? " · " + money(price) : ""}
-                                </button> : <span className="mt-1 block">Uses website price{perSize && " per size"}</span>}
-                            </div>}
+                            : !blocked && current.selected && <ChannelPrice key={current.item_id ?? "new"} name={name}
+                                price={price} perSize={perSize} override={current.price} onChange={price => update({ price })} />}
                     </div>;
                 })}
             </div>

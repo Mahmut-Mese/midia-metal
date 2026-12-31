@@ -20,7 +20,10 @@ test('admin edits variant measurements without a product shipping panel and a mi
     return response.json();
   }
 
-  const divider = await createProduct('Carrier regression divider bar', { shipping_length_cm: 80 });
+  const divider = await createProduct('Carrier regression divider bar', {
+    shipping_length_cm: 80,
+    variants: [{ option: 'Size', value: 'Standard', price: '£10.00', shipping_class: 'standard' }],
+  });
   const standard = await createProduct('Carrier regression small item', {});
   const oversized = await createProduct('Carrier regression large item', {
     shipping_class: 'freight', shipping_weight_kg: 50, shipping_length_cm: 130, shipping_width_cm: 80, shipping_height_cm: 80,
@@ -35,6 +38,7 @@ test('admin edits variant measurements without a product shipping panel and a mi
 
   const editDivider = page.getByRole('button', { name: `Edit ${divider.name}`, exact: true });
   await editDivider.click();
+  await page.getByRole('tab', { name: 'Shipping & packaging' }).click();
   const row = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Clone', exact: true }) });
   const weight = row.getByRole('spinbutton', { name: 'Weight (kg)' });
   const length = row.getByRole('spinbutton', { name: 'Length (cm)' });
@@ -49,7 +53,8 @@ test('admin edits variant measurements without a product shipping panel and a mi
   await width.fill('4');
   await height.fill('3');
   await ownParcel.check();
-  await row.getByRole('combobox').selectOption('standard');
+  await expect(row.getByRole('combobox')).toHaveCount(0);
+  await expect(page.getByText('Delivery Type', { exact: true })).toHaveCount(0);
 
   const saveResponse = page.waitForResponse(response =>
     response.url().endsWith(`/api/admin/products/${divider.id}`) && response.request().method() === 'PUT');
@@ -69,12 +74,13 @@ test('admin edits variant measurements without a product shipping panel and a mi
 
   await page.reload();
   await editDivider.click();
+  await page.getByRole('tab', { name: 'Shipping & packaging' }).click();
   await expect(weight).toHaveValue('3.25');
   await expect(length).toHaveValue('175');
   await expect(width).toHaveValue('4');
   await expect(height).toHaveValue('3');
   await expect(ownParcel).toBeChecked();
-  await expect(row.getByRole('combobox')).toHaveValue('standard');
+  await expect(row.getByRole('combobox')).toHaveCount(0);
   await expect(shippingPanel).toHaveCount(0);
 
   const optionsResponse = await page.request.post(`${API_BASE}/shipping/options`, { data: {

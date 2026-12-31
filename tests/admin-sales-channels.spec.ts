@@ -28,8 +28,8 @@ test('a size goes through the original product editor, saves only a draft and re
   const picker = editor.getByRole('combobox', { name: 'Product or size' });
   await expect(picker).toHaveValue(item.item_id);
   await expect(picker).toBeFocused();
-  await editor.getByRole('checkbox', {name: 'Amazon UK'}).check();
-  await editor.getByLabel('Amazon UK price in pounds').fill('22.80');
+  await editor.getByRole('checkbox', {name: 'Amazon UK', exact: true}).check();
+  await editor.getByLabel('Amazon UK price in pounds', { exact: true }).fill('22.80');
   const free = editor.getByRole('checkbox', {name: /Google Shopping/});
   const paid = editor.getByRole('checkbox', {name: /Google Ads/});
   await expect(paid).not.toBeChecked();
@@ -51,9 +51,9 @@ test('a size goes through the original product editor, saves only a draft and re
   await picker.selectOption(product.variants[1].item_id);
   await expect(free).not.toBeChecked();
   await expect(paid).not.toBeChecked();
-  await expect(editor.getByRole('checkbox', { name: 'Amazon UK' })).not.toBeChecked();
+  await expect(editor.getByRole('checkbox', { name: 'Amazon UK', exact: true })).not.toBeChecked();
   await picker.selectOption(item.item_id);
-  await expect(editor.getByLabel('Amazon UK price in pounds')).toHaveValue('22.80');
+  await expect(editor.getByLabel('Amazon UK price in pounds', { exact: true })).toHaveValue('22.80');
   const saving = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/admin/products/' + product.id));
   await editor.getByRole('button', { name: 'Save Product', exact: true }).click();
   const response = await saving;
@@ -200,4 +200,86 @@ test('the visible channel filter matches the origin in the normal order dialog f
     await expect(dialog).not.toBeVisible();
     await expect(select).toHaveValue(value);
   }
+});
+
+test('independent offers keep the right size, stock and price through shipping edits and a reload', async ({ page }) => {
+  await loginAdmin(page.request);
+  const created = await page.request.post(admin + '/products', { data: {
+    name: 'Size matrix sink', product_code: 'CHANNEL-SINK', price: '£75.00', active: true,
+    track_stock: true, variant_mode: 'legacy', image: '/images/baffle-filter.jpg',
+    variant_table_columns: { dimension_unit: 'mm', size: [], general: [], combination: [] },
+    variants: [
+      { option: 'Size', value: '200 x 200 x 195mm', price: '£75.00', stock: 8, shipping_length_cm: 20, shipping_width_cm: 20, shipping_height_cm: 19.5 },
+      { option: 'Size', value: '250 x 250 x 195mm', price: '£85.00', stock: 6, safety_stock: 1 },
+      { option: 'Size', value: '300 x 200 x 195mm', price: '£85.00', stock: 4 },
+    ],
+  } });
+  expect(created.status(), await created.text()).toBe(201);
+  const product = await created.json();
+  const [first, second, third] = product.variants;
+  await page.goto('/admin/products');
+  const edit = page.getByRole('button', { name: 'Edit Size matrix sink', exact: true });
+  await edit.click();
+  const editor = page.getByRole('dialog', { name: 'Edit Product' });
+  const field = (label: string) => editor.getByLabel(label, { exact: true });
+  const offer = (sku: string, channel: string) => field(`Offer ${sku} on ${channel} UK`);
+  const stock = (sku: string, channel: string) => field(`${channel} UK stock for ${sku}`);
+  const price = (sku: string, channel: string) => field(`${channel} UK price in pounds for ${sku}`);
+  const prices = editor.getByRole('tab', { name: 'Prices & stock' });
+  const shipping = editor.getByRole('tab', { name: 'Shipping & packaging' });
+  await expect(prices).toHaveAttribute('aria-selected', 'true');
+  await editor.getByRole('button', { name: 'Edit prices and stock by size' }).click();
+  await offer(first.sku, 'Amazon').check();
+  await offer(first.sku, 'eBay').check();
+  await expect(stock(first.sku, 'Amazon')).toHaveValue('8');
+  await expect(stock(first.sku, 'eBay')).toHaveValue('8');
+  await expect(price(first.sku, 'Amazon')).toHaveValue('75.00');
+  await price(first.sku, 'Amazon').fill('89.99');
+  await price(first.sku, 'eBay').fill('84.99');
+  await stock(first.sku, 'Amazon').fill('2');
+  await stock(first.sku, 'eBay').fill('3');
+  await offer(second.sku, 'Amazon').check();
+  await offer(third.sku, 'eBay').check();
+  await stock(second.sku, 'Amazon').fill('20');
+  await expect(stock(second.sku, 'Amazon')).toHaveValue('5');
+  await editor.getByRole('button', { name: `Use all available stock for Amazon UK · ${second.sku}` }).click();
+  await field(`Physical stock for ${second.sku}`).fill('10');
+  await expect(stock(second.sku, 'Amazon')).toHaveValue('9');
+  await expect(price(third.sku, 'eBay')).toHaveValue('85.00');
+  await stock(third.sku, 'eBay').fill('0');
+  await shipping.click();
+  const firstRow = editor.getByRole('row').filter({ has: page.getByLabel(`Own parcel for ${first.sku}`, { exact: true }) });
+  await expect(firstRow.getByLabel('Length (mm)')).toHaveValue('200');
+  await firstRow.getByLabel('Weight (kg)').fill('2.45');
+  await field(`Own parcel for ${first.sku}`).check();
+  await prices.click();
+  await expect(field('Amazon UK price in pounds')).toHaveValue('89.99');
+  await expect(field('eBay UK price in pounds')).toHaveValue('84.99');
+  const saving = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/admin/products/' + product.id));
+  await editor.getByRole('button', { name: 'Save Product', exact: true }).click();
+  const response = await saving;
+  expect(response.status(), await response.text()).toBe(200);
+  const saved = await response.json();
+  expect(saved.variants[0]).toMatchObject({ item_id: first.item_id, stock: 8, shipping_weight_kg: 2.45, ships_separately: true });
+  expect(saved.variants[1]).toMatchObject({ item_id: second.item_id, stock: 10 });
+  expect(saved.variants[2]).toMatchObject({ item_id: third.item_id, stock: 4 });
+  await expect(editor).toHaveCount(0);
+  await page.reload();
+  await edit.click();
+  await expect(price(first.sku, 'Amazon')).toHaveValue('89.99');
+  await expect(price(first.sku, 'eBay')).toHaveValue('84.99');
+  await expect(stock(first.sku, 'Amazon')).toHaveValue('2');
+  await expect(stock(first.sku, 'eBay')).toHaveValue('3');
+  await expect(stock(second.sku, 'Amazon')).toHaveValue('9');
+  await expect(stock(third.sku, 'eBay')).toHaveValue('0');
+  await expect(offer(second.sku, 'eBay')).not.toBeChecked();
+  await expect(offer(third.sku, 'Amazon')).not.toBeChecked();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const content = editor.getByRole('tabpanel');
+  expect(await content.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await expect(price(first.sku, 'Amazon')).toHaveValue('89.99');
+  await shipping.click();
+  expect(await content.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await expect(field(`Own parcel for ${first.sku}`)).toBeChecked();
+  await expect(firstRow.getByLabel('Weight (kg)')).toHaveValue('2.45');
 });

@@ -67,6 +67,17 @@ export function reservedUnits(item: PreparedItem, edit: Edit) {
     return total;
 }
 
+type Count = string | number | null;
+export type Stock = { stock?: Count; safety_stock?: Count; held_stock?: number };
+
+export function availableUnits(item: PreparedItem, edit: Edit, stock: Stock, tracking: boolean) {
+    if (!tracking || stock.stock == null || stock.stock === "") return null;
+    const reserved = reservedUnits(item, edit);
+    if (reserved == null) return null;
+    const units = Number(stock.stock) - Number(stock.safety_stock || 0) - (stock.held_stock ?? 0) - reserved;
+    return Number.isInteger(units) ? units : null;
+}
+
 export function preparationChanges(items: PreparedItem[], edits: PreparationEdits) {
     return Object.entries(edits).map(([item_id, edit]) => {
         const item = items.find(row => row.item_id === item_id);

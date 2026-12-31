@@ -77,6 +77,7 @@ async function mountProducts(fixtures = [product()]) {
 
 async function editProduct(name: string) {
   fireEvent.click(await screen.findByRole('button', { name: `Edit ${name}` }));
+  fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Shipping & packaging' }), { button: 0 });
   await screen.findByRole('combobox', { name: 'Measurement unit' });
 }
 
@@ -229,8 +230,10 @@ describe('product measurement units', () => {
     }
     const draftRow = draftDimension('Length', 'm').closest('tr')!;
     if (mode === 'combination') fireEvent.change(within(draftRow).getByPlaceholderText('Finish'), { target: { value: 'Polished' } });
-    fireEvent.change(within(draftRow).getByPlaceholderText('12.50'), { target: { value: '31.50' } });
-    fireEvent.change(within(draftRow).getByPlaceholderText('10'), { target: { value: '3' } });
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Prices & stock' }), { button: 0 });
+    fireEvent.change(screen.getByLabelText('Website price in pounds for new size'), { target: { value: '31.50' } });
+    fireEvent.change(screen.getByLabelText('Physical stock for new size'), { target: { value: '3' } });
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Shipping & packaging' }), { button: 0 });
 
     changeUnit('mm');
     expect(draftDimension('Length', 'mm')).toHaveValue(1250);

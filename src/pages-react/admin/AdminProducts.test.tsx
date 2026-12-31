@@ -65,6 +65,9 @@ it('keeps existing product defaults when editing variant measurements without th
   expect(screen.queryByRole('combobox', { name: 'Shipping class' })).not.toBeInTheDocument();
   expect(screen.queryByRole('checkbox', { name: 'Pack separately' })).not.toBeInTheDocument();
   expect(screen.queryByRole('checkbox', { name: /divider bar/i })).not.toBeInTheDocument();
+  fireEvent.mouseDown(screen.getByRole('tab', { name: 'Shipping & packaging' }), { button: 0 });
+  expect(screen.queryByText('Delivery Type')).toBeNull();
+  expect(screen.queryByText('Always ship on a pallet')).toBeNull();
   fireEvent.change(screen.getAllByRole('spinbutton', { name: 'Weight (kg)' })[0], { target: { value: '3.25' } });
   fireEvent.change(screen.getAllByRole('spinbutton', { name: 'Length (cm)' })[0], { target: { value: '175' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save Product' }));

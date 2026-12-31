@@ -61,7 +61,7 @@ it('selects channels before adding a size and creates the product and drafts in 
   fireEvent.click(channels().getByRole('checkbox', { name: /Google Ads/ }));
   expect(channels().getByRole('checkbox', { name: /Google Shopping/ })).not.toBeChecked();
   change('Price', '15.00');
-  const row = screen.getByLabelText('Length (cm)').closest('tr')!;
+  const row = screen.getByLabelText('New size label').closest('tr')!;
   fireEvent.click(within(row).getByRole('button', { name: 'Add' }));
   expect(amazon()).toBeChecked();
   expect(writes()).toHaveLength(0);
