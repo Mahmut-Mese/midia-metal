@@ -1433,7 +1433,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                         onChange={product_code => setCurrentProduct({ ...currentProduct, product_code })} />
                                     <ProductChannels onEditSizes={editPrices} product={{ ...editorProduct, specifications }} publication={publication} ebayReady={ebayReady} focusItem={focusItem ?? undefined}
                                         preparationEdits={preparationEdits} onPrepare={setPreparationEdits}
-                                        changes={draftChanges} />
+                                        changes={draftChanges} onChange={setDraftChanges} />
                                     <div className="col-span-2">
                                         <label className="inline-flex items-center">
                                             <input

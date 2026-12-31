@@ -85,7 +85,7 @@ it("shares all available stock across both marketplaces and saves a separate cap
     fireEvent.click(screen.getByLabelText("Offer FILTER-A on eBay UK"));
     const overview = within(screen.getByRole("region", { name: "Sales channels" }));
     expect(overview.queryByText("Shared stock")).toBeNull();
-    expect(overview.queryByRole("checkbox")).toBeNull();
+    expect(overview.getByRole("checkbox", { name: "eBay UK for all sizes" })).toBeChecked();
     expect(overview.queryByLabelText(/price in pounds|UK units|UK stock for/)).toBeNull();
     const ebay = screen.getByLabelText("eBay UK stock for FILTER-A");
     const amazon = screen.getByLabelText("Amazon UK stock for FILTER-A");
@@ -357,6 +357,7 @@ it("keeps approved selections and excludes externally managed sizes from bulk ed
     const other = { ...shared, item_id: "second", sku: "FILTER-B", approved: [], preparation: { amazon_match: "external" } };
     await open(true, false, { channel_items: [shared, other] });
     expect(screen.getByLabelText("Offer FILTER-A on Amazon UK")).toBeDisabled();
+    expect(screen.getByLabelText("Amazon UK for all sizes")).toBeDisabled();
     expect(screen.queryByLabelText("Amazon UK price in pounds for FILTER-B")).toBeNull();
     fireEvent.click(screen.getByText("Bulk edits by marketplace"));
     change("Increase on website price (%)", "5.5");
@@ -364,6 +365,44 @@ it("keeps approved selections and excludes externally managed sizes from bulk ed
     const body = await save();
     expect(body.channel_changes).toEqual([
         { item_id: "first", channel: "amazon-uk", selected: true, price_override_pence: 12660 },
+    ]);
+});
+
+it("toggles editable sizes from the top while keeping approved listings and other channels", async () => {
+    const approved = { ...item, approved: ["amazon"] };
+    await open(true, false, { channel_items: [approved, product.channel_items[1]] });
+    const all = screen.getByLabelText("Amazon UK for all sizes");
+    expect(all).toBePartiallyChecked();
+    fireEvent.click(all);
+    expect(all).toBeChecked();
+    expect(screen.getByLabelText("Offer FILTER-B on Amazon UK")).toBeChecked();
+    fireEvent.click(screen.getByLabelText("Google Ads for all sizes"));
+    fireEvent.click(all);
+    expect(all).toBePartiallyChecked();
+    expect(screen.getByLabelText("Offer FILTER-A on Amazon UK")).toBeChecked();
+    expect(screen.getByLabelText("Offer FILTER-B on Amazon UK")).not.toBeChecked();
+    expect(screen.getByLabelText("Offer FILTER-A on Google Ads")).toBeChecked();
+    expect(screen.getByLabelText("Offer FILTER-B on Google Ads")).toBeChecked();
+    const body = await save();
+    expect(body.channel_changes).toEqual([
+        { item_id: "second", channel: "amazon-uk", selected: false },
+        { item_id: "first", channel: "google-ads", selected: true },
+        { item_id: "second", channel: "google-ads", selected: true },
+    ]);
+});
+
+it("clears limits and dedicated allocations together when unchecking a whole channel", async () => {
+    const shared = { ...item, item_id: "second", sku: "FILTER-B", stock_limits: { amazon: 3 }, preparation: {} };
+    await open(true, false, { channel_items: [item, shared] });
+    const all = screen.getByLabelText("Amazon UK for all sizes");
+    expect(all).toBeChecked();
+    fireEvent.click(all);
+    expect(screen.getByLabelText("Offer FILTER-A on Amazon UK")).not.toBeChecked();
+    expect(screen.getByLabelText("Offer FILTER-B on Amazon UK")).not.toBeChecked();
+    const body = await save();
+    expect(body.preparation_changes).toEqual([
+        { item_id: "first", amazon_allocated: 0 },
+        { item_id: "second", amazon_allocated: null },
     ]);
 });
 

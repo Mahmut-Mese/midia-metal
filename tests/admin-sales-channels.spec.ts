@@ -29,6 +29,7 @@ test('a size goes through the original product editor, saves only a draft and re
   await expect(picker).toHaveValue(item.item_id);
   await expect(picker).toBeFocused();
   const overview = editor.getByRole('region', { name: 'Sales channels' });
+  const allSizes = (channel: string) => overview.getByRole('checkbox', { name: `${channel} for all sizes`, exact: true });
   const table = editor.getByRole('table', { name: 'Prices and stock by size' });
   const offer = (sku: string, channel: string) => table.getByRole('checkbox', { name: `Offer ${sku} on ${channel}`, exact: true });
   const amazon = table.getByLabel(`Amazon UK price in pounds for ${item.sku}`, { exact: true });
@@ -41,7 +42,23 @@ test('a size goes through the original product editor, saves only a draft and re
   await free.check();
   await expect(paid).not.toBeChecked();
   await paid.check();
-  await expect(overview.getByRole('checkbox')).toHaveCount(0);
+  await expect(overview.getByRole('checkbox')).toHaveCount(4);
+  for (const channel of ['Amazon UK', 'Google Shopping', 'Google Ads']) {
+    await expect(allSizes(channel)).toBeChecked({ indeterminate: true });
+  }
+  await expect(allSizes('eBay UK')).not.toBeChecked();
+  const allFree = allSizes('Google Shopping');
+  const otherFree = offer(product.variants[1].sku, 'Google Shopping');
+  await allFree.click();
+  await expect(allFree).toBeChecked();
+  await expect(free).toBeChecked();
+  await expect(otherFree).toBeChecked();
+  await allFree.uncheck();
+  await expect(free).not.toBeChecked();
+  await expect(otherFree).not.toBeChecked();
+  await expect(paid).toBeChecked();
+  await free.check();
+  await expect(allFree).toBeChecked({ indeterminate: true });
   await expect(overview.getByLabel(/price in pounds|stock for|UK units/)).toHaveCount(0);
   await expect(overview.getByText('Shared stock', { exact: true })).toHaveCount(0);
   await expect(overview).toContainText('1/2');
@@ -111,6 +128,7 @@ test('a size goes through the original product editor, saves only a draft and re
   await expect(sku).toBeVisible();
   await sku.click();
   await expect(free).toBeChecked();
+  await expect(allFree).toBeChecked({ indeterminate: true });
   await details.click();
   await expect(category).toContainText('Cooker hood filters');
   await expect(paid).toBeChecked();
@@ -148,9 +166,11 @@ test('one product without sizes uses the same stock controls and keeps its origi
   const amazon = field(`Amazon UK stock for ${product.sku}`);
   const ebay = field(`eBay UK stock for ${product.sku}`);
   await page.goto('/admin/products?edit=' + product.id);
+  await field('eBay UK for all sizes').check();
   await editor.getByRole('button', { name: 'Edit prices and stock by size' }).click();
   await field(`Offer ${product.sku} on Amazon UK`).check();
-  await field(`Offer ${product.sku} on eBay UK`).check();
+  await expect(field('Amazon UK for all sizes')).toBeChecked();
+  await expect(field(`Offer ${product.sku} on eBay UK`)).toBeChecked();
   await field(`Offer ${product.sku} on Google Shopping`).check();
   await expect(amazon).toBeDisabled();
   await expect(ebay).toBeDisabled();
@@ -184,6 +204,8 @@ test('one product without sizes uses the same stock controls and keeps its origi
   await expect(amazon).toHaveValue('2');
   await expect(ebay).toHaveValue('21');
   await expect(field(`Offer ${product.sku} on Google Shopping`)).toBeChecked();
+  await expect(field('Google Shopping for all sizes')).toBeChecked();
+  await expect(field('Google Ads for all sizes')).not.toBeChecked();
   await expect(field(`Offer ${product.sku} on Google Ads`)).not.toBeChecked();
 });
 
@@ -310,7 +332,13 @@ test('independent offers keep the right size, stock and price through shipping e
   await price(first.sku, 'eBay').fill('84.99');
   await stock(first.sku, 'Amazon').fill('2');
   await stock(first.sku, 'eBay').fill('3');
-  await offer(second.sku, 'Amazon').check();
+  const allAmazon = field('Amazon UK for all sizes');
+  await allAmazon.click();
+  await expect(offer(second.sku, 'Amazon')).toBeChecked();
+  await expect(offer(third.sku, 'Amazon')).toBeChecked();
+  await expect(stock(first.sku, 'Amazon')).toHaveValue('2');
+  await offer(third.sku, 'Amazon').uncheck();
+  await expect(allAmazon).toBeChecked({ indeterminate: true });
   await offer(third.sku, 'eBay').check();
   await stock(second.sku, 'Amazon').fill('20');
   await expect(stock(second.sku, 'Amazon')).toHaveValue('5');

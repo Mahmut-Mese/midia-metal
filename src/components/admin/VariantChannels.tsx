@@ -60,7 +60,7 @@ export function InitialOffers({ product, state }: { product: ChannelProduct; sta
                 const name = channelNames[channel];
                 const initial = draftFor(state.changes, undefined, channel);
                 const update = (patch: { selected?: boolean; price?: string }) => state.onChange(
-                    updateChannel(state.changes, state.edits, undefined, channel, patch).changes);
+                    updateChannel(state.changes, state.edits, [undefined], channel, patch).changes);
                 return <div key={channel} className="flex flex-wrap items-start justify-between gap-2 py-1">
                     <label className="flex items-center gap-2 py-1 text-sm font-medium text-[#10275c]">
                         <input type="checkbox" className={check} disabled={Boolean(product.price_on_request)}
@@ -84,7 +84,7 @@ export function GoogleCells({ row, state }: { row?: OfferRow; state: ChannelStat
                 <input type="checkbox" className={check} checked={draftFor(state.changes, item, channel).selected}
                     title={channel === "google-shopping" ? "Free listings" : "Paid Shopping"}
                     aria-label={`Offer ${item.sku} on ${channelNames[channel]}`}
-                    onChange={event => state.onChange(updateChannel(state.changes, state.edits, item, channel,
+                    onChange={event => state.onChange(updateChannel(state.changes, state.edits, [item], channel,
                         { selected: event.target.checked }).changes)} />
                 <span className="lg:hidden">{channelNames[channel]}</span>
             </label>
@@ -159,7 +159,7 @@ export function OfferCells({ market, expanded, row, state }: {
     const locked = current.selected && item.approved?.includes(market);
     const external = inputValue(item, edit, `${market}_match`) === "external";
     const update = (patch: { selected?: boolean; price?: string }) => {
-        const next = updateChannel(changes, edits, item, channel, patch);
+        const next = updateChannel(changes, edits, [item], channel, patch);
         if (next.edits !== edits) onPrepare(next.edits);
         onChange(next.changes);
     };

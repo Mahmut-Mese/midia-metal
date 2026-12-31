@@ -36,19 +36,25 @@ export function websitePrice(product: ChannelProduct, variantPrice?: string, ite
 }
 
 // Removing a dedicated allocation releases the plan. Shared limits reset to All.
-export function updateChannel(changes: Changes, edits: PreparationEdits, item: ChannelItem | undefined,
+export function updateChannel(changes: Changes, edits: PreparationEdits, items: (ChannelItem | undefined)[],
     channel: Destination, patch: Partial<Pick<Change, "price" | "selected">>) {
-    const current = draftFor(changes, item, channel);
-    const next = { ...changes, [(current.item_id ?? "") + channel]: { ...current, ...patch } };
-    if (item && patch.selected === false && (channel === "amazon-uk" || channel === "ebay-uk")) {
-        const market = channel === "amazon-uk" ? "amazon" : "ebay";
-        const edit = edits[item.item_id] ?? {};
-        const shared = sharesStock(item, market);
-        if (shared || allocation(item, edit, market) !== 0) {
-            edits = { ...edits, [item.item_id]: { ...edit, [`${market}_allocated`]: shared ? "all" : "0" } };
+    const next = { ...changes };
+    let prepared = edits;
+    for (const item of items) {
+        const current = draftFor(changes, item, channel);
+        if (patch.selected === current.selected && patch.price === undefined) continue;
+        next[(current.item_id ?? "") + channel] = { ...current, ...patch };
+        if (item && patch.selected === false && (channel === "amazon-uk" || channel === "ebay-uk")) {
+            const market = channel === "amazon-uk" ? "amazon" : "ebay";
+            const edit = edits[item.item_id] ?? {};
+            const shared = sharesStock(item, market);
+            if (shared || allocation(item, edit, market) !== 0) {
+                if (prepared === edits) prepared = { ...edits };
+                prepared[item.item_id] = { ...edit, [`${market}_allocated`]: shared ? "all" : "0" };
+            }
         }
     }
-    return { changes: next, edits };
+    return { changes: next, edits: prepared };
 }
 
 export function ChannelPrice({ name, price, override, onChange, sku, perSize }: {
@@ -135,7 +141,7 @@ export function createdDraftSummary(product: ChannelProduct) {
 }
 
 type Props = {
-    product: ChannelProduct; focusItem?: string; changes: Changes;
+    product: ChannelProduct; focusItem?: string; changes: Changes; onChange?: (changes: Changes) => void;
     preparationEdits?: PreparationEdits; onPrepare?: (edits: PreparationEdits) => void;
     publication?: boolean; ebayReady?: boolean; onEditSizes?: () => void;
 };
@@ -171,10 +177,11 @@ function nextAction(product: ChannelProduct, item: ChannelItem | undefined, edit
     return "";
 }
 
-function ChannelOverview({ product, changes, preparationEdits = {}, publication, ebayReady, items, blocked }:
-    Pick<Props, "product" | "changes" | "preparationEdits" | "publication" | "ebayReady"> & { items: ChannelItem[]; blocked: string }) {
+function ChannelOverview({ product, changes, onChange, preparationEdits = {}, onPrepare, publication, ebayReady, items, blocked }:
+    Props & { items: ChannelItem[]; blocked: string }) {
     const creating = !product.id;
-    const total = Math.max(product.variants?.length ?? 0, items.length, 1);
+    const total = creating || blocked ? Math.max(product.variants?.length ?? 0, 1) : items.length;
+    const unsaved = !creating && !blocked && (product.variants?.length ?? 0) > items.length;
     const sizes: (ChannelItem | undefined)[] = blocked ? [] : creating ? [undefined] : items;
     const rows = sizes.map(item => {
         const channels = selectedChannels(changes, item);
@@ -202,20 +209,40 @@ function ChannelOverview({ product, changes, preparationEdits = {}, publication,
         const count = creating && selected.length ? total : selected.length;
         const status = blocked ? "Unavailable" : !count ? "Not selected" : reasons.size ? "Needs review"
             : !product.active ? "Inactive" : !publication ? "Draft" : googleLabel(channel) ? "QA only" : "Checks on publish";
-        return { channel, count, status, warning: reasons.size > 0 };
+        const market = channel === "amazon-uk" ? "amazon" : channel === "ebay-uk" ? "ebay" : null;
+        const editable = rows.filter(({ item, edit }) => !market || !item ||
+            (!item.approved?.includes(market) && inputValue(item, edit, `${market}_match`) !== "external"));
+        function toggle() {
+            // A partial selection fills the remaining editable rows. Locked rows stay unchanged.
+            const select = editable.some(row => !row.channels.includes(channel));
+            const next = updateChannel(changes, preparationEdits, editable.map(row => row.item), channel, { selected: select });
+            if (next.edits !== preparationEdits) onPrepare?.(next.edits);
+            onChange?.(next.changes);
+        }
+        return { channel, count, status, warning: reasons.size > 0, toggle,
+            disabled: !onChange || !editable.length, protectedRows: editable.length < rows.length };
     });
     const selected = (channel: Destination) => overview.some(row => row.channel === channel && row.count);
     return <div role="status" id="product-channels-help" className="space-y-2 text-xs leading-5 text-slate-600">
         <ul aria-label="Channel selection by size" className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-gray-200 bg-gray-200 lg:grid-cols-4">
-            {overview.map(({ channel, count, status, warning }) =>
-                <li key={channel} className="bg-white px-2 py-2 sm:px-3">
-                    <div className="flex flex-wrap items-center justify-between gap-x-1">
-                        <strong className="font-semibold text-[#10275c]">{channelNames[channel]}</strong>
-                        <span className="tabular-nums" aria-label={`${count} of ${total} sizes selected`}>{count}/{total}</span>
-                    </div>
-                    <span className={warning ? "font-medium text-amber-800" : count ? "text-sky-800" : ""}>{status}</span>
+            {overview.map(({ channel, count, status, warning, toggle, disabled }) =>
+                <li key={channel} className="bg-white">
+                    <label className={`flex h-full items-start gap-2 px-2 py-2 sm:px-3 ${disabled ? "cursor-default" : "cursor-pointer hover:bg-sky-50"}`}>
+                        <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 rounded accent-[#10275c]"
+                            aria-label={`${channelNames[channel]} for all sizes`} aria-describedby={`sizes-${channel}`}
+                            checked={count === total} disabled={disabled} onChange={toggle}
+                            ref={node => { if (node) node.indeterminate = count > 0 && count < total; }} />
+                        <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1">
+                            <strong className="col-span-2 font-semibold text-[#10275c] sm:col-span-1">{channelNames[channel]}</strong>
+                            <span id={`sizes-${channel}`} className="col-start-2 row-start-2 tabular-nums sm:row-start-1"
+                                aria-label={`${count} of ${total} sizes selected`}>{count}/{total}</span>
+                            <span className={"row-start-2 sm:col-span-2 " + (warning ? "font-medium text-amber-800" : count ? "text-sky-800" : "")}>{status}</span>
+                        </span>
+                    </label>
                 </li>)}
         </ul>
+        {overview.some(row => row.protectedRows) && <p>Approved listings and seller portal listings stay unchanged when you select or clear all sizes.</p>}
+        {unsaved && <p>Save new rows marked “Save first” to include them in channel selection.</p>}
         {blocked ? <p className="text-amber-900">{blocked}</p> : <>
             {publication ? <p>Save draft keeps your changes private. {product.active
                 ? "Publish shows this product on the QA website."
@@ -236,9 +263,12 @@ function ChannelOverview({ product, changes, preparationEdits = {}, publication,
     </div>;
 }
 
-export default function ProductChannels({ product, focusItem, changes, preparationEdits = {}, onPrepare, publication = false, ebayReady, onEditSizes }: Props) {
+export default function ProductChannels({ product, focusItem, changes, onChange, preparationEdits = {}, onPrepare, publication = false, ebayReady, onEditSizes }: Props) {
     const creating = !product.id;
-    const items = creating ? [] : product.channel_items ?? [];
+    // Match the price table by inventory ID, including unsaved copies and collapsed groups.
+    const keys = product.variants?.length ? new Set(product.variants.map(row => row.item_id || row.client_key)) : null;
+    const items = creating ? [] : (product.channel_items ?? []).filter(item =>
+        keys ? keys.has(item.item_id) : !product.item_id || item.item_id === product.item_id);
     const [selection, setSelection] = useState(focusItem);
     const item = items.find(row => row.item_id === selection) ?? items[0];
     const picker = useRef<HTMLSelectElement>(null);
@@ -271,14 +301,14 @@ export default function ProductChannels({ product, focusItem, changes, preparati
                 <h3 id="product-channels-title" className="text-sm font-semibold text-[#10275c]">Sales channels</h3>
                 <span className={"rounded-full px-2 py-0.5 text-xs font-medium " + (website === "Active" ?
                     "bg-green-100 text-green-800" : "bg-gray-200 text-gray-700")}>Website · {website}</span>
-                <span className="text-xs text-slate-600">Sizes selected</span>
+                <span className="text-xs text-slate-600">Select all sizes or edit individual rows below.</span>
                 {onEditSizes && <button type="button" onClick={onEditSizes}
                     className="text-xs font-medium text-indigo-700 underline underline-offset-2 sm:ml-auto">
                     Edit prices and stock by size
                 </button>}
             </div>
             <ChannelOverview product={product} items={items} changes={changes} blocked={blocked} publication={publication}
-                ebayReady={ebayReady} preparationEdits={preparationEdits} />
+                ebayReady={ebayReady} preparationEdits={preparationEdits} onChange={onChange} onPrepare={onPrepare} />
             {!blocked && !creating &&
                 <label className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-gray-700">
                     Product or size
