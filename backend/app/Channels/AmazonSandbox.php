@@ -57,7 +57,7 @@ final class AmazonSandbox
     /**
      * Simulate one saved group of offers. Only the fixed sandbox acknowledgement counts.
      *
-     * @param  array<string, array{sku:string,title:string,price_pence:int,quantity:int,category:string}>  $listings
+     * @param  array<string, array{sku:string,title:string,price_pence:int,quantity:int,category?:string}>  $listings
      * @return array<string, bool>
      */
     public function submit(array $listings): array
@@ -104,9 +104,15 @@ final class AmazonSandbox
     private function submitItem(PendingRequest $http, array $item): bool
     {
         $target = self::ITEMS.rawurlencode($item['sku']).'?marketplaceIds='.MarketplaceClient::UK;
+        // Older drafts may contain a category name. Only a UK browse node ID belongs in the listing.
+        $node = $item['category'] ?? null;
+        $category = is_string($node) && preg_match('/^[1-9][0-9]{0,14}$/D', $node)
+            ? ['recommended_browse_nodes' => [['marketplace_id' => MarketplaceClient::UK, 'value' => $node]]]
+            : [];
         $body = Result::json($http->put($target, [
             'productType' => 'PRODUCT', 'requirements' => 'LISTING',
             'attributes' => [
+                ...$category,
                 'item_name' => [['marketplace_id' => MarketplaceClient::UK, 'language_tag' => 'en_GB', 'value' => $item['title']]],
                 'condition_type' => [['marketplace_id' => MarketplaceClient::UK, 'value' => 'new_new']],
                 'fulfillment_availability' => [['fulfillment_channel_code' => 'DEFAULT', 'quantity' => $item['quantity']]],

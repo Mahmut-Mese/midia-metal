@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Channels\AmazonSandbox;
 use App\Channels\ChannelApproval;
 use App\Channels\ChannelConnections;
 use App\Models\AdminUser;
@@ -187,6 +188,7 @@ final class AmazonSandboxSubmissionTest extends TestCase
         Http::assertSentInOrder([
             fn ($r) => $r->method() === 'POST' && $r->url() === self::TOKEN && $r['refresh_token'] === 'private-refresh',
             fn ($r) => $r->method() === 'PUT' && $r->url() === $target && $r->hasHeader('x-amz-access-token', 'private-token')
+                && ! array_key_exists('recommended_browse_nodes', $r['attributes'])
                 && str_contains($r['attributes']['item_name'][0]['value'], 'Baffle filter')
                 && str_contains($r['attributes']['item_name'][0]['value'], '495 mm')
                 && $r['attributes']['fulfillment_availability'][0]['quantity'] === 3
@@ -198,6 +200,48 @@ final class AmazonSandboxSubmissionTest extends TestCase
         ]);
         $this->assertDatabaseHas('channel_events', ['item_id' => $variant['item_id'], 'action' => 'sandbox_accepted']);
         $this->assertDatabaseHas('catalog_items', ['id' => $variant['item_id'], 'amazon_allocated' => 0, 'on_hand' => 8]);
+    }
+
+    public function test_reopened_sizes_submit_their_own_saved_uk_browse_nodes(): void
+    {
+        Http::fake([self::TOKEN => Http::response(['access_token' => 'private-token']), self::LISTINGS.'*' => Http::response(self::ACK)]);
+        $product = $this->prepared();
+        $url = self::PRODUCTS.'/'.$product['id'];
+        [$first, $second] = $product['variants'];
+        $nodes = [$first['sku'] => '1350624031', $second['sku'] => '123456789012345'];
+        $product['channel_changes'][] = ['item_id' => $second['item_id'], 'channel' => 'amazon-uk', 'selected' => true];
+        $product['preparation_changes'][0]['amazon_category'] = $nodes[$first['sku']];
+        $product['preparation_changes'][] = [
+            'item_id' => $second['item_id'], 'gtin' => '4006381333931', 'amazon_category' => $nodes[$second['sku']],
+        ] + $product['preparation_changes'][0];
+        $this->putJson($url, $product)->assertOk();
+        $saved = $this->getJson($url)->assertOk()->json();
+        $this->assertEquals($nodes, collect($saved['channel_items'])->pluck('preparation.amazon_category', 'sku')->all());
+        Http::assertNothingSent();
+
+        $saved['variants'] = array_reverse($saved['variants']);
+        $this->putJson($url, ['publication_action' => 'publish'] + $saved)->assertOk()
+            ->assertJsonPath('publication.amazon.0.status', 'accepted')->assertJsonPath('publication.amazon.1.status', 'accepted');
+        foreach ($nodes as $sku => $node) {
+            Http::assertSent(fn ($r) => $r->method() === 'PUT' && $r->url() === self::LISTINGS.rawurlencode($sku).'?marketplaceIds=A1F83G8C2ARO7P'
+                && $r['productType'] === 'PRODUCT'
+                && $r['attributes']['recommended_browse_nodes'] === [['marketplace_id' => 'A1F83G8C2ARO7P', 'value' => $node]]);
+        }
+        Http::assertSentCount(3);
+    }
+
+    public function test_missing_or_invalid_categories_are_never_coerced_to_browse_node_ids(): void
+    {
+        Http::fake([self::TOKEN => Http::response(['access_token' => 'private-token']), self::LISTINGS.'*' => Http::response(self::ACK)]);
+        $items = [];
+        foreach ([null, '0', '0123', '-5', '1234567890123456', '1e3', '123 Filters', 123] as $index => $category) {
+            $items['item-'.$index] = array_filter([
+                'sku' => 'TEST-'.$index, 'title' => 'Filter', 'price_pence' => 1000, 'quantity' => 1, 'category' => $category,
+            ], fn ($value) => $value !== null);
+        }
+        app(AmazonSandbox::class)->submit($items);
+        Http::assertSentCount(count($items) + 1);
+        Http::assertNotSent(fn ($r) => $r->method() === 'PUT' && array_key_exists('recommended_browse_nodes', $r['attributes']));
     }
 
     public function test_missing_category_blocks_amazon_but_saves_the_website_edit(): void

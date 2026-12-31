@@ -57,6 +57,21 @@ async function save() {
 }
 const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
+it("browses Amazon categories for one size and keeps Google automatic", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Google Shopping/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Google Ads/ }));
+    expect(screen.getByText(/Google automatically assigns a category/)).toBeVisible();
+    fireEvent.click(screen.getByText(/Marketplace details and listing matches/));
+    fireEvent.click(screen.getByRole("button", { name: /Amazon UK category/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Kitchen extraction & filters" }));
+    fireEvent.click(screen.getByRole("button", { name: /Cooker hood filters/ }));
+    expect(screen.getByRole("button", { name: /Amazon UK category Cooker hood filters/ })).toBeVisible();
+    const saved = await save();
+    expect(saved.preparation_changes).toEqual([{ item_id: "first", amazon_category: "1350624031" }]);
+    expect(fetchMock.mock.calls.some(([url]) => url.includes("/categories"))).toBe(false);
+});
+
 it("shares all available stock across both marketplaces and saves a separate cap or All", async () => {
     await open(true, false, { channel_items: [{ ...item, stock_limits: { amazon: null, ebay: null } }] });
     fireEvent.click(screen.getByRole("checkbox", { name: "eBay UK" }));

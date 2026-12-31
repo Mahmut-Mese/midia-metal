@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { channelNames, money } from "@/lib/adminChannels";
 import EbayCategoryField from "./EbayCategoryField";
+import { AmazonCategoryField } from "./MarketplaceCategoryField";
 import type { Suggestions } from "@/lib/channelDefaults";
 import {
     allocation, allocationTotal, reservedUnits, estimateProfit, inputValue, marketplaces, sharesStock,
@@ -120,7 +121,9 @@ export default function ChannelPreparation({ item, productName, edit, suggestion
                 ? <EbayCategoryField enabled={expanded} productName={productName} optional={decision === "external"}
                     value={value("ebay_category")} suggestion={suggestions.ebay_category}
                     onChange={ebay_category => update({ ebay_category })} />
-                : input("amazon_category", channelNames[channel] + " category", { maxLength: 255, optional: decision === "external" }))}
+                : <AmazonCategoryField productName={productName} optional={decision === "external"}
+                    value={value("amazon_category")} suggestion={suggestions.amazon_category}
+                    onChange={amazon_category => update({ amazon_category })} />)}
             <label className="block">
                 {channelNames[channel]} listing decision
                 <select className={field} value={decision === "link" ? "link:" + id : decision}
@@ -174,6 +177,7 @@ export default function ChannelPreparation({ item, productName, edit, suggestion
                 <div className={grid}>{listings.map(listing)}</div>
             </>}
         </details>
+        {google && <p className="py-2">Google automatically assigns a category for Google Shopping and Google Ads.</p>}
         {google && !selected.length && <p className="py-2">
             {available != null && available >= 0 ? `Website and Google share ${available} available units.`
                 : "Google shares website stock. Check Track Stock and the physical count in Stock details."}

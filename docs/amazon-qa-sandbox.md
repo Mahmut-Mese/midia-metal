@@ -9,6 +9,14 @@ Open [QA Products](https://test.midiametal.com/admin/products) and choose a size
 - Eligible Amazon sizes send a title, SKU, planned quantity and GBP price to the EU sandbox. An explicit marketplace price overrides the website price. The [static Listings Items response](https://github.com/amzn/selling-partner-api-models/blob/main/models/listings-items-api-model/listingsItems_2021-08-01.json#L1337-L1374) acknowledges a simulated submission. It cannot verify the submitted values or create a listing in Seller Central. Amazon stock is never reserved by this test.
 - [Sales Channels → Amazon UK](https://test.midiametal.com/admin/sales-channels?view=amazon-uk) shows the current revision's result and local blockers. After a failed simulation, verify the sandbox connection and use **Publish** again. There is no automatic retry. Only an eligible eBay sandbox selection can be approved for sync, which reserves its units. It still requires the existing verified account, stock, seller snapshot and sync checks. Google publication is disabled on QA.
 
+## Choosing a category
+
+In **Marketplace details and listing matches**, open **Amazon UK category**. Search by name or ID, or browse a group. Suggestions use the product name and require an explicit choice. Each size keeps its own selection. Clear a choice to return to the missing-category warning.
+
+The shortlist uses UK browse node IDs checked in [SellerMagnet’s UK category explorer](https://sellermagnet-api.com/amazon-categories/uk). You can enter another ID manually. Names from earlier drafts remain editable and stay local. A numeric ID is sent as a [recommended browse node](https://developer-docs.amazon/sp-api/docs/get-recommended-browse-nodes-or-item-type-keywords) in a sandbox submission. The simulator cannot validate whether Amazon accepts that node for a particular product type. Confirm it in Seller Central before going live.
+
+Google Shopping and Google Ads share one Merchant Center feed. [Google assigns categories automatically](https://support.google.com/merchants/answer/6324436?hl=en-GB). No manual Google category is required for this catalogue.
+
 ## Read-only samples
 
 Sign in as a QA Super Admin and open **Sales Channels → Amazon UK**. Choose **Refresh samples**. Opening the page only reads saved results.

@@ -1,4 +1,4 @@
-export type EbayCategory = { name: string; id: string } | { name: string; children: EbayCategory[] };
+export type EbayCategory = { name: string; id: string; keywords?: string } | { name: string; children: EbayCategory[] };
 export type CategoryTree = { categories: EbayCategory[]; stale: boolean };
 export type CategoryChoice = {
     id: string; name: string; path: string; labelWords: string; pathWords: string;
@@ -15,7 +15,7 @@ export function categoryIndex(tree: CategoryTree) {
             if ("children" in node) {
                 visit(node.children, path ? path + " › " + node.name : node.name);
             } else {
-                choices.push({ ...node, path, pathWords: searchable(path), labelWords: searchable(node.name) });
+                choices.push({ ...node, path, pathWords: searchable(path), labelWords: searchable(node.name + " " + (node.keywords ?? "")) });
             }
         }
     }

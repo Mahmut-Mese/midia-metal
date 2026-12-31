@@ -38,6 +38,16 @@ test('a size goes through the original product editor, saves only a draft and re
   await paid.check();
   await expect(editor.getByText('Free listings · £17.00')).toBeVisible();
   await expect(editor.getByText('Paid Shopping · £17.00')).toBeVisible();
+  await expect(editor.getByText(/Google automatically assigns a category/)).toBeVisible();
+  const details = editor.getByText('Marketplace details and listing matches', { exact: true });
+  await details.click();
+  const category = editor.getByRole('button', { name: /Amazon UK category/ });
+  await category.click();
+  const chooser = page.getByRole('dialog', { name: 'Choose an Amazon UK category' });
+  await chooser.getByRole('searchbox').fill('baffle');
+  await chooser.getByRole('button', { name: /Cooker hood filters.*1350624031/ }).click();
+  await expect(chooser).toHaveCount(0);
+  await expect(category).toContainText('Cooker hood filters');
   await picker.selectOption(product.variants[1].item_id);
   await expect(free).not.toBeChecked();
   await expect(paid).not.toBeChecked();
@@ -48,6 +58,9 @@ test('a size goes through the original product editor, saves only a draft and re
   await editor.getByRole('button', { name: 'Save Product', exact: true }).click();
   const response = await saving;
   expect(response.status(), await response.text()).toBe(200);
+  const sizes = (await response.json()).channel_items;
+  expect(sizes.find(row => row.item_id === item.item_id).preparation.amazon_category).toBe('1350624031');
+  expect(sizes.find(row => row.item_id !== item.item_id).preparation.amazon_category).toBeNull();
   expect((await response.json()).channel_items.find(row => row.item_id === item.item_id).drafts)
     .toEqual(expect.arrayContaining([
       {channel:'google-shopping', price_override_pence:null}, {channel:'google-ads', price_override_pence:null},
@@ -85,6 +98,8 @@ test('a size goes through the original product editor, saves only a draft and re
   await expect(sku).toBeVisible();
   await sku.click();
   await expect(free).toBeChecked();
+  await details.click();
+  await expect(category).toContainText('Cooker hood filters');
   await expect(paid).toBeChecked();
   await editor.getByLabel('Close product editor').click();
   await expect(page).toHaveURL(/view=google-ads/);
