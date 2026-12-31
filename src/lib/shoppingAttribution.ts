@@ -4,6 +4,11 @@ const click = "midia_shopping_visit";
 const consent = "shopping-v1";
 const validId = /^[A-Za-z0-9_-]{1,256}$/;
 
+export function shoppingAccepted() {
+  try { return localStorage.getItem(preference) === consent; }
+  catch { return false; }
+}
+
 export function needsConsent() {
   try {
     const current = localStorage.getItem(preference);

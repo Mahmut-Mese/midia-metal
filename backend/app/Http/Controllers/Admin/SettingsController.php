@@ -34,6 +34,31 @@ class SettingsController extends Controller
             'settings.contact_phone' => 'sometimes|nullable|string|max:80',
             'settings.contact_mobile' => 'sometimes|nullable|string|max:80',
             'settings.contact_address' => 'sometimes|nullable|string|max:2000',
+            'settings.contact_map_url' => ['sometimes', 'nullable', 'string', 'max:8192', 'url:https',
+                'regex:~^https://(?:(?:www|maps)\.)?google\.(?:com|co\.uk)/maps(?:/embed(?:/v1/(?:place|view|directions|streetview|search))?)?/?\?~i',
+                'not_regex:~[<>"\s]|%22(?:%20|\+)+\w+=~i',
+                function ($attribute, $value, $fail) {
+                    if (! is_string($value)) {
+                        return;
+                    }
+                    parse_str((string) parse_url($value, PHP_URL_QUERY), $query);
+                    $has = static fn ($key) => is_string($query[$key] ?? null) && trim($query[$key]) !== ''
+                        && ! preg_match('/^(?:\.{3}|…|undefined|null|YOUR_API_KEY)$/i', trim($query[$key]));
+                    $path = rtrim((string) parse_url($value, PHP_URL_PATH), '/');
+                    $valid = match ($path) {
+                        '/maps' => ($query['output'] ?? '') === 'embed' && $has('q'),
+                        '/maps/embed' => $has('pb') && str_starts_with($query['pb'], '!'),
+                        '/maps/embed/v1/place', '/maps/embed/v1/search' => $has('key') && $has('q'),
+                        '/maps/embed/v1/view' => $has('key') && $has('center'),
+                        '/maps/embed/v1/directions' => $has('key') && $has('origin') && $has('destination'),
+                        '/maps/embed/v1/streetview' => $has('key') && ($has('location') || $has('pano')),
+                        default => false,
+                    };
+                    if (! $valid) {
+                        $fail('Paste the Google Maps embed URL from the src field or leave it blank.');
+                    }
+                },
+            ],
         ]);
         $settings = $request->input('settings', []);
 

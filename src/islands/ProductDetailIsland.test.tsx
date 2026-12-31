@@ -5,6 +5,9 @@ import CustomerSessionIsland from './CustomerSessionIsland';
 import { $customer, $isAuthLoading, logoutCustomer, type Customer } from '@/stores/auth';
 import { $cart, addToCart } from '@/stores/cart';
 import { toast } from 'sonner';
+import { trackBasket } from '@/lib/siteMeasurement';
+
+vi.mock('@/lib/siteMeasurement', () => ({ trackBasket: vi.fn() }));
 
 const customer = { id: 2, name: 'Test Customer', email: 'test@example.com' } as Customer;
 const product = { id: 58, slug: 'baffle-filters-zm0Y', name: 'Stainless Steel Baffle Filters', price: '£1.00', description: 'Product description', image: '/filter.jpg', gallery: [], reviews: [], variants: [] };
@@ -15,6 +18,7 @@ let submitReply: () => Promise<Response>;
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  vi.mocked(trackBasket).mockClear();
   $cart.set([]);
   logoutCustomer();
   $isAuthLoading.set(true);
@@ -45,6 +49,14 @@ it.each(['Add to basket', 'Buy now'])('does not announce a purchase when %s cann
   await act(async () => {});
   expect($cart.get()[0].qty).toBe(2);
   expect(success).not.toHaveBeenCalled();
+  expect(trackBasket).not.toHaveBeenCalled();
+});
+
+it('measures only a successful product addition with its numeric ID and quantity', async () => {
+  render(<ProductDetailIsland id={product.slug} initialProduct={product} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to basket' }));
+  await act(async () => {});
+  expect(vi.mocked(trackBasket).mock.calls).toEqual([[product.id, 1]]);
 });
 
 async function showReviews() {

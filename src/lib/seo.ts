@@ -274,6 +274,9 @@ export function buildBusinessJsonLdFromSettings(settings: Record<string, string 
   const value = (key: string) => (settings[key] || "").trim();
   const absolute = (path: string) => (path ? new URL(normalizeMediaUrl(path), siteUrl).href : undefined);
   const name = value("site_name") || DEFAULT_SITE_NAME;
+  const profiles = value("business_profile_urls").split(/\s+/);
+  // Prefer the configured public listing. Never put an iframe URL or API key in hasMap.
+  const listing = profiles.find(profile => /^https:\/\/(?:www\.)?google\.(?:com|co\.uk)\/maps\?cid=\d+$/i.test(profile));
   return buildOrganizationJsonLd({
     name,
     url: new URL("/", siteUrl).href,
@@ -286,10 +289,10 @@ export function buildBusinessJsonLdFromSettings(settings: Record<string, string 
     alternateName: value("business_alternate_names").split(/[,\n]/),
     companyNumber: value("business_company_number") || undefined,
     areaServed: value("business_area_served") || undefined,
-    mapUrl: getGoogleMapsSearchUrl(value("contact_address")) || undefined,
+    mapUrl: listing || getGoogleMapsSearchUrl(value("contact_address")) || undefined,
     sameAs: [
       ...["social_facebook", "social_instagram", "social_twitter", "social_tiktok"].map(value),
-      ...value("business_profile_urls").split(/\s+/),
+      ...profiles,
     ],
   });
 }
@@ -494,6 +497,7 @@ export function buildItemListJsonLd({
     ...(url ? { url } : {}),
     mainEntity: {
       "@type": "ItemList",
+      numberOfItems: items.length,
       itemListElement: items.map((item, index) => ({
         "@type": "ListItem",
         position: index + 1,

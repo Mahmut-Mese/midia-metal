@@ -1,0 +1,85 @@
+---
+import { categoryBuyingGuide } from '@/lib/category-buying-guide';
+import { formatMoneyValue } from '@/lib/pricing';
+
+interface Props {
+  slug: string;
+  products: Parameters<typeof categoryBuyingGuide>[1];
+}
+
+const { slug, products } = Astro.props;
+const guide = categoryBuyingGuide(slug, products, Astro.url);
+---
+
+{guide && (
+  <section aria-labelledby="comparison-title" class="container mx-auto px-4 lg:px-8 pb-12">
+    <div class="grid lg:grid-cols-2 gap-7 lg:gap-12 items-center bg-white border border-[#cad4e4] p-4 sm:p-8 lg:p-10 text-[#10275c]">
+      <div class="text-[15px] leading-7 text-[#485876]">
+        <h2 id="comparison-title" class="mb-4 text-2xl md:text-3xl font-semibold text-[#10275c] leading-tight">
+          {guide.kind === 'sheet' ? 'Compare brushed grade 430 sheets' : 'How to measure a baffle filter'}
+        </h2>
+        {guide.kind === 'sheet' ? (
+          <>
+            <p>Each {guide.width} × {guide.height} mm sheet has a face area of {guide.area} m².
+              The price per square metre uses the full sheet area before cutting.</p>
+            <p class="mt-3">For wall panels, sketch each cut on a full sheet and mark the grain direction.
+              Two offcuts can add up to the right area without giving you one continuous panel.</p>
+            <a class="inline-block mt-3 font-semibold underline underline-offset-4 text-[#10275c]" href="/services/wall-cladding">
+              Explore fitted wall cladding
+            </a>
+          </>
+        ) : (
+          <>
+            <p>With the frame upright as fitted, measure both outside edges. Measure the depth across the side of the frame, excluding the handles.</p>
+            <svg viewBox="0 0 320 145" width="320" height="145" role="img" class="my-4 w-full max-w-sm h-auto mx-auto"
+              aria-label="Front view showing outside height and width, and side view showing frame depth">
+              <g stroke="#10275c" stroke-width="1.5" fill="#eaf0f3">
+                <rect x="59" y="10" width="137" height="98" />
+                <rect x="251" y="10" width="22" height="98" />
+                {[0,1,2,3,4,5,6].map(i => <rect x={68 + 17 * i} y="19" width="9" height="80" rx="2" fill="white" />)}
+              </g>
+              <path stroke="#bf5218" fill="none" stroke-width="2" d="M45 10h10m-5 0v98m-5 0h10 M59 115v10m0-5h137m0-5v10 M251 115v10m0-5h22m0-5v10" />
+              <g text-anchor="middle" fill="#10275c" font-size="13" font-weight="600">
+                <text transform="translate(37 59) rotate(-90)">Height</text>
+                <text x="128" y="140">Width</text>
+                <text x="262" y="140">Depth</text>
+              </g>
+            </svg>
+            <p>For a rectangular filter, confirm which edge runs vertically before ordering.</p>
+          </>
+        )}
+      </div>
+
+      <div class="min-w-0">
+        <table class="w-full text-left text-sm sm:text-base tabular-nums">
+          <caption class="text-left font-semibold mb-3">
+            {guide.kind === 'sheet' ? 'Select a thickness' : 'Select a frame size'}
+          </caption>
+          <thead class="bg-[#eaf0f3]">
+            <tr>
+              <th scope="col" class="p-2">{guide.kind === 'sheet' ? 'Thickness' : 'Edges (mm)'}</th>
+              <th scope="col" class="p-2 text-right">{guide.kind === 'sheet' ? 'Per sheet' : 'Depth'}</th>
+              <th scope="col" class="p-2 text-right">{guide.kind === 'sheet' ? 'Per m²' : 'Each'}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {guide.rows.map(row => (
+              <tr class="border-b border-[#cad4e4]">
+                <th scope="row" class="font-semibold">
+                  <a href={row.href} data-buying-guide={guide.kind} data-product-id={row.id}
+                    class="block py-3 px-2 underline underline-offset-4 hover:text-[#964111]">
+                    {guide.kind === 'sheet' ? `${row.depth} mm` : `${row.height} × ${row.width}`}
+                    <span class="sr-only">{guide.kind === 'sheet' ? ' brushed grade 430 sheet' : ' mm baffle filter'}</span>
+                  </a>
+                </th>
+                <td class="p-2 text-right">{guide.kind === 'sheet' ? formatMoneyValue(row.price) : `${row.depth} mm`}</td>
+                <td class="p-2 text-right">{formatMoneyValue(guide.kind === 'sheet' ? row.price / guide.area : row.price)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p class="mt-3 text-sm text-[#485876]">Prices include VAT for {guide.kind === 'sheet' ? 'one whole sheet' : 'one filter'}.</p>
+      </div>
+    </div>
+  </section>
+)}

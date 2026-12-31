@@ -197,6 +197,28 @@ const blogPostingJsonLd = buildBlogPostingJsonLd({
             />
           )}
 
+          {slug === 'bespoke-metalwork-cost' && (
+            <aside class="mt-9 border border-[#cad4e4] p-5 sm:p-8 text-[#485876] leading-7" aria-labelledby="sheet-example">
+              <h2 id="sheet-example" class="text-2xl font-semibold leading-tight text-[#10275c]">What does one sheet cover?</h2>
+              <p class="mt-3">On 30 December 2026, our listed price for one <a class="font-semibold underline text-primary" href="/shop/stainless-steel-sheet-brush-430-09-zMQC">0.9 mm brushed grade 430 sheet</a> was £50 including VAT.</p>
+              <figure class="my-5">
+                <div class="grid grid-cols-[2fr_1fr] sm:grid-cols-[3fr_2fr] items-center gap-4">
+                  <svg viewBox="0 0 280 160" role="img" aria-label="One rectangular sheet measuring 2500 by 1250 millimetres" class="w-full max-w-md">
+                    <rect x="38" y="28" width="232" height="116" fill="#eaf0f3" stroke="#10275c" />
+                    <g text-anchor="middle" font-size="15" fill="#10275c">
+                      <text x="154" y="19">2500 mm</text>
+                      <text transform="translate(27 86) rotate(-90)">1250 mm</text>
+                      <text x="154" y="92" font-size="20" font-weight="600">3.125 m²</text>
+                    </g>
+                  </svg>
+                  <p class="text-sm leading-6"><strong class="block text-xl text-primary">£16 per m²</strong>£50 ÷ 3.125 m²</p>
+                </div>
+                <figcaption class="text-sm leading-6">The calculation uses the full area of the sheet before cutting.</figcaption>
+              </figure>
+              <p>If a panel needs just over half a sheet, two identical panels cannot both fit on one sheet. Ask the fabricator to show the cuts on a sketch and explain how they charge for offcuts. Cutting, folding, welded edges, delivery and fitting are separate from this material example.</p>
+            </aside>
+          )}
+
           <ContentVideos videos={post.videos} className="mt-10" />
 
           {post?.tags?.length && (

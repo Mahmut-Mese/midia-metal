@@ -26,6 +26,7 @@ import { hasProductEditorial, hasProductSections, insertProductSpecifications } 
 import "@/product-editorial.css";
 import { useStore } from "@nanostores/react";
 import { addToCart } from "@/stores/cart";
+import { trackBasket } from "@/lib/siteMeasurement";
 import withErrorBoundary from "@/lib/withErrorBoundary";
 import { $wishlist, addToWishlist, removeFromWishlist } from "@/stores/wishlist";
 import { $customer, logoutCustomer } from "@/stores/auth";
@@ -619,6 +620,7 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, imageSets = {
     };
 
     if (!addToCart(cartProduct, qty)) return;
+    trackBasket(product.id, qty);
 
     if (mode === "buy_now") {
       toast.success("Added to basket. Proceeding to checkout.");

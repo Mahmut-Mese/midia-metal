@@ -1,25 +1,41 @@
 import { useState, useEffect } from "react";
 
-import { captureShopping, chooseConsent, needsConsent } from "@/lib/shoppingAttribution";
+import { captureShopping, chooseConsent, needsConsent, shoppingAccepted } from "@/lib/shoppingAttribution";
+import { analyticsAccepted, analyticsAvailable, attachMeasurement, chooseAnalytics } from "@/lib/siteMeasurement";
 
 export default function CookieBannerIsland() {
   const [visible, setVisible] = useState(false);
+  const [shopping, setShopping] = useState(false);
+  const [analytics, setAnalytics] = useState(false);
 
   useEffect(() => {
-    const open = () => setVisible(true);
+    const detach = attachMeasurement();
+    const open = () => {
+      clearTimeout(timer);
+      setShopping(shoppingAccepted());
+      setAnalytics(analyticsAccepted());
+      setVisible(true);
+    };
     captureShopping();
     const timer = needsConsent() ? setTimeout(open, 1500) : undefined;
     document.addEventListener("astro:page-load", captureShopping);
     window.addEventListener("cookie-settings", open);
     return () => {
       clearTimeout(timer);
+      detach?.();
       document.removeEventListener("astro:page-load", captureShopping);
       window.removeEventListener("cookie-settings", open);
     };
   }, []);
 
-  const accept = () => { chooseConsent(true); setVisible(false); };
-  const decline = () => { chooseConsent(false); setVisible(false); };
+  const available = analyticsAvailable();
+  const save = (allowShopping: boolean, allowAnalytics: boolean) => {
+    chooseConsent(allowShopping);
+    chooseAnalytics(allowAnalytics);
+    setVisible(false);
+  };
+  const accept = () => save(true, true);
+  const decline = () => save(false, false);
 
   if (!visible) return null;
 
@@ -43,9 +59,27 @@ export default function CookieBannerIsland() {
               </a>
               .
             </p>
+            {available && (
+              <div className="text-xs mt-2 space-y-2">
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" checked={shopping} onChange={e => setShopping(e.target.checked)} />
+                  Google Shopping sales attribution
+                </label>
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" checked={analytics} onChange={e => setAnalytics(e.target.checked)} />
+                  Allow Google Analytics to measure public page visits, phone link clicks,
+                  quote and contact form activity, product selections and basket additions.
+                </label>
+              </div>
+            )}
           </div>
         </div>
-        <div className="flex items-center gap-3 flex-shrink-0">
+        <div className={available ? "flex flex-wrap items-center gap-3 md:max-w-xs" : "flex items-center gap-3 flex-shrink-0"}>
+          {available && (
+            <button onClick={() => save(shopping, analytics)} className="text-xs border border-white rounded px-3 py-2">
+              Save preferences
+            </button>
+          )}
           <button
             onClick={decline}
             className="text-xs text-[#c1d4ed] hover:text-white transition-colors px-3 py-2"

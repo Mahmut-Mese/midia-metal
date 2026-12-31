@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { apiFetch } from '@/lib/api';
+import { trackLead } from '@/lib/siteMeasurement';
 import { loginCustomer, logoutCustomer, $customer, type Customer } from '@/stores/auth';
 import { toast } from 'sonner';
 import ContactForm from './ContactForm';
@@ -8,6 +9,7 @@ import QuoteForm from './QuoteForm';
 import LoginIsland from './LoginIsland';
 
 vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), apiFetch: vi.fn() }));
+vi.mock('@/lib/siteMeasurement', () => ({ trackLead: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 beforeEach(() => { vi.resetAllMocks(); logoutCustomer(); vi.stubGlobal('location', { href: '/contact', search: '' }); });
 afterEach(() => { cleanup(); logoutCustomer(); vi.unstubAllGlobals(); });
@@ -26,10 +28,12 @@ it('requires contact privacy consent, preserves a failed enquiry and permits a s
   fireEvent.click(screen.getByRole('checkbox'));
   fireEvent.click(screen.getByRole('button', { name: 'Send Enquiry' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('could not be sent');
+  expect(trackLead).not.toHaveBeenCalled();
   expect(screen.getByLabelText('Enter your message.')).toHaveValue('Please advise about a ventilation unit.');
   expect(screen.getByRole('checkbox')).toBeChecked();
   fireEvent.click(screen.getByRole('button', { name: 'Send Enquiry' }));
   expect(await screen.findByRole('status')).toHaveTextContent('has been received');
+  expect(vi.mocked(trackLead).mock.calls).toEqual([['contact']]);
   expect(screen.getByLabelText('Full Name')).toHaveValue('');
   expect(screen.getByRole('checkbox')).not.toBeChecked();
 });
@@ -75,10 +79,12 @@ it('filters unsupported quote attachments and preserves valid files across a fai
   expect(screen.queryByText('script.exe')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Send Quotation Request' }));
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Temporary failure'));
+  expect(trackLead).not.toHaveBeenCalled();
   expect(screen.getByLabelText('Your Requirements *')).toHaveValue('Please quote for a canopy.');
   expect(screen.getByText('drawing.pdf')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Send Quotation Request' }));
   expect(await screen.findByText('Quotation request received.')).toBeInTheDocument();
+  expect(vi.mocked(trackLead).mock.calls).toEqual([['quote', false]]);
   const body = vi.mocked(apiFetch).mock.calls[1][1]?.body as FormData;
   expect(body.get('name')).toBe('Test Quote');
   expect(body.getAll('files[]')).toEqual([valid]);

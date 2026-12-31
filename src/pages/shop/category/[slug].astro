@@ -7,6 +7,7 @@ export const prerender = false;
  * This ensures new products appear immediately after being added in admin.
  */
 import { fetchPublicRecord, fetchPublicPage, PublicApiError, temporarilyUnavailable } from '@/lib/public-api';
+import CategoryBuyingGuide from '@/components/CategoryBuyingGuide.astro';
 import RelatedPages from '@/components/RelatedPages.astro';
 import { guidanceFor } from '@/lib/page-guidance';
 import BaseLayout from '@/layouts/BaseLayout.astro';
@@ -14,6 +15,7 @@ import { getApiBase } from '@/lib/api-base';
 import { getStandardizedDisplayPrice, getStandardizedDisplayTitle } from '@/lib/pricing';
 import { buildBreadcrumbJsonLd, buildItemListJsonLd } from '@/lib/seo';
 import { normalizeMediaUrl } from '@/lib/media';
+import { catalogueSrcSets } from '@/lib/catalogue-images';
 import AdaptiveProductImage from '@/components/AdaptiveProductImage.astro';
 import { PRODUCT_IMAGE_BACKGROUND } from '@/lib/product-image';
 import type { ProductCategory } from '@/types/product';
@@ -49,6 +51,11 @@ const pageTitle = category?.name || 'Category';
 const pageDescription = guide?.description || category.search_description || `Browse ${pageTitle} products from Midia Metal.`;
 const categoryImage = normalizeMediaUrl(category?.image, '/logo.png');
 
+const [cardSets, coverSets] = await Promise.all([
+  catalogueSrcSets(products.map((product: { image?: unknown }) => product.image), 'card'),
+  catalogueSrcSets([categoryImage], 'cover'),
+]);
+
 // CollectionPage + ItemList JSON-LD
 const categoryUrl = `${siteUrl}${categoryPageUrl(page)}`;
 const itemListJsonLd = products.length > 0
@@ -58,7 +65,7 @@ const itemListJsonLd = products.length > 0
       url: categoryUrl,
       items: products.map((p: any) => ({
         url: `${siteUrl}/shop/${p.slug || p.id}`,
-        name: p.name,
+        name: getStandardizedDisplayTitle(p),
       })),
     })
   : null;
@@ -93,6 +100,9 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
         <div class="min-w-0 bg-[#f4f5f7]">
           <img
             src={categoryImage}
+            srcset={coverSets[categoryImage]}
+            sizes={coverSets[categoryImage] ? '(min-width: 1400px) 584px, (min-width: 1024px) calc(45vw - 47px), calc(100vw - 32px)' : undefined}
+            fetchpriority="high"
             alt={category.name}
             width="1200"
             height="400"
@@ -112,6 +122,8 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
       </div>
     </section>
 
+    {page === 1 && <CategoryBuyingGuide slug={slug} products={products} />}
+
     <!-- Products grid -->
     {(products.length > 0 || !guide?.text) && <section id="category-products" class="container mx-auto px-4 lg:px-8 pb-20 md:pb-24">
       <h2 class="font-sans text-[34px] md:text-[46px] leading-none font-semibold text-[#10275c] mb-8">Products</h2>
@@ -123,7 +135,9 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
               <div class="mb-4" style={{ backgroundColor: PRODUCT_IMAGE_BACKGROUND }}>
                 <AdaptiveProductImage
                   background={PRODUCT_IMAGE_BACKGROUND}
-                  src={normalizeMediaUrl(product.image)}
+                  src={product.image}
+                  srcset={cardSets[normalizeMediaUrl(product.image)]}
+                  sizes="auto, (min-width: 1400px) 424px, (min-width: 1024px) calc(33.333vw - 43px), (min-width: 640px) calc(50vw - 28px), calc(100vw - 32px)"
                   alt={product.image_alt || product.name}
                   class="w-full aspect-square"
                   imageClass="transition-transform duration-300 group-hover:scale-[1.02]"

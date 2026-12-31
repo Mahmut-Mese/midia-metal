@@ -41,6 +41,16 @@ describe('contact map links', () => {
     expect(getGoogleMapsEmbedUrl(url)).toBe(url);
   });
 
+  it.each([
+    '" width="600" height="450" style="border:0;"',
+    '%22%20width=%22600%22%20height=%22450%22',
+    '&quot; loading=&quot;lazy&quot;',
+  ])('drops legacy iframe attributes while preserving the map payload: %s', (suffix) => {
+    const map = 'https://www.google.com/maps/embed?pb=!1m18!2sMidia%20Metal!2sen';
+    expect(getGoogleMapsEmbedUrl(map + suffix)).toBe(map);
+    expect(getGoogleMapsEmbedUrl(map.replace('www.google.com', 'example.org') + suffix)).toBeNull();
+  });
+
   it('builds the fallback from the public address without adding URL parameters from its text', () => {
     const address = ' Unit 8A, Ilford & London #1 / İşyeri ';
     const url = new URL(getGoogleMapsSearchUrl(address)!);

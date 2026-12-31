@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Upload, X, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { trackLead } from "@/lib/siteMeasurement";
 import { useStore } from "@nanostores/react";
 import { $customer } from "@/stores/auth";
 
@@ -25,13 +26,22 @@ const QuoteForm = ({ example, exampleHeading, article }: QuoteFormProps) => {
     const [submitting, setSubmitting] = useState(false);
     const [done, setDone] = useState(false);
     const customer = useStore($customer);
+    const canopy = form.service === "Canopy Installation";
+    const guide = canopy
+        ? { href: "/blog/commercial-kitchen-canopies-ductwork", label: "Planning kitchen canopies and ductwork" }
+        : article;
 
     const update = (field: string, val: string) => setForm({ ...form, [field]: val });
 
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
         const productName = params.get("product")?.slice(0, 255);
-        if (!productName) return;
+        if (!productName) {
+            if (params.get("service") === "canopy-installation") {
+                setForm(prev => prev.service ? prev : { ...prev, service: "Canopy Installation" });
+            }
+            return;
+        }
         const productId = params.get("product_id")?.slice(0, 30);
         const options = params.get("options")?.slice(0, 1500);
         const description = [
@@ -86,6 +96,7 @@ const QuoteForm = ({ example, exampleHeading, article }: QuoteFormProps) => {
                 body: fd,
             });
 
+            trackLead("quote", canopy);
             setDone(true);
             setFiles([]);
             toast.success("Your quotation request has been received.");
@@ -107,7 +118,7 @@ const QuoteForm = ({ example, exampleHeading, article }: QuoteFormProps) => {
                     <p className="text-[#6e7a92]">Thank you, <strong>{form.name}</strong>. Our team will review your requirements and respond to <strong>{form.email}</strong>.</p>
                 </div>
             ) : (
-                <form onSubmit={handleSubmit} className="bg-white border border-[#cad4e4] p-8 space-y-6">
+                <form data-lead="quote" onSubmit={handleSubmit} className="bg-white border border-[#cad4e4] p-8 space-y-6">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                         <div>
                             <label htmlFor="quote-name" className="block text-[13px] font-semibold text-primary mb-2">Full Name *</label>
@@ -136,16 +147,21 @@ const QuoteForm = ({ example, exampleHeading, article }: QuoteFormProps) => {
 
                     <div>
                         <label htmlFor="quote-description" className="block text-[13px] font-semibold text-primary mb-2">Your Requirements *</label>
-                        {example && (
+                        {canopy ? (
+                            <p className="mb-3 text-sm leading-6 text-[#485876]" id="canopy-brief">
+                                Tell us your site postcode, what you cook and whether you need a new or replacement canopy.
+                                If available, attach a photo of the cooking line or a plan showing the duct route.
+                            </p>
+                        ) : example && (
                             <details className="mb-3 text-sm text-[#485876]">
                                 <summary className="cursor-pointer font-semibold text-primary">{exampleHeading}</summary>
                                 <p className="pt-2 leading-6">{example}</p>
                             </details>
                         )}
-                        <textarea id="quote-description" required value={form.description} onChange={e => update("description", e.target.value)}
+                        <textarea id="quote-description" aria-describedby={canopy ? "canopy-brief" : undefined} required value={form.description} onChange={e => update("description", e.target.value)}
                             rows={6} className="w-full border border-[#cad4e4] bg-[#eaf0f3] px-4 py-3 text-sm outline-none focus:border-orange resize-none"
                             placeholder="Specify the products or services required, quantities, dimensions and preferred finish. For installation work, include the site location and relevant kitchen layout details." />
-                        {article && <a className="inline-block mt-2 text-sm text-primary underline underline-offset-4" href={article.href}>{article.label}</a>}
+                        {guide && <a className="inline-block mt-2 text-sm text-primary underline underline-offset-4" href={guide.href}>{guide.label}</a>}
                     </div>
 
                     <div>

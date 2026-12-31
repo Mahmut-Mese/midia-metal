@@ -64,6 +64,9 @@ const hasStructuredDescription = typeof project.description_html === 'string' &&
     name: project.title, description: truncateText(stripHtml(project.description || ""), 300),
     ...(project.image ? { image: new URL(project.image, siteUrl).href } : {}),
     creator: { "@id": new URL("/#organization", siteUrl).href },
+    ...(slug === 'cooking-line-canopy-installation' ? {
+      about: { "@type": "Service", "@id": new URL("/services/canopy-installation#service", siteUrl).href, name: "Canopy installation" },
+    } : {}),
   }, buildBreadcrumbJsonLd([
     { name: 'Home', url: `${siteUrl}/` },
     { name: 'Portfolio', url: `${siteUrl}/portfolio` },
@@ -141,10 +144,10 @@ const hasStructuredDescription = typeof project.description_html === 'string' &&
               )}
 
               <a
-                href="/contact"
+                href={slug === 'cooking-line-canopy-installation' ? '/get-a-quote?service=canopy-installation&from=project' : '/contact'}
                 class="mt-10 inline-flex items-center justify-center h-12 px-8 w-full bg-orange text-white text-[14px] font-semibold hover:bg-orange-hover transition-colors"
               >
-                Start Your Project Brief
+                {slug === 'cooking-line-canopy-installation' ? 'Request a canopy quote' : 'Start Your Project Brief'}
               </a>
             </aside>
           </div>

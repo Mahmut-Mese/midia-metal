@@ -6,6 +6,7 @@ import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import ImageUpload from "@/components/admin/ImageUpload";
 import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
 import type { SiteSetting, HeroSlide, SettingsSection } from "@/types/settings";
+import { getGoogleMapsEmbedUrl } from "@/lib/contact-map";
 import { GENERAL_SECTIONS, GENERAL_LABELS, LEGACY_GENERAL_KEYS, changedSettings, generalSettingGroup } from '@/lib/general-settings';
 
 type SettingRecord = SiteSetting;
@@ -368,6 +369,15 @@ export default function AdminSettings({ slidesOnly = false }: { slidesOnly?: boo
     const handleSaveSettings = async (e: React.FormEvent) => {
         e.preventDefault();
         const updates = changedSettings(filteredSettings, savedValues.current);
+        if (updates.contact_map_url?.trim()) {
+            const map = getGoogleMapsEmbedUrl(updates.contact_map_url);
+            if (!map) {
+                toast.error("Paste the HTTPS address from the Google Maps embed code’s src field, or leave it blank.");
+                return;
+            }
+            updates.contact_map_url = map;
+            updateSetting("contact_map_url", map);
+        }
         if (!Object.keys(updates).length) {
             toast.info("No changes to save");
             return;
@@ -462,6 +472,9 @@ export default function AdminSettings({ slidesOnly = false }: { slidesOnly?: boo
                     || setting.key.replace(/_/g, " ").replace(activeTab, "").trim()
                     || setting.key}
             </label>
+            {setting.key === "contact_map_url" && (
+                <p className="text-sm text-gray-600">In Google Maps, choose Share and then Embed a map. Copy only the URL inside the src quotes. Leave blank to use the factory address instead.</p>
+            )}
             {setting.key === "home_welding_service_slug" && services.length > 0 ? (
                 <select id={`setting-${setting.key}`} value={resolveServiceSlug(setting.value || "", services)}
                     onChange={(event) => updateSetting(setting.key, event.target.value)}

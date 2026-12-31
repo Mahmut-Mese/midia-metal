@@ -3,6 +3,8 @@ import { normalizeMediaUrl } from '@/lib/media';
 
 interface Props {
   src: unknown;
+  srcset?: string;
+  sizes?: string;
   alt: string;
   class?: string;
   imageClass?: string;
@@ -15,6 +17,8 @@ interface Props {
 
 const {
   src,
+  srcset,
+  sizes,
   alt,
   class: wrapperClass = '',
   imageClass = '',
@@ -31,6 +35,8 @@ const objectFitClass = fit === 'cover' ? 'object-cover' : 'object-contain';
 <div class={`adaptive-product-image relative isolate overflow-hidden ${wrapperClass}`} style={{ backgroundColor: background ?? '#f3f5f7' }} data-adaptive-product-frame>
   {!background && <img
     src={imageSrc}
+    srcset={srcset}
+    sizes={srcset ? sizes : undefined}
     alt=""
     aria-hidden="true"
     loading={loading}
@@ -38,6 +44,8 @@ const objectFitClass = fit === 'cover' ? 'object-cover' : 'object-contain';
   />}
   <img
     src={imageSrc}
+    srcset={srcset}
+    sizes={srcset ? sizes : undefined}
     alt={alt}
     width={width}
     height={height}

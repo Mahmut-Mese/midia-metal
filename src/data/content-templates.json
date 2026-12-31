@@ -307,12 +307,12 @@
           {
             "id": "cookies-page-content-3",
             "title": "3. Managing Cookies",
-            "html": "<h2>3. Managing Cookies</h2><p>Most browsers allow control of cookies through browser settings. You can also review and change your cookie preferences on our site where available.</p>"
+            "html": "<h2>3. Managing Cookies</h2><p>Select Cookie settings in the footer to review or change your choice at any time. You can also manage stored cookies in your browser.</p>"
           },
           {
             "id": "cookies-page-content-4",
             "title": "4. Consent",
-            "html": "<h2>4. Consent</h2><p>By using our website, you consent to our use of cookies as described in this policy.</p>"
+            "html": "<h2>4. Consent</h2><p>You can accept or decline optional measurement. We remember your choice in this browser. If you accept Google Shopping measurement, we can remember a Shopping visit in this tab and share the ad click ID, order reference, time and purchase value with Google Ads. Declining removes the saved Shopping visit from this tab. Your basket still works.</p>"
           },
           {
             "id": "cookies-page-content-5",

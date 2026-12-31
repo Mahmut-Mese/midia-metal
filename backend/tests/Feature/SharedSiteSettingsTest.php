@@ -108,6 +108,23 @@ class SharedSiteSettingsTest extends TestCase
         $this->assertDatabaseHas('site_settings', ['key' => 'contact_email', 'value' => 'valid@example.com']);
     }
 
+    public function test_map_setting_accepts_only_google_embed_urls_or_an_empty_value(): void
+    {
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $this->setting('contact_map_url', '');
+        $embed = 'https://www.google.com/maps/embed?pb=!1m18!2sMidia%20Metal';
+        $save = fn ($value) => $this->putJson('/api/admin/settings', ['settings' => ['contact_map_url' => $value]]);
+        foreach (['https://maps.google.co.uk/maps?q=London&output=embed', 'https://www.google.com/maps/embed/v1/place?key=sample&q=London', $embed] as $valid) {
+            $save($valid)->assertOk();
+        }
+        foreach ([$embed.'" width="600"', $embed.'%22%20width=%22600', 'https://www.google.com/maps/embed?pb=...', 'https://www.google.com/maps?q=London', 'https://google.com.example.org/maps/embed?pb=!1'] as $invalid) {
+            $save($invalid)->assertUnprocessable()->assertJsonValidationErrors('settings.contact_map_url');
+        }
+        $this->assertDatabaseHas('site_settings', ['key' => 'contact_map_url', 'value' => $embed]);
+        $save('')->assertOk();
+        $this->assertDatabaseHas('site_settings', ['key' => 'contact_map_url', 'value' => '']);
+    }
+
     public function test_optional_logo_can_be_cleared_without_losing_other_settings(): void
     {
         $this->actingAs(AdminUser::factory()->create(), 'sanctum');

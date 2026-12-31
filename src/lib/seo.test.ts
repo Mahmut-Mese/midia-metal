@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildBlogPostingJsonLd,
+  buildItemListJsonLd,
   buildBusinessJsonLdFromSettings,
   buildProductJsonLd,
   buildServiceJsonLd,
@@ -21,7 +22,22 @@ describe("plain text for structured data", () => {
   });
 });
 
+it("describes only the items shown on the current page, in display order", () => {
+  const items = [{ url, name: "Sheet" }, { url: url + "-2", name: "Filter" }];
+  const list = buildItemListJsonLd({ items }).mainEntity;
+  expect(list.numberOfItems).toBe(2);
+  expect(list.itemListElement).toMatchObject(items.map((item, i) => ({ ...item, position: i + 1 })));
+});
+
 describe("local business entity", () => {
+  it("uses a saved public Google listing for hasMap and otherwise falls back to the address", () => {
+    const listing = "https://www.google.com/maps?cid=123456";
+    const settings = { business_profile_urls: "https://example.org/page\n" + listing, contact_address: "Ilford" };
+    expect(buildBusinessJsonLdFromSettings(settings, site).hasMap).toBe(listing);
+    expect(buildBusinessJsonLdFromSettings({ ...settings, business_profile_urls: listing + "&key=secret" }, site).hasMap)
+      .toMatch(/maps\/search/);
+  });
+
   it("splits a one-line UK address into a PostalAddress", () => {
     expect(parseUkPostalAddress("Unit 8A Cromwell Centre, Hainaut Business Park, ILFORD, IG6 3UG")).toEqual({
       "@type": "PostalAddress",

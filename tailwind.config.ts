@@ -9,7 +9,7 @@ export default {
     // All React islands (public + admin)
     "./src/islands/**/*.{ts,tsx}",
     // All components (public + admin ui/)
-    "./src/components/**/*.{ts,tsx}",
+    "./src/components/**/*.{astro,ts,tsx}",
     // Admin page components
     "./src/pages-react/**/*.{ts,tsx}",
     // Shared utilities

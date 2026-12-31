@@ -15,7 +15,10 @@ export function getGoogleMapsEmbedUrl(value: string | undefined): string | null 
   if (!value?.trim()) return null;
 
   try {
-    const url = new URL(value.trim());
+    // Older map settings can include the rest of a copied iframe after the src.
+    const source = value.trim().split(/(?:"|%22|&quot;)(?:\s|%20)+(?:width|height|style|loading|allowfullscreen|referrerpolicy)=/i, 1)[0];
+    if (/[<>"]/.test(source)) return null;
+    const url = new URL(source);
     if (url.protocol !== 'https:' || !GOOGLE_MAP_HOSTS.has(url.hostname)
       || url.username || url.password || url.port) return null;
 

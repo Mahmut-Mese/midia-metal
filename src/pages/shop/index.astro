@@ -15,6 +15,7 @@ import { buildBreadcrumbJsonLd, buildItemListJsonLd } from '@/lib/seo';
 import { getStandardizedDisplayPrice, getStandardizedDisplayTitle, shouldShowOldPrice } from '@/lib/pricing';
 import { getAvailableStock } from '@/lib/stock';
 import { normalizeMediaUrl } from '@/lib/media';
+import { catalogueSrcSets } from '@/lib/catalogue-images';
 import AdaptiveProductImage from '@/components/AdaptiveProductImage.astro';
 import { PRODUCT_IMAGE_BACKGROUND } from '@/lib/product-image';
 import { resolveShopPriceFilter, matchesShopPrice } from '@/lib/shop-price-filter';
@@ -128,6 +129,7 @@ const pagePath = (page: number) => {
 };
 if (pageNumber > pageCount) return Astro.redirect(pagePath(pageCount));
 filteredProducts = filteredProducts.slice((pageNumber - 1) * pageSize, pageNumber * pageSize);
+const cardSets = await catalogueSrcSets(filteredProducts.map(product => product.image), 'card');
 const canonicalPath = pageNumber > 1 && !hasActiveSidebarFilters && !searchParam ? `/shop?page=${pageNumber}` : '/shop';
 const shopUrl = `${siteUrl}${canonicalPath}`;
 const itemListJsonLd = filteredProducts.length > 0
@@ -137,7 +139,7 @@ const itemListJsonLd = filteredProducts.length > 0
       url: shopUrl,
       items: filteredProducts.map((p: any) => ({
         url: `${siteUrl}/shop/${p.slug || p.id}`,
-        name: p.name,
+        name: getStandardizedDisplayTitle(p),
       })),
     })
   : null;
@@ -206,7 +208,9 @@ const initialVisibleProducts = Math.min(INITIAL_VISIBLE_COUNT, filteredProducts.
                   <div class="mb-4" style={{ backgroundColor: PRODUCT_IMAGE_BACKGROUND }}>
                     <AdaptiveProductImage
                       background={PRODUCT_IMAGE_BACKGROUND}
-                      src={normalizeMediaUrl(product.image)}
+                      src={product.image}
+                      srcset={cardSets[normalizeMediaUrl(product.image)]}
+                      sizes="auto, (min-width: 1400px) 288px, (min-width: 1280px) calc(33.333vw - 179px), (min-width: 1024px) calc(33.333vw - 169px), (min-width: 640px) calc(50vw - 28px), calc(100vw - 32px)"
                       alt={product.image_alt || product.name}
                       class="w-full aspect-square"
                       imageClass="transition-transform duration-300 group-hover:scale-[1.02]"

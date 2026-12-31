@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { trackLead } from "@/lib/siteMeasurement";
 
 const defaultContactFormCopy = {
   nameLabel: "Full Name",
@@ -41,6 +42,7 @@ export default function ContactForm({ messagePlaceholder = "Enter your message."
     setIsSubmitting(true);
     try {
       await apiFetch("/v1/contact", { method: "POST", body: JSON.stringify(formData) });
+      trackLead("contact");
       toast.success(text.successMessage);
       setSubmissionSuccess(true);
       setFormData({ name: "", email: "", phone: "", subject: "", message: "" });
@@ -55,7 +57,7 @@ export default function ContactForm({ messagePlaceholder = "Enter your message."
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-8">
+    <form data-lead="contact" onSubmit={handleSubmit} className="space-y-8">
       {submissionSuccess && (
         <p role="status" className="rounded-md border border-green-200 bg-green-50 px-4 py-3 text-sm font-medium text-green-800">
           {text.successMessage}

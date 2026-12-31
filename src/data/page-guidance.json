@@ -1,4 +1,52 @@
 {
+  "/shop/barbeque-mangal-grill-mFkd": {
+    "subheading": "Planning a commercial grill station",
+    "links": [
+      {
+        "label": "Plan ventilation for the cooking line",
+        "href": "/services/ventilation-systems"
+      }
+    ]
+  },
+  "/shop/extraction-canopie-STCK": {
+    "subheading": "From canopy design to installation",
+    "links": [
+      {
+        "label": "Plan the canopy and duct route",
+        "href": "/blog/commercial-kitchen-canopies-ductwork"
+      },
+      {
+        "label": "Explore canopy installation in London",
+        "href": "/services/canopy-installation"
+      }
+    ]
+  },
+  "/shop/stainless-steel-sheet-brush-430-09-zMQC": {
+    "subheading": "Using sheet for kitchen wall cladding",
+    "links": [
+      {
+        "label": "Explore fitted stainless steel wall cladding",
+        "href": "/services/wall-cladding"
+      },
+      {
+        "label": "See how panels fit around a serving hatch",
+        "href": "/portfolio/kitchen-canopy-and-wall-cladding"
+      }
+    ]
+  },
+  "/shop/stainless-steel-sink-rimless-single-bowl-600x450mm-x-h300mm-vl45": {
+    "subheading": "Choosing a bowl for a custom worktop",
+    "links": [
+      {
+        "label": "Compare the deeper 600 × 500 × 350 mm bowl",
+        "href": "/shop/stainless-steel-sink-rimless-single-bowl-600x500mm-x-h350-mm-YA43"
+      },
+      {
+        "label": "Discuss a made-to-measure worktop",
+        "href": "/services/custom-fabrication"
+      }
+    ]
+  },
   "/shop/category/rimless-single-bowl-stainless-steel-sink": {
     "title": "Rimless stainless steel sink bowls for weld-in worktops | Midia Metal",
     "subheading": "Choosing a 600 mm bowl",
@@ -44,7 +92,7 @@
     ]
   },
   "/shop/category/stainless-steel-sheet-430-grade": {
-    "title": "Grade 430 stainless steel sheets, brushed and circle-polished | Midia Metal",
+    "title": "Grade 430 stainless steel sheets | Midia Metal",
     "subheading": "Same sheet size, different gauge",
     "text": "The 0.8 mm and 0.9 mm brushed sheets share a 2,500 × 1,250 mm panel size. Choose the thickness specified for your panel and check the grain direction across adjoining panels. For a circle-polished finish, compare the pattern with the existing wall before ordering.",
     "links": [
@@ -52,7 +100,8 @@
         "label": "0.9 mm brushed grade 430 stainless steel sheet",
         "href": "/shop/stainless-steel-sheet-brush-430-09-zMQC"
       }
-    ]
+    ],
+    "description": "Compare brushed 430 stainless steel sheets by thickness and price per square metre. See 2500 × 1250 mm panels and circle-polished finishes."
   },
   "/shop/category/wall-cladding": {
     "title": "Stainless steel wall cladding trims and divider bars | Midia Metal",
@@ -244,7 +293,7 @@
     ]
   },
   "/services/canopy-installation": {
-    "title": "Commercial kitchen extraction canopy installation in London | Midia Metal",
+    "title": "Commercial kitchen canopy installation in London | Midia Metal",
     "description": "Midia Metal supplies and fits stainless steel extraction canopies for London commercial kitchens. See a cooking-line installation and prepare a measured brief.",
     "subheading": "Canopy replacement or a full extraction system?",
     "text": "For a replacement canopy, photograph the existing unit, the appliance line below and the point where the duct connects. For a new cooking line or change of use, include the appliance schedule and the proposed route to the exterior so the ventilation system can be reviewed as a whole.",
@@ -297,7 +346,9 @@
         "label": "Commercial kitchen extraction canopy installation",
         "href": "/services/canopy-installation"
       }
-    ]
+    ],
+    "subheading": "Where the cooking line meets the oven",
+    "text": "The preparation counter faces the cooking line across a narrow aisle. In the first photo, follow the canopy along the appliances towards the arched oven opening. The side view shows how the filter bank slopes above the equipment.\n\nFor a similar layout, send a photo from each end of the aisle. Mark the cooking line length, the gap to the opposite counter and the position of the oven opening. These measurements help us plan the canopy around the equipment."
   },
   "/portfolio/central-kitchen-pass-and-preparation-island": {
     "title": "Commercial kitchen preparation island and illuminated service pass | Midia Metal",
@@ -399,6 +450,14 @@
     "subheading": "Compare like-for-like worktops",
     "text": "Two tops of the same length can involve different work. A plain flat top may need only a finished front edge. A sink top can add a bowl opening, a welded joint, a rear upstand and a cut-out for a tap. List each detail and ask whether delivery and fitting are included in each quotation.",
     "links": [
+      {
+        "label": "How bespoke metal fabrication works",
+        "href": "/blog/bespoke-metal-fabrication"
+      },
+      {
+        "label": "Compare current grade 430 sheet prices",
+        "href": "/shop/category/stainless-steel-sheet-430-grade"
+      },
       {
         "label": "Prepare a brief for a fabrication quotation",
         "href": "/blog/custom-metalwork-quote"

@@ -10,6 +10,7 @@ export const prerender = false;
  */
 import { catalogueSrcSets } from '@/lib/catalogue-images';
 import BaseLayout from '@/layouts/BaseLayout.astro';
+import RelatedPages from '@/components/RelatedPages.astro';
 import ProductDetailIsland from '@/islands/ProductDetailIsland';
 import { publicProductDescription } from '@/lib/public-html';
 import { getApiBase } from '@/lib/api-base';
@@ -125,5 +126,6 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
       imageSets={imageSets}
       client:load
     />}
+    {product && <RelatedPages path={productPath} />}
   </div>
 </BaseLayout>
