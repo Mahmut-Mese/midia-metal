@@ -205,7 +205,7 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
             </p>}
             {!creating && !blocked && onPrepare && item.preparation && <ChannelPreparation key={item.item_id}
                 item={item} edit={details.edit} suggestions={details.suggestions} update={prepare} prices={prices} tracking={Boolean(product.track_stock)}
-                google={selected.some(googleLabel)}
+                productName={product.name ?? ""} google={selected.some(googleLabel)}
                 stock={variant ?? (product.variants?.length ? {} : { ...product, stock: product.stock_quantity })} />}
             {!creating && selected.length > 0 &&
                 <details className="rounded-md border border-gray-200 bg-white px-3 py-2 text-xs leading-5 text-gray-700">

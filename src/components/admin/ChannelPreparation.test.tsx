@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { apiFetch } from "@/lib/api";
 import { estimateProfit, preparationChanges } from "@/lib/channelPreparation";
@@ -37,10 +38,14 @@ async function open(tracking = true, linked = false, override = {}) {
     } }] : product.channel_items;
     fetchMock.mockReset().mockImplementation(async (url, options) => {
         if (url === "/v1/settings" || url === "/admin/product-category-list") return [];
+        if (url === "/admin/sales-channels/ebay-uk/categories") return { stale: false, categories: [
+            { name: "Industrial", children: [{ id: "12345", name: "Industrial Fans" }] },
+            { id: "45678", name: "Household Fans" },
+        ] };
         if (options?.method === "PUT") return product;
         return { data: [{ ...product, track_stock: tracking, channel_items, ...override }] };
     });
-    render(<AdminProducts />);
+    render(<QueryClientProvider client={new QueryClient()}><AdminProducts /></QueryClientProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Edit Filters" }));
 }
 async function save() {
@@ -77,8 +82,11 @@ it("copies current specifications into an eBay draft while saving independent ed
     expect(screen.getByLabelText("Brand")).toHaveValue("Fan brand");
     change("New specification name", "eBay UK category ID");
     change("New specification value", "45678");
-    expect(screen.getByLabelText("eBay UK category")).toHaveValue("45678");
-    change("eBay UK category", "12345");
+    fireEvent.click(await screen.findByRole("button", { name: /eBay UK category Household Fans/ }));
+    change("Search eBay UK categories", "fan");
+    fireEvent.click(screen.getByRole("button", { name: /Industrial Fans/ }));
+    expect(screen.getByRole("button", { name: /eBay UK category Industrial Fans/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Use 45678 from specifications" })).toBeVisible();
     const saved = await save();
     expect(saved.specifications).toEqual({ Manufacturer: "Revised manufacturer", MPN: "ABC", "eBay UK category ID": "45678" });
     expect(saved.channel_changes).toEqual([{ item_id: "first", channel: "ebay-uk", selected: true, price_override_pence: null }]);

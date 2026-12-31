@@ -20,7 +20,7 @@ final class AdminJobAccess
     private const ADMIN_ACTIONS = [
         Admin\ProductController::class => [...self::EDIT, 'recommendCode', 'categories', 'duplicate'],
         Admin\ProductCategoryController::class => self::EDIT,
-        Admin\SalesChannelController::class => ['__invoke', 'checkConnection', 'listing'],
+        Admin\SalesChannelController::class => ['__invoke', 'checkConnection', 'listing', 'ebayCategories'],
         Admin\UploadController::class => ['upload', 'video'],
         Admin\OrderController::class => ['index', 'show', 'update', 'marketplaceCustomer', 'recordPalletwaysCancellation'],
         Admin\OrderShippingController::class => [

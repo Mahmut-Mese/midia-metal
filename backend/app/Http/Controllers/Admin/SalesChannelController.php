@@ -9,6 +9,7 @@ use App\Channels\ChannelConnections;
 use App\Channels\ChannelDrafts;
 use App\Channels\ChannelOrders;
 use App\Channels\ChannelPreparation;
+use App\Channels\EbayCategories;
 use App\Channels\EbayEnvironment;
 use App\Channels\GoogleAds;
 use App\Channels\GoogleMerchant;
@@ -26,6 +27,15 @@ use Throwable;
 class SalesChannelController extends Controller
 {
     public function __construct(private ChannelConnections $connections) {}
+
+    public function ebayCategories(EbayCategories $categories)
+    {
+        try {
+            return response()->json($categories->catalogue());
+        } catch (Throwable) {
+            abort(503, 'eBay UK categories are temporarily unavailable.');
+        }
+    }
 
     public function amazonSandbox(Request $request, AmazonSandbox $sandbox)
     {

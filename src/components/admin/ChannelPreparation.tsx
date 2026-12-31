@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { channelNames, money } from "@/lib/adminChannels";
+import EbayCategoryField from "./EbayCategoryField";
 import type { Suggestions } from "@/lib/channelDefaults";
 import {
     allocation, allocationTotal, reservedUnits, estimateProfit, inputValue, marketplaces,
@@ -9,6 +11,7 @@ type Count = string | number | null;
 export type Stock = { stock?: Count; safety_stock?: Count; held_stock?: number };
 type Props = {
     item: PreparedItem;
+    productName: string;
     edit: Edit;
     suggestions: Suggestions;
     update: (patch: Edit) => void;
@@ -22,7 +25,8 @@ const field = "mt-1 block w-full rounded-md border border-gray-300 bg-white px-2
 const summary = "cursor-pointer py-2 text-sm font-medium text-[#10275c]";
 const grid = "grid gap-3 sm:grid-cols-2";
 
-export default function ChannelPreparation({ item, edit, suggestions, update, stock, tracking, google, prices }: Props) {
+export default function ChannelPreparation({ item, productName, edit, suggestions, update, stock, tracking, google, prices }: Props) {
+    const [expanded, setExpanded] = useState(false);
     const value = (key: keyof Edit) => inputValue(item, edit, key);
     const selected = marketplaces.filter(market => prices[market] !== undefined);
     const amazonNew = selected.includes("amazon") && value("amazon_match") === "new";
@@ -81,8 +85,11 @@ export default function ChannelPreparation({ item, edit, suggestions, update, st
             });
         }
         return <div key={market} className="min-w-0 space-y-2">
-            {!removed && input(`${market}_category`, channelNames[channel] + " category", { maxLength: 255, optional: decision === "external" })}
-            {!removed && market === "ebay" && decision === "new" && <p>Enter the numeric eBay UK category ID.</p>}
+            {!removed && (market === "ebay"
+                ? <EbayCategoryField enabled={expanded} productName={productName} optional={decision === "external"}
+                    value={value("ebay_category")} suggestion={suggestions.ebay_category}
+                    onChange={ebay_category => update({ ebay_category })} />
+                : input("amazon_category", channelNames[channel] + " category", { maxLength: 255, optional: decision === "external" }))}
             <label className="block">
                 {channelNames[channel]} listing decision
                 <select className={field} value={decision === "link" ? "link:" + id : decision}
@@ -116,7 +123,7 @@ export default function ChannelPreparation({ item, edit, suggestions, update, st
     }
 
     return <div className="divide-y divide-gray-200 border-t border-gray-200 text-xs leading-5 text-gray-700">
-        <details className="pb-1">
+        <details className="pb-1" onToggle={event => setExpanded(event.currentTarget.open)}>
             <summary className={summary}>Marketplace details {listings.length > 0 && "and listing matches"}</summary>
             <div className={grid}>
                 {input("brand", "Brand", { optional: !active })}

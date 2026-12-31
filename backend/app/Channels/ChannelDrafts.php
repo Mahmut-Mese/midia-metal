@@ -200,8 +200,8 @@ class ChannelDrafts
                 $issues[] = 'Supply the GTIN to match an existing UK ASIN or create the product in Seller Central.';
             }
             if ($market === 'ebay') {
-                if (! ctype_digit((string) $profile['ebay_category'])) {
-                    $issues[] = 'Enter a numeric eBay UK category ID.';
+                if (filled($profile['ebay_category']) && ! ctype_digit((string) $profile['ebay_category'])) {
+                    $issues[] = 'Choose a valid eBay UK category.';
                 }
                 if (strlen((string) $profile['gtin']) === 14 || (! $profile['gtin'] && blank($profile['mpn']))) {
                     $issues[] = 'Use an EAN or UPC, or an exemption with a manufacturer part number.';
