@@ -1,6 +1,17 @@
 # Amazon sandbox in QA
 
-Sign in as a QA Super Admin and open [Sales Channels → Amazon UK](https://test.midiametal.com/admin/sales-channels?view=amazon-uk). Choose **Run sandbox test**. Opening the page only reads the most recent preview.
+## Editing products
+
+Open [QA Products](https://test.midiametal.com/admin/products) and choose a size and its sales channels. Read the warnings below the channel choices. Each selected size is checked separately.
+
+- **Save draft** leaves a published product and its stock untouched. New drafts stay hidden and get permanent size IDs. Reopen a new draft to fill in marketplace details and turn on **Active** when ready. Admins share one draft per product. A stale editor cannot overwrite someone else's draft or newer stock.
+- **Publish** saves an active product to the QA website and checks each selected destination. For example, a missing Amazon category skips that Amazon size without blocking the website or eligible sizes. Invalid product data or conflicting inventory must still be corrected before saving. Clearing **Active** on a published product changes the action to **Make inactive**, which hides it from the QA website.
+- Eligible Amazon sizes send a title, SKU, planned quantity and GBP price to the EU sandbox. An explicit marketplace price overrides the website price. The [static Listings Items response](https://github.com/amzn/selling-partner-api-models/blob/main/models/listings-items-api-model/listingsItems_2021-08-01.json#L1337-L1374) acknowledges a simulated submission. It cannot verify the submitted values or create a listing in Seller Central. Amazon stock is never reserved by this test.
+- [Sales Channels → Amazon UK](https://test.midiametal.com/admin/sales-channels?view=amazon-uk) shows the current revision's result and local blockers. After a failed simulation, verify the sandbox connection and use **Publish** again. There is no automatic retry. Only an eligible eBay sandbox selection can be approved for sync, which reserves its units. It still requires the existing verified account, stock, seller snapshot and sync checks. Google publication is disabled on QA.
+
+## Read-only samples
+
+Sign in as a QA Super Admin and open **Sales Channels → Amazon UK**. Choose **Refresh samples**. Opening the page only reads saved results.
 
 The button exchanges the sandbox refresh token with Login with Amazon. All three Selling Partner API calls use GET on `sandbox.sellingpartnerapi-eu.amazon.com`. Amazon supplies [static examples](https://developer-docs.amazon.com/sp-api/docs/sp-api-sandbox), including a US listing for the UK query. The example has 100 units at USD 100.00 and the UK order has one unit at GBP 34.99. This verifies the sandbox flow only. Live seller access and publishing remain separate.
 

@@ -13,6 +13,7 @@ use App\Channels\EbayCategories;
 use App\Channels\EbayEnvironment;
 use App\Channels\GoogleAds;
 use App\Channels\GoogleMerchant;
+use App\Channels\ProductPublication;
 use App\Channels\SellerCatalogue;
 use App\Http\Controllers\Controller;
 use App\Models\AdminUser;
@@ -62,6 +63,9 @@ class SalesChannelController extends Controller
     private function connection(string $view, bool $check = false): array
     {
         $connection = $check ? $this->connections->check($view) : $this->connections->status($view);
+        if ($view === 'amazon-uk' && AmazonSandbox::available()) {
+            $connection['environment'] = 'sandbox';
+        }
         if ($view === 'ebay-uk') {
             $environment = config('marketplaces.ebay_environment');
             $connection['environment'] = in_array($environment, ['sandbox', 'production'], true) ? $environment : null;
@@ -129,7 +133,9 @@ class SalesChannelController extends Controller
             ->where('l.channel', $view)->where('l.approved_account', ChannelApproval::account($view))
             ->whereNotNull('l.approved_at')->where('o.live', true)->pluck('l.item_id')->flip() : collect();
         $canApprove = ! $website && (! $marketplace || $snapshot) && ChannelApproval::enabled($view);
-        $rows = $page->getCollection()->map(function ($row) use ($products, $website, $marketplace, $view, $drafts, $pricing, $catalogue, $contexts, $statuses, $live, $snapshot, $canApprove) {
+        $receipts = $view === 'amazon-uk' && AmazonSandbox::available()
+            ? ProductPublication::receipts($page->pluck('item_id')->all()) : null;
+        $rows = $page->getCollection()->map(function ($row) use ($products, $website, $marketplace, $view, $drafts, $pricing, $catalogue, $contexts, $statuses, $live, $snapshot, $canApprove, $receipts) {
             $product = $products->get($row->product_id);
             $item = $product?->catalogItems->firstWhere('id', $row->item_id);
             $draft = $item?->channelDrafts->firstWhere('channel', $view);
@@ -194,6 +200,11 @@ class SalesChannelController extends Controller
                 'price_pence' => $marketplace ? ($draft->price_override_pence ?? $price) : $price, 'status' => $status,
                 'stock_units' => $units, 'planned' => $marketplace && $draft->planned_units !== null && ! $draft->approved_at,
                 'approved' => (bool) $draft?->approved_at,
+                ...($receipts === null ? [] : ['sandbox_status' => $issues ? 'blocked' : match ($receipts[$item->id] ?? null) {
+                    'sandbox_accepted' => 'accepted',
+                    'sandbox_failed' => 'failed',
+                    default => 'draft',
+                }]),
                 'issues' => $issues, 'checked_at' => $checked ? $draft->checked_at?->toIso8601String() : null,
             ];
         })->filter()->values();

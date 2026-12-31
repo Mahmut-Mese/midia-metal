@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { channelNames, destinations, money, type Destination } from "@/lib/adminChannels";
-import { allocation, hundredths, marketplaces, preparationChanges, type Edit, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
+import { allocation, hundredths, inputValue, marketplaces, preparationChanges, type Edit, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
 import { channelDefaults, type ProductFacts, type SizeFacts } from "@/lib/channelDefaults";
 import ChannelPreparation, { type Stock } from "./ChannelPreparation";
 import type { QuantityPriceTierDraft } from "./QuantityPricingEditor";
@@ -47,13 +47,13 @@ export function productPreparationChanges(product: ChannelProduct, changes: Chan
 const googleLabel = (channel: Destination) =>
     channel === "google-shopping" ? "Free listings" : channel === "google-ads" ? "Paid Shopping" : "";
 
-export function ProductDraftSummary({ product }: { product: ChannelProduct }) {
+export function ProductDraftSummary({ product, publication }: { product: ChannelProduct; publication?: boolean }) {
     const selected = destinations.filter(channel =>
         product.channel_items?.some(row => row.drafts.some(draft => draft.channel === channel)));
     if (!selected.length) return null;
 
     return <p className="mt-1 text-xs font-medium text-indigo-700">
-        Drafts · {selected.map(channel => channelNames[channel]).join(", ")}
+        {publication ? "Channels" : "Drafts"} · {selected.map(channel => channelNames[channel]).join(", ")}
     </p>;
 }
 
@@ -90,9 +90,68 @@ export function createdDraftSummary(product: ChannelProduct) {
 type Props = {
     product: ChannelProduct; focusItem?: string; changes: Changes; onChange: (changes: Changes) => void;
     preparationEdits?: PreparationEdits; onPrepare?: (edits: PreparationEdits) => void;
+    publication?: boolean; ebayReady?: boolean;
 };
 
-export default function ProductChannels({ product, focusItem, changes, onChange, preparationEdits = {}, onPrepare }: Props) {
+// Show the next action from the current form. The server checks every requirement again on Publish.
+function nextAction(product: ChannelProduct, item: Item | undefined, edit: Edit, channel: Destination) {
+    const market = channel === "amazon-uk" ? "amazon" : channel === "ebay-uk" ? "ebay" : null;
+    if (!item) return market ? "Save a draft and reopen it to choose a category and allocate stock." : "";
+    const value = (key: keyof Edit) => inputValue(item, edit, key).trim();
+    const decision = market && value(`${market}_match`);
+    if (decision === "external") return "This listing is managed outside Midia.";
+    if (market && !value(`${market}_category`)) return "Category missing. Choose one in Marketplace details.";
+    if (!product.track_stock) return "Enable Track Stock and enter a stock count.";
+    if (market && !allocation(item, edit, market)) return "Assign units in Stock allocation.";
+    if (market && (!decision || decision === "unreviewed")) return "Choose a listing decision in Marketplace details.";
+    if (market && decision === "new" && item.matches?.[`${market}-uk`]?.length) return "Review possible matches in Marketplace details.";
+    if (!value("brand")) return "Add a brand in Marketplace details.";
+    if (market && !value("manufacturer")) return "Add a manufacturer in Marketplace details.";
+    if (!value("gtin")) {
+        if (market === "amazon" && decision === "new") return "Enter a GTIN for a new Amazon listing.";
+        if (!value("gtin_exemption")) return "Enter a GTIN or an exemption in Marketplace details.";
+    }
+    return "";
+}
+
+function PublicationNotice({ product, changes, preparationEdits = {}, current, blocked, ebayReady }: Pick<Props, "product" | "changes" | "preparationEdits" | "ebayReady"> & {
+    current?: Item; blocked: string;
+}) {
+    const sizes = blocked ? [] : product.id ? product.channel_items ?? [] : [undefined];
+    const rows = sizes.map(item => {
+        const channels = selectedChannels(changes, item);
+        const edit = item && channelDefaults(product, item, channels, preparationEdits[item.item_id] ?? {}).edit;
+        return { item, channels, edit };
+    });
+    return <div id="product-channels-help" role="status" className="space-y-1 text-xs leading-5 text-gray-700">
+        <p>Save draft keeps your changes private. {product.active
+            ? "Publish shows this product on the QA website."
+            : "Turn on Active to publish to the QA website or submit to channels."}</p>
+        {destinations.map(channel => {
+            const selected = rows.filter(row => row.channels.includes(channel));
+            if (!selected.length) return null;
+            const problems = selected.map(({ item, edit }) => ({ item, reason: nextAction(product, item, edit, channel) }))
+                .filter(row => row.reason);
+            const first = problems.find(row => row.item === current) ?? problems[0];
+            if (!first && !product.active) return null;
+            const amazon = channel === "amazon-uk";
+            return <p key={channel} className={"rounded-md px-3 py-2 " + (first ? "bg-amber-100 text-amber-950" : "bg-blue-50 text-[#10275c]")}>
+                <strong>{channelNames[channel]}{amazon && " · Sandbox only"}</strong>{" "}
+                {first ? <>
+                    {sizes.length > 1 && first.item ? first.item.sku : "This product"}
+                    {amazon ? " won’t be submitted." : " needs review."} {first.reason}
+                    {problems.length > 1 && ` ${problems.length - 1} more ${problems.length === 2 ? "size needs" : "sizes need"} review.`}
+                </> : amazon ? "Publish sends only sizes that pass final checks. No public listing is created."
+                    : channel === "ebay-uk" ? "" : "Google publishing is off on QA."}
+                {channel === "ebay-uk" && (ebayReady
+                    ? " Publish reserves stock for eligible sizes and approves them for eBay sandbox sync."
+                    : " eBay sandbox publishing is unavailable. Check Sales Channels.")}
+            </p>;
+        })}
+    </div>;
+}
+
+export default function ProductChannels({ product, focusItem, changes, onChange, preparationEdits = {}, onPrepare, publication = false, ebayReady }: Props) {
     const creating = !product.id;
     const items = creating ? [] : product.channel_items ?? [];
     const [selection, setSelection] = useState(focusItem);
@@ -113,7 +172,7 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
     const count = items.reduce((n, row) => n + selectedChannels(changes, row).length, 0);
     const website = creating ? "Unsaved" : !product.active ? "Inactive" : product.price_on_request ? "Enquiry" : "Active";
     const blocked = product.price_on_request
-        ? "Set a fixed price to choose channels. Enquiry products stay on the website."
+        ? publication ? "Set a fixed price to choose channels." : "Set a fixed price to choose channels. Enquiry products stay on the website."
         : !creating && (product.inventory_review || !item) ? "Review the options and save each sellable size before choosing channels." : "";
     const tier = product.quantity_price_tiers?.find(tier => Number(tier.min_quantity) === 1);
     const variant = creating ? product.variants?.[0] : product.variants?.find(row => row.item_id === item?.item_id);
@@ -140,10 +199,11 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
                 <span className={"rounded-full px-2 py-0.5 text-xs font-medium " + (website === "Active" ?
                     "bg-green-100 text-green-800" : "bg-gray-200 text-gray-700")}>Website · {website}</span>
                 <span className="text-xs text-gray-600 sm:ml-auto" aria-live="polite">
-                    {creating ? selected.length + " selected" : count ? count + (count === 1 ? " draft" : " drafts") : "No drafts"}
+                    {creating || publication ? (creating ? selected.length : count) + " selected"
+                        : count ? count + (count === 1 ? " draft" : " drafts") : "No drafts"}
                 </span>
             </div>
-            {blocked ? <p id="product-channels-help" className="text-xs leading-5 text-amber-900">{blocked}</p> : !creating &&
+            {blocked ? <p id={publication ? "product-channels-blocked" : "product-channels-help"} className="text-xs leading-5 text-amber-900">{blocked}</p> : !creating &&
                 <label className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-gray-700">
                     Product or size
                     <select ref={picker} value={item.item_id} onChange={event => setSelection(event.target.value)}
@@ -170,7 +230,8 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
                         <label className={"flex items-center gap-2 text-sm font-medium " +
                             (blocked ? "cursor-not-allowed text-gray-500" : "cursor-pointer text-[#10275c]")}>
                             <input type="checkbox" disabled={Boolean(blocked)} className="h-4 w-4 rounded accent-[#10275c]"
-                                aria-label={label ? name + " – " + label : name} aria-describedby="product-channels-help"
+                                aria-label={label ? name + " – " + label : name}
+                                aria-describedby={blocked && publication ? "product-channels-blocked product-channels-help" : "product-channels-help"}
                                 checked={current.selected} onChange={event => update({ selected: event.target.checked })} />
                             {name}
                         </label>
@@ -196,7 +257,8 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
                     </div>;
                 })}
             </div>
-            {!blocked && <p id="product-channels-help" className="text-xs leading-5 text-gray-600">
+            {publication ? <PublicationNotice product={product} changes={changes} ebayReady={ebayReady}
+                preparationEdits={preparationEdits} current={item} blocked={blocked} /> : !blocked && <p id="product-channels-help" className="text-xs leading-5 text-gray-600">
                 {creating ? <>Save Product creates drafts for every size you add. No listings go live and no ads run.
                     {marketplaces.some(market => selected.includes(`${market}-uk`)) &&
                         " Prices follow each size’s website price. An override applies to every size on that channel."}</> :
@@ -222,7 +284,8 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
                             </ul> : <span> · Local checks passed</span>}
                         </div>;
                     })}
-                    <p className="mt-2">Save and reopen for updated checks. Account, listing and delivery approval are still required.</p>
+                    <p className="mt-2">{publication ? "Publish checks each size again using your latest changes."
+                        : "Save and reopen for updated checks. Account, listing and delivery approval are still required."}</p>
                 </details>}
         </section>
     );

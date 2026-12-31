@@ -10,6 +10,7 @@ import { channels, channelNames, money, type Channel } from "@/lib/adminChannels
 type ChannelItem = {
     product_id: number; item_id: string | null; sku: string | null; name: string; size: string; image: string;
     status: string; price_pence: number | null; issues: string[]; checked_at: string | null;
+    sandbox_status?: "accepted" | "blocked" | "failed" | "draft";
     decision?: { action: "approve" | "withdraw" | "release"; review: string } | null;
     planned?: boolean; approved?: boolean;
     stock_units?: number | null;
@@ -49,6 +50,12 @@ const googleViews = [
 ] as const;
 const isShopping = (view: Channel) => view === "google-shopping" || view === "google-ads";
 const isSandbox = (result: Result) => result.view === "ebay-uk" && result.connection?.environment === "sandbox";
+const amazonBadges = {
+    accepted: { label: "Sandbox · Accepted", colour: "bg-sky-100 text-sky-900" },
+    blocked: { label: "Sandbox · Blocked", colour: "bg-amber-50 text-amber-900" },
+    failed: { label: "Sandbox · Failed", colour: "bg-red-50 text-red-800" },
+    draft: { label: "Sandbox · Not sent", colour: "bg-gray-100 text-gray-700" },
+} as const;
 
 function destinationName(result: Result) {
     if (isSandbox(result)) return "eBay UK (Sandbox)";
@@ -257,9 +264,11 @@ function ListingRow({ item, result, refresh }: ListingProps) {
     if (item.item_id) params.set("item", item.item_id);
     const target = { to: "/admin/products?" + params, state: origin };
     const id = "product-" + (item.item_id ?? item.product_id);
-    const badge = item.status === "On website" || item.status === "Live" ? "bg-green-50 text-green-800" :
+    const sandbox = view === "amazon-uk" && item.sandbox_status ? amazonBadges[item.sandbox_status] : undefined;
+    const label = sandbox?.label ?? (isSandbox(result) && item.status === "Live" ? "Active in sandbox" : item.status);
+    const badge = sandbox?.colour ?? (item.status === "On website" || item.status === "Live" ? "bg-green-50 text-green-800" :
         item.status === "Draft" ? "bg-indigo-50 text-indigo-800" :
-            item.status === "Enquiry" ? "bg-gray-100 text-gray-700" : "bg-amber-50 text-amber-900";
+            item.status === "Enquiry" ? "bg-gray-100 text-gray-700" : "bg-amber-50 text-amber-900");
     return <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-4 hover:bg-gray-50 sm:px-6 md:grid-cols-[minmax(0,1fr)_6rem_minmax(9rem,25%)_4rem] md:gap-x-5">
         <div className="col-span-2 flex min-w-0 items-center gap-3 md:col-span-1">
             <Link {...target} id={id+"-image"} aria-label={"Open image for " + (item.sku || item.name)} className="shrink-0">
@@ -275,7 +284,7 @@ function ListingRow({ item, result, refresh }: ListingProps) {
             {item.price_pence == null ? (item.status === "Enquiry" ? "On request" : "—") : money(item.price_pence)}
         </div>
         <div className="col-span-2 col-start-1 row-start-3 min-w-0 text-xs text-gray-600 md:col-span-1 md:col-start-auto md:row-start-auto">
-            <span className={"inline-block rounded-full px-2.5 py-1 font-medium " + badge}>{isSandbox(result) && item.status === "Live" ? "Active in sandbox" : item.status}</span>
+            <span className={"inline-block rounded-full px-2.5 py-1 font-medium " + badge}>{label}</span>
             {item.stock_units != null && <span className="ml-2 tabular-nums">{item.stock_units} {view === "website" ?
                 "available" : isShopping(view) ? "shared with website" : item.planned ? "planned" : "allocated"}</span>}
             {item.issues.length > 0 && <p className="mt-1.5 leading-5 text-amber-900">{item.issues[0]}</p>}
@@ -285,14 +294,14 @@ function ListingRow({ item, result, refresh }: ListingProps) {
                 </summary>
                 {item.issues.slice(1).map(issue => <p key={issue}>{issue}</p>)}
             </details>}
-            {item.status === "Draft" && item.issues.length === 0 &&
+            {!sandbox && item.status === "Draft" && item.issues.length === 0 &&
                 <p className="mt-1 font-medium text-green-800">Local checks passed</p>}
             {item.status === "Draft" && item.checked_at && <p className="mt-1">Checked locally {timeLabel(item.checked_at)}</p>}
         </div>
         <Link {...target} id={id+"-edit"} aria-label={"Edit " + (item.sku || item.name)} className={linkStyle + " col-start-2 row-start-2 justify-self-end md:col-start-auto md:row-start-auto"}>
             <Pencil size={14} /> Edit
         </Link>
-        {item.decision && <ListingDecision key={item.decision.review} item={item} result={result} refresh={refresh} />}
+        {!sandbox && item.decision && <ListingDecision key={item.decision.review} item={item} result={result} refresh={refresh} />}
     </li>;
 }
 
@@ -354,6 +363,8 @@ export default function AdminSalesChannels() {
     }, [data, pending, focusKey, view]);
 
     const result = data?.view === view ? data : undefined;
+    const samples = view === "amazon-uk" && role === "super_admin" ? result?.amazon_sandbox : null;
+    const amazonSandbox = view === "amazon-uk" && (result?.connection?.environment === "sandbox" || Boolean(samples));
     return <div ref={root} className="mx-auto w-full max-w-7xl space-y-5" onClickCapture={event => {
         const link = (event.target as HTMLElement).closest("a");
         if (link?.id) sessionStorage.setItem(focusKey, link.id + ":" + (link.closest("main")?.scrollTop ?? 0));
@@ -380,10 +391,10 @@ export default function AdminSalesChannels() {
             <button className={button} onClick={() => setParams({view})}>Reset filters</button>
         </div> : !result ? <div className="flex justify-center py-16" role="status"><Loader2 className="mr-2 animate-spin" />Loading channel…</div> :
             <div aria-busy={pending} className="space-y-5">
-                {view === "amazon-uk" && role === "super_admin" && result.amazon_sandbox
-                    ? <AmazonSandbox key={key} data={result.amazon_sandbox} pending={pending}
+                {samples
+                    ? <AmazonSandbox key={key} data={samples} pending={pending}
                         onResult={amazon_sandbox => setData(current => current === result ? { ...current, amazon_sandbox } : current)} />
-                    : view !== "website" && <ConnectionBanner key={key} result={result} pending={pending}
+                    : view !== "website" && !amazonSandbox && <ConnectionBanner key={key} result={result} pending={pending}
                         onCheck={(connection, offersRefreshed) => {
                             if (view === "ebay-uk" && (offersRefreshed || connection.environment !== result.connection?.environment)) {
                                 // Reload matches and discard confirmations made against the previous snapshot or environment.
@@ -423,6 +434,9 @@ export default function AdminSalesChannels() {
                             {params.has("search") && <button type="button" className={button} onClick={() => update({search:"", page:""})}>Clear</button>}
                         </form>
                     </div>
+                    {amazonSandbox && <p className="border-t border-sky-100 bg-sky-50 px-4 py-3 text-sm text-sky-950 sm:px-6">
+                        In the product editor, <strong>Publish</strong> sends eligible sizes of active products to the Amazon sandbox. Amazon returns a fixed response and creates no public listing.
+                    </p>}
                     {result.items.length > 0 ? <>
                         <div className="hidden grid-cols-[minmax(0,1fr)_6rem_minmax(9rem,25%)_4rem] gap-x-5 border-y bg-gray-50 px-6 py-2.5 text-xs font-semibold uppercase tracking-wide text-gray-500 md:grid">
                             <span>Product and size</span><span className="text-right">Price</span><span>Status</span><span className="text-right">Action</span>
@@ -431,8 +445,8 @@ export default function AdminSalesChannels() {
                     </> : <div className="space-y-2 border-t border-gray-100 p-8 text-center">
                         <Store className="mx-auto text-gray-400" size={25} />
                         {params.has("search") || view === "website" || result.page > 1 ? <p>No matching items.</p> : <>
-                            <h3 className="font-semibold text-[#10275c]">No {view === "google-shopping" ? "free listing" : channelNames[view]} drafts yet</h3>
-                            <p className="text-sm text-gray-600">Under Sales channels in the product editor, select a size, choose {view === "google-shopping" ? "Google Shopping – Free listings" : channelNames[view]} and save.</p>
+                            <h3 className="font-semibold text-[#10275c]">No {view === "google-shopping" ? "free listing" : channelNames[view]} {amazonSandbox ? "items" : "drafts"} yet</h3>
+                            <p className="text-sm text-gray-600">Under Sales channels in the product editor, select a size, choose {view === "google-shopping" ? "Google Shopping – Free listings" : channelNames[view]} and {amazonSandbox ? "click Publish" : "save"}.</p>
                             <Link to="/admin/products" className={linkStyle}>Open products <ArrowRight size={16} /></Link>
                         </>}
                     </div>}

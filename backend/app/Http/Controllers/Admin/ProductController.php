@@ -2,11 +2,14 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Channels\AmazonSandbox;
 use App\Channels\ChannelPreparation;
+use App\Channels\ProductPublication;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\SaveProductRequest;
 use App\Inventory\CatalogInventory;
 use App\Inventory\ProductCodes;
+use App\Inventory\ProductEditDrafts;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Support\HtmlSanitizer;
@@ -17,7 +20,7 @@ use Illuminate\Validation\ValidationException;
 
 class ProductController extends Controller
 {
-    public function __construct(private CatalogInventory $inventory) {}
+    public function __construct(private CatalogInventory $inventory, private ProductEditDrafts $drafts) {}
 
     public function recommendCode(Request $request, ProductCodes $codes)
     {
@@ -47,7 +50,19 @@ class ProductController extends Controller
         $page = $query->orderBy('order')->orderBy('created_at', 'desc')->paginate($perPage);
         $prepared = $preparation->forItems($page->getCollection()->flatMap(fn ($product) => $product->catalogItems));
 
-        return response()->json($page->through(fn ($product) => $this->inventory->adminPayload($product, $prepared)));
+        $drafts = $this->drafts->forProducts($page->getCollection()->modelKeys());
+        $page->through(fn ($product) => $this->inventory->adminPayload($product, $prepared)
+            + (isset($drafts[$product->id]) ? ['edit_draft' => $drafts[$product->id]] : []));
+
+        return response()->json($page->toArray() + $this->publicationOptions())
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function publicationOptions(): array
+    {
+        return AmazonSandbox::available() ? [
+            'publication_enabled' => true, 'ebay_sandbox_ready' => ProductPublication::ebayReady(),
+        ] : [];
     }
 
     public function store(SaveProductRequest $request)
@@ -93,14 +108,47 @@ class ProductController extends Controller
         $validated['variant_table_columns'] = $this->normalizeVariantTableColumns($validated['variant_table_columns'] ?? null);
 
         $validated['description'] = ProductDescription::optimize($validated['description']);
-        $product = $this->inventory->save(new Product, $validated, $request->user()?->id);
 
-        return response()->json($this->inventory->adminPayload($product->load('category')), 201);
+        return $this->saveProduct(new Product, $validated, $request->user()?->id);
     }
 
     public function show(Product $product)
     {
-        return response()->json($this->inventory->adminPayload($product->load('category')));
+        return response()->json($this->editor($product))->header('Cache-Control', 'private, no-store');
+    }
+
+    private function editor(Product $product): array
+    {
+        $payload = $this->inventory->adminPayload($product->load('category'));
+        $draft = $this->drafts->forProducts([$product->id])[$product->id] ?? null;
+
+        return $payload + $this->publicationOptions() + ($draft ? ['edit_draft' => $draft] : []);
+    }
+
+    public function discardDraft(Request $request, Product $product)
+    {
+        $data = $request->validate(['draft_token' => 'required|uuid']);
+        $this->drafts->discard($product, $data['draft_token']);
+
+        return response()->json(['discarded' => true]);
+    }
+
+    private function saveProduct(Product $product, array $fields, ?int $actor)
+    {
+        abort_if(isset($fields['publication_action']) && ! $actor, 403);
+        $status = $product->exists ? 200 : 201;
+        $saved = $this->drafts->save($product, $fields, $actor);
+        $saved->unsetRelation('catalogItems');
+        $payload = $this->editor($saved);
+        if (($fields['publication_action'] ?? null) === 'publish') {
+            $result = app(ProductPublication::class)->publish($saved, $payload['channel_items'], $actor);
+            if ($payload['inventory_version'] !== (int) $saved->inventory_version) {
+                $payload = $this->editor($saved->refresh());
+            }
+            $payload['publication'] = $result;
+        }
+
+        return response()->json($payload, $status)->header('Cache-Control', 'private, no-store');
     }
 
     public function update(SaveProductRequest $request, Product $product)
@@ -144,9 +192,8 @@ class ProductController extends Controller
         $validated['variant_table_columns'] = $this->normalizeVariantTableColumns($validated['variant_table_columns'] ?? null);
 
         $validated['description'] = ProductDescription::optimize($validated['description']);
-        $product = $this->inventory->save($product, $validated, $request->user()?->id);
 
-        return response()->json($this->inventory->adminPayload($product->load('category')));
+        return $this->saveProduct($product, $validated, $request->user()?->id);
     }
 
     public function destroy(Product $product)

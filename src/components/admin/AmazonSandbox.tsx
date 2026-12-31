@@ -93,7 +93,7 @@ export default function AmazonSandbox({ data, pending, onResult }: Props) {
 
     const result = snapshot.safeParse(data).data;
     const connected = result?.configured && result.connection === true && !result.errors.includes("connection");
-    const error = !result || failed ? "Couldn’t run the sandbox test. Try again."
+    const error = !result || failed ? "Couldn’t refresh the samples. Try again."
         : !result.configured ? "The QA server needs sandbox credentials."
             : result.connection === false || result.errors.includes("connection") ? "Amazon sandbox connection failed."
                 : connected && (result.errors.length || !result.listing) ? "Connected. Some samples are unavailable." : "";
@@ -103,9 +103,9 @@ export default function AmazonSandbox({ data, pending, onResult }: Props) {
                 <div className="flex flex-wrap items-center gap-2 text-[#10275c]">
                     <FlaskConical size={18} aria-hidden="true" />
                     <h2 className="text-lg font-semibold">Amazon sandbox</h2>
-                    <span className="rounded bg-sky-100 px-2 py-1 text-xs font-medium text-sky-900">Read only</span>
+                    <span className="rounded bg-sky-100 px-2 py-1 text-xs font-medium text-sky-900">Read-only samples</span>
                 </div>
-                <p className="mt-1 text-gray-700">Preview Amazon’s sample listing, price, stock and orders without changing your shop.</p>
+                <p className="mt-1 text-gray-700">Check the connection with Amazon’s sample listing and orders. See Products below for your own sandbox submissions.</p>
                 <div role="status" className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs empty:hidden">
                     {running ? (connected && !failed ? "Checking again… Showing the previous samples." : "Checking Amazon’s sandbox…")
                         : error ? <span className="inline-flex items-center gap-1 font-medium text-amber-900"><CircleAlert size={15} aria-hidden="true" />{error}</span>
@@ -116,7 +116,7 @@ export default function AmazonSandbox({ data, pending, onResult }: Props) {
             <button type="button" onClick={run} disabled={!result?.configured || pending || running}
                 className="inline-flex w-full min-w-40 items-center justify-center gap-2 rounded-md bg-[#10275c] px-4 py-2.5 font-semibold text-white hover:bg-indigo-900 disabled:opacity-50 sm:w-auto">
                 {running && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
-                {running ? "Testing…" : "Run sandbox test"}
+                {running ? "Refreshing…" : "Refresh samples"}
             </button>
         </div>
         {connected && !failed && <Samples {...result} />}

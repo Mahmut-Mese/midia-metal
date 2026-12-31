@@ -149,6 +149,7 @@ Route::prefix('admin')->middleware(SecureAdminTransport::class)->group(function 
             ->middleware('throttle:12,1,channel-listing:');
         Route::get('/product-code-recommendation', [Admin\ProductController::class, 'recommendCode']);
         Route::post('/products/{product}/duplicate', [Admin\ProductController::class, 'duplicate']);
+        Route::delete('/products/{product}/edit-draft', [Admin\ProductController::class, 'discardDraft']);
         Route::apiResource('/products', Admin\ProductController::class);
         Route::get('/product-category-list', [Admin\ProductController::class, 'categories']);
         Route::apiResource('/product-categories', Admin\ProductCategoryController::class);

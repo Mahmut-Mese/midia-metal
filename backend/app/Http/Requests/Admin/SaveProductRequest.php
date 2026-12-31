@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Admin;
 
+use App\Channels\AmazonSandbox;
 use App\Channels\ChannelDrafts;
 use App\Channels\ChannelPreparation;
 use App\Inventory\ProductCodes;
@@ -104,10 +105,16 @@ class SaveProductRequest extends FormRequest
             'badge' => 'nullable|string',
             'old_price' => ['nullable', 'string', 'regex:/^\s*£?\s*\d+(?:,\d{3})*(?:\.\d{1,2})?\s*$/'],
             'featured' => 'boolean',
-            'active' => 'boolean',
+            'publication_action' => AmazonSandbox::available() ? 'sometimes|required|in:draft,publish,deactivate' : 'missing',
+            'draft_token' => $product && AmazonSandbox::available() ? 'sometimes|required|uuid' : 'missing',
+            'active' => match ($this->input('publication_action')) {
+                'publish' => 'required|boolean|accepted',
+                'deactivate' => 'required|boolean|declined',
+                default => 'boolean',
+            },
             'order' => 'integer',
             'track_stock' => 'boolean',
-            'inventory_version' => 'sometimes|integer|min:0',
+            'inventory_version' => [$product && $this->has('publication_action') ? 'required' : 'sometimes', 'integer', 'min:0'],
             'initial_channels' => $product ? 'missing' : [
                 Rule::prohibitedIf($this->boolean('price_on_request')), 'array', 'list', 'max:'.count(ChannelDrafts::DESTINATIONS),
             ],

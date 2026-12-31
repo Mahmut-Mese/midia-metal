@@ -16,6 +16,7 @@ import ProductCodeField from "@/components/admin/ProductCodeField";
 import ProductChannels, { channelChanges, createdDraftSummary, initialChannels, productPreparationChanges, ProductDraftSummary, type Changes, type ChannelProduct } from "@/components/admin/ProductChannels";
 import { reservedUnits, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
 import { safeId, type AdminRoute } from "@/lib/adminChannels";
+import { publicationSummary, unpackDraft, type Publication } from "@/lib/productPublication";
 import ProductInventory from "@/components/admin/ProductInventory";
 import RepeatedOptions, { repeatedRowCount } from "@/components/admin/RepeatedOptions";
 import QuantityPricingEditor, { quantityPriceTiersForStorage, toQuantityPriceTierDrafts, validateQuantityPriceTiers } from "@/components/admin/QuantityPricingEditor";
@@ -110,6 +111,9 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     const focusItem = route?.params.get("item");
     const [draftChanges, setDraftChanges] = useState<Changes>({});
     const [saving, setSaving] = useState(false);
+    const [publication, setPublication] = useState(false);
+    const [ebayReady, setEbayReady] = useState(false);
+    const [wasActive, setWasActive] = useState(false);
     const [preparationEdits, setPreparationEdits] = useState<PreparationEdits>({});
     const settings = useSiteSettings();
     const [products, setProducts] = useState<any[]>([]);
@@ -118,6 +122,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
 
     const [isEditing, setIsEditing] = useState(false);
     const [currentProduct, setCurrentProduct] = useState<any>(null);
+    const staleDraft = Boolean(currentProduct?.edit_draft && currentProduct.edit_draft.inventory_version !== currentProduct.inventory_version);
     const originalRepeats = useRef(0);
     const [specificationRows, setSpecificationRows] = useState<SpecificationRow[]>([]);
     const [newSpecification, setNewSpecification] = useState({ name: "", value: "" });
@@ -156,7 +161,9 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
 
     const loadProducts = async () => {
         try {
-            const res = await apiFetch<{ data: any[] }>("/admin/products?per_page=500");
+            const res = await apiFetch<{ data: any[]; publication_enabled?: boolean; ebay_sandbox_ready?: boolean }>("/admin/products?per_page=500");
+            setPublication(Boolean(res.publication_enabled));
+            setEbayReady(Boolean(res.ebay_sandbox_ready));
             setProducts(res.data);
         } catch (e) {
             toast.error("Failed to load products");
@@ -196,10 +203,23 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     };
 
     const openEdit = (product: any = null) => {
+        setWasActive(Boolean(product?.active));
+        if (product?.publication_enabled != null) setPublication(product.publication_enabled);
+        if (product?.ebay_sandbox_ready != null) setEbayReady(product.ebay_sandbox_ready);
+        const draft = unpackDraft(product?.edit_draft);
+        if (product?.edit_draft) {
+            const variants = product.variants ?? [];
+            product = { ...product, ...draft.fields, inventory_version: product.inventory_version };
+            product.variants = product.variants?.map((row: any) => {
+                const saved = row.item_id && variants.find((v: any) => v.item_id === row.item_id);
+                return saved ? { ...row, sku: saved.sku, held_stock: saved.held_stock,
+                    allocated_stock: saved.allocated_stock, available_stock: saved.available_stock } : row;
+            });
+        }
         originalRepeats.current = product?.inventory_review && !product.inventory_version && !product.track_stock
             && !product.channel_items?.length ? repeatedRowCount(product.variants) : 0;
-        setDraftChanges({});
-        setPreparationEdits({});
+        setDraftChanges(draft.changes);
+        setPreparationEdits(draft.edits);
         const prod = product ? (() => {
             const rawVariantMode = getVariantModeForProduct(product);
             const combinationOptions = normalizeVariantOptionList(product.variant_options);
@@ -369,9 +389,31 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
         : specificationRows;
     const specifications = Object.fromEntries(rows.map((row) => [row.name.trim(), row.value.trim()]));
 
+    const discardDraft = async () => {
+        if (saving || !confirm("Discard the saved draft and any unsaved edits? The published version will stay unchanged.")) return;
+        setSaving(true);
+        try {
+            await apiFetch(`/admin/products/${currentProduct.id}/edit-draft`, {
+                method: "DELETE", body: JSON.stringify({ draft_token: currentProduct.edit_draft.token }),
+            });
+            toast.success("Draft discarded");
+            closeProduct();
+            if (!route?.fromSales) loadProducts();
+        } catch (err: any) {
+            toast.error(err.message || "Failed to discard the draft.");
+            void loadProducts();
+        } finally {
+            setSaving(false);
+        }
+    };
+
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (saving) return;
+        if (saving || staleDraft) return;
+        const button = (e.nativeEvent as SubmitEvent).submitter;
+        const intent = button instanceof HTMLButtonElement ? button.value : "";
+        const action = publication ? (intent === "publish" || intent === "deactivate" ? intent : "draft") : undefined;
+        if (action === "publish" && !currentProduct.active) return;
         try {
             const error = validateSpecifications(rows);
             setSpecificationError(error);
@@ -380,6 +422,11 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                 return;
             }
             const finalProduct = { ...currentProduct };
+            if (action) finalProduct.publication_action = action;
+            if (currentProduct.edit_draft) finalProduct.draft_token = currentProduct.edit_draft.token;
+            delete finalProduct.edit_draft;
+            delete finalProduct.publication_enabled;
+            delete finalProduct.ebay_sandbox_ready;
             const photos = [finalProduct.image, ...(finalProduct.gallery || [])];
             finalProduct.image_alt_texts = Object.fromEntries(
                 photos.filter(url => url && finalProduct.image_alt_texts?.[url]?.trim())
@@ -480,22 +527,27 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
             }
             for (const variant of finalProduct.variants || []) delete variant.sku;
             setSaving(true);
-            if (finalProduct.id) {
-                await apiFetch(`/admin/products/${finalProduct.id}`, {
-                    method: "PUT",
-                    body: JSON.stringify(finalProduct),
-                });
-                toast.success("Product updated");
-            } else {
-                const created = await apiFetch<ChannelProduct>("/admin/products", {
-                    method: "POST",
-                    body: JSON.stringify(finalProduct),
-                });
-                if (finalProduct.initial_channels && created?.channel_items) {
-                    toast.success("Product created", { description: createdDraftSummary(created), duration: 7000 });
+            const saved = await apiFetch<ChannelProduct & { publication?: Publication }>(
+                finalProduct.id ? `/admin/products/${finalProduct.id}` : "/admin/products",
+                { method: finalProduct.id ? "PUT" : "POST", body: JSON.stringify(finalProduct) },
+            );
+            if (action === "draft") {
+                toast.success("Draft saved", { description: wasActive
+                    ? "The published version is unchanged." : "This product is hidden. Turn on Active when you’re ready to publish." });
+            } else if (action === "deactivate") {
+                toast.success("Product hidden on the QA website");
+            } else if (action === "publish") {
+                if (saved?.publication?.website) {
+                    toast.success("Published on the QA website", { description: publicationSummary(saved.publication), duration: 9000 });
                 } else {
-                    toast.success("Product created");
+                    toast.error("Publication could not be confirmed. Check Sales Channels.");
                 }
+            } else if (finalProduct.id) {
+                toast.success("Product updated");
+            } else if (finalProduct.initial_channels && saved?.channel_items) {
+                toast.success("Product created", { description: createdDraftSummary(saved), duration: 7000 });
+            } else {
+                toast.success("Product created");
             }
             closeProduct();
             if (!route?.fromSales) loadProducts();
@@ -1553,7 +1605,8 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                             </div>
                                             <div className="ml-4">
                                                 <div className="text-sm font-medium text-gray-900">{product.name}</div>
-                                                <ProductDraftSummary product={product} />
+                                                <ProductDraftSummary product={product} publication={publication} />
+                                                {product.edit_draft && <span className="text-xs font-medium text-amber-800">{product.active ? "Unpublished changes" : "Draft"}</span>}
                                                 {product.featured && <span className="inline-flex items-center rounded-md bg-yellow-50 px-2 py-1 text-xs font-medium text-yellow-800 ring-1 ring-inset ring-yellow-600/20">Featured</span>}
                                             </div>
                                         </div>
@@ -1613,6 +1666,11 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                 </button>
                             </div>
                             <form onSubmit={handleSave} className="p-6 space-y-4">
+                                {currentProduct.edit_draft && (wasActive || staleDraft) && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                                    <span>{staleDraft ? "Stock or product details changed. Review these edits before discarding the outdated draft."
+                                        : "Editing a saved draft. The current website version is unchanged."}</span>
+                                    <button type="button" disabled={saving} onClick={discardDraft} className="font-semibold underline">Discard draft</button>
+                                </div>}
                                 <div className="grid grid-cols-2 gap-4">
                                     <div className="col-span-2">
                                         <label htmlFor="product-name" className="block text-sm font-medium text-gray-700">Name</label>
@@ -1627,7 +1685,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                     <ProductCodeField name={currentProduct.name || ""} productId={currentProduct.id}
                                         value={currentProduct.product_code || ""}
                                         onChange={product_code => setCurrentProduct({ ...currentProduct, product_code })} />
-                                    <ProductChannels product={{ ...currentProduct, specifications }} focusItem={focusItem ?? undefined}
+                                    <ProductChannels product={{ ...currentProduct, specifications }} publication={publication} ebayReady={ebayReady} focusItem={focusItem ?? undefined}
                                         preparationEdits={preparationEdits} onPrepare={setPreparationEdits}
                                         changes={draftChanges} onChange={setDraftChanges} />
                                     <div className="col-span-2">
@@ -2469,7 +2527,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
 
 
                                 </div>
-                                <div className="pt-4 border-t flex justify-end gap-3 sticky bottom-0 bg-white shadow-[0_-5px_15px_-5px_rgba(0,0,0,0.05)] pb-4">
+                                <div className="pt-4 border-t flex flex-wrap justify-end gap-2 sticky bottom-0 bg-white shadow-[0_-5px_15px_-5px_rgba(0,0,0,0.05)] pb-4">
                                     <button
                                         type="button"
                                         onClick={closeProduct}
@@ -2477,12 +2535,14 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                     >
                                         Cancel
                                     </button>
-                                    <button
-                                        type="submit"
-                                        disabled={saving}
-                                        className="rounded-md bg-orange px-4 py-2 text-sm font-medium text-white shadow-sm hover:focus:outline-none disabled:opacity-60"
-                                    >
-                                        {saving ? "Saving…" : "Save Product"}
+                                    {publication && <button type="submit" value="draft" disabled={saving || staleDraft}
+                                        className="rounded-md border border-[#10275c] bg-white px-3 py-2 text-sm font-medium text-[#10275c] hover:bg-slate-50 disabled:opacity-50">
+                                        Save draft
+                                    </button>}
+                                    <button type="submit" value={publication && !currentProduct.active && wasActive ? "deactivate" : "publish"}
+                                        disabled={saving || staleDraft || (publication && !currentProduct.active && !wasActive)}
+                                        className="rounded-md bg-orange px-4 py-2 text-sm font-medium text-white shadow-sm hover:focus:outline-none disabled:opacity-50">
+                                        {saving ? "Saving…" : !publication ? "Save Product" : !currentProduct.active && wasActive ? "Make inactive" : "Publish"}
                                     </button>
                                 </div>
                             </form>

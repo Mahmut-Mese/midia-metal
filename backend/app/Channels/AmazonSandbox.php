@@ -9,10 +9,12 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Throwable;
 
-/** Manual, isolated samples. Never feed a sandbox response to live account checks, allocations or orders. */
+/** Isolated QA simulations. Never feed a sandbox response to live account checks, allocations or orders. */
 final class AmazonSandbox
 {
     private const API = 'https://sandbox.sellingpartnerapi-eu.amazon.com';
+
+    private const ITEMS = self::API.'/listings/2021-08-01/items/AXXXXXXXXXXXX/';
 
     private const SAMPLE_MARKET = 'ATVPDKIKX0DER';
 
@@ -52,7 +54,74 @@ final class AmazonSandbox
         }
     }
 
-    /** Reads the last preview on page load. Only a deliberate POST may contact Amazon. */
+    /**
+     * Simulate one saved group of offers. Only the fixed sandbox acknowledgement counts.
+     *
+     * @param  array<string, array{sku:string,title:string,price_pence:int,quantity:int,category:string}>  $listings
+     * @return array<string, bool>
+     */
+    public function submit(array $listings): array
+    {
+        $accepted = array_fill_keys(array_keys($listings), false);
+        if (! $listings || ! self::available()) {
+            return $accepted;
+        }
+
+        $eligible = array_filter($listings, static fn ($item) => is_array($item)
+            && is_string($item['sku'] ?? null) && filled($item['sku']) && ! in_array($item['sku'], ['.', '..'], true)
+            && is_string($item['title'] ?? null) && filled($item['title'])
+            && is_int($item['price_pence'] ?? null) && $item['price_pence'] > 0
+            && Result::quantity($item['quantity'] ?? null) !== null);
+        if (! $eligible || ($values = $this->credentials()) === null) {
+            return $accepted;
+        }
+
+        // Include the single OAuth exchange in the time budget for this save.
+        $deadline = hrtime(true) + 18_000_000_000;
+        try {
+            $http = MarketplaceClient::authorisedRequest('amazon-uk', $values, probe: true);
+        } catch (Throwable) {
+            return $accepted;
+        }
+
+        foreach ($eligible as $id => $item) {
+            $seconds = min(4, ($deadline - hrtime(true)) / 1_000_000_000);
+            if ($seconds < 1) {
+                break;
+            }
+            try {
+                $request = (clone $http)->connectTimeout(min(3, $seconds))->timeout($seconds);
+                $accepted[$id] = $this->submitItem($request, $item);
+            } catch (Throwable) {
+                // Keep the failure local to this item. Do not expose the request or response.
+                $accepted[$id] = false;
+            }
+        }
+
+        return $accepted;
+    }
+
+    private function submitItem(PendingRequest $http, array $item): bool
+    {
+        $target = self::ITEMS.rawurlencode($item['sku']).'?marketplaceIds='.MarketplaceClient::UK;
+        $body = Result::json($http->put($target, [
+            'productType' => 'PRODUCT', 'requirements' => 'LISTING',
+            'attributes' => [
+                'item_name' => [['marketplace_id' => MarketplaceClient::UK, 'language_tag' => 'en_GB', 'value' => $item['title']]],
+                'condition_type' => [['marketplace_id' => MarketplaceClient::UK, 'value' => 'new_new']],
+                'fulfillment_availability' => [['fulfillment_channel_code' => 'DEFAULT', 'quantity' => $item['quantity']]],
+                'purchasable_offer' => [['marketplace_id' => MarketplaceClient::UK, 'currency' => 'GBP',
+                    'our_price' => [['schedule' => [['value_with_tax' => $item['price_pence'] / 100]]]]]],
+            ],
+        ]));
+
+        // This static example never echoes our SKU and does not persist a seller listing.
+        return ($body['sku'] ?? null) === self::SKU && ($body['status'] ?? null) === 'ACCEPTED'
+            && ($body['submissionId'] ?? null) === 'f1dc2914-75dd-11ea-bc55-0242ac130003'
+            && ($body['issues'] ?? null) === [];
+    }
+
+    /** Reads the last preview on page load. Only a deliberate POST refreshes the samples. */
     public function preview(bool $refresh = false): array
     {
         abort_unless(self::available(), 404);
@@ -116,7 +185,7 @@ final class AmazonSandbox
     private function listing(PendingRequest $http): array
     {
         // Amazon's EU sandbox accepts the UK request and returns a fixed US listing.
-        $row = Result::json($http->get(self::API.'/listings/2021-08-01/items/AXXXXXXXXXXXX/'.self::SKU, [
+        $row = Result::json($http->get(self::ITEMS.self::SKU, [
             'marketplaceIds' => MarketplaceClient::UK, 'includedData' => 'summaries,offers,fulfillmentAvailability',
         ]));
         $summary = $row['summaries'][0] ?? [];

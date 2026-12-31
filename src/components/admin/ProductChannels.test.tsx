@@ -93,3 +93,61 @@ it("shows each saved draft destination once across all sizes in the Products lis
         drafts: [...item.drafts, { channel: "google-ads", price_override_pence: null }] }] }} />);
     expect(screen.getByText("Drafts · Google Shopping, Google Ads")).toBeVisible();
 });
+
+const amazon = {
+    ...item, drafts: [{ channel: "amazon-uk" as const, price_override_pence: null }],
+    preparation: { amazon_allocated: 0, amazon_match: "new" as const, gtin: "1234567890128", brand: "Midia", manufacturer: "Midia" },
+    readiness: { "amazon-uk": ["Choose a marketplace category."] },
+};
+
+it("updates QA publication warnings from edits before saving, independently of last saved checks", () => {
+    const row = { ...product, channel_items: [amazon], track_stock: true };
+    const panel = (edit = {}) => <ProductChannels publication product={row} changes={{}}
+        preparationEdits={{ first: edit }} onChange={vi.fn()} />;
+    const { rerender } = render(panel());
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("Publish shows this product on the QA website.");
+    expect(notice).toHaveTextContent("Amazon UK · Sandbox only This product won’t be submitted. Category missing.");
+    expect(notice).toBeVisible();
+    rerender(panel({ amazon_category: "Filters" }));
+    expect(notice).not.toHaveTextContent("Category missing");
+    expect(notice).toHaveTextContent("Assign units");
+    rerender(panel({ amazon_category: "Filters", amazon_allocated: "1" }));
+    expect(notice).toHaveTextContent("No public listing is created");
+    expect(notice).not.toHaveTextContent("won’t be submitted");
+    rerender(panel({ amazon_category: " ", amazon_allocated: "1" }));
+    expect(notice).toHaveTextContent("Category missing");
+});
+
+it("warns about another selected size and removes the warning when unchecked", () => {
+    const row = { ...product, channel_items: [item, { ...amazon, item_id: "second", sku: "FILTER-2" }] };
+    const { rerender } = render(<ProductChannels publication product={row} changes={{}} onChange={vi.fn()} />);
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("Google Shopping");
+    expect(notice).toHaveTextContent("FILTER-2 won’t be submitted. Category missing.");
+    rerender(<ProductChannels publication product={row} changes={{
+        "secondamazon-uk": { item_id: "second", channel: "amazon-uk", selected: false, price: "" },
+    }} onChange={vi.fn()} />);
+    expect(notice).not.toHaveTextContent("Amazon UK");
+    expect(notice).toHaveTextContent("Google Shopping");
+});
+
+it("explains how new and inactive products can be prepared for publication", () => {
+    const changes = { "amazon-uk": { channel: "amazon-uk" as const, selected: true, price: "" } };
+    const { rerender } = render(<ProductChannels publication product={{ active: true }} changes={changes} onChange={vi.fn()} />);
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("Save a draft and reopen it");
+    rerender(<ProductChannels publication product={{ active: false }} changes={changes} onChange={vi.fn()} />);
+    expect(notice).toHaveTextContent("Turn on Active");
+    expect(notice).not.toHaveTextContent("Publish shows");
+});
+
+it("uses suggested categories until an admin explicitly clears them", () => {
+    const row = { ...product, specifications: { "Amazon category": "Filters" }, channel_items: [amazon] };
+    const { rerender } = render(<ProductChannels publication product={row} changes={{}} onChange={vi.fn()} />);
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("Enable Track Stock");
+    rerender(<ProductChannels publication product={row} changes={{}} onChange={vi.fn()}
+        preparationEdits={{ first: { amazon_category: "" } }} />);
+    expect(notice).toHaveTextContent("Category missing");
+});

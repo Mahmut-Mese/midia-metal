@@ -18,7 +18,7 @@ final class AdminJobAccess
 
     // Explicit controller actions keep new routes private until their data and effects are reviewed.
     private const ADMIN_ACTIONS = [
-        Admin\ProductController::class => [...self::EDIT, 'recommendCode', 'categories', 'duplicate'],
+        Admin\ProductController::class => [...self::EDIT, 'recommendCode', 'categories', 'duplicate', 'discardDraft'],
         Admin\ProductCategoryController::class => self::EDIT,
         Admin\SalesChannelController::class => ['__invoke', 'checkConnection', 'listing', 'ebayCategories'],
         Admin\UploadController::class => ['upload', 'video'],
