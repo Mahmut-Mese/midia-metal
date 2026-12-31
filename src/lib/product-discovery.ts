@@ -78,11 +78,31 @@ export function productOfferDetails(product: PurchaseData, selection: Record<str
   return { ...offer, quantityPrices, offerUrl: selectedProductUrl(url, selection) };
 }
 
-// A store record ID is not evidence of a seller SKU or a manufacturer's part number.
-export function productIdentifiers(facts: Record<string, unknown> | null | undefined) {
+// Only publish a supplier-provided GTIN, preserving significant leading zeroes.
+function validGtin(code: string) {
+  if (!/^(?:\d{8}|\d{12,14})$/.test(code) || /^0+$/.test(code)) return false;
+  return [...code].reverse().reduce((sum, digit, index) =>
+    sum + Number(digit) * (index % 2 ? 3 : 1), 0) % 10 === 0;
+}
+
+// A store record ID, compatible motor or accessory is not the item's part number.
+export function productIdentifiers(facts: Record<string, unknown> | null | undefined, name = "") {
   const code = (key: string) => {
     const value = facts?.[key];
     return typeof value === "string" ? value.trim() || undefined : undefined;
   };
-  return { sku: code("Merchant SKU"), mpn: code("MPN"), brand: code("Manufacturer") || code("Brand") };
+  const title = name.trim();
+  const woods = title.match(/^Fl[äa]kt Woods\s+([A-Z]{2}\d{6}F?)\b/i);
+  const part = code("Woods part") || code("Part reference") || code("Fan reference");
+  const matchedPart = part && woods && part.toUpperCase() === woods[1].toUpperCase() ? part : undefined;
+  const namedBrand = matchedPart ? "Fläkt Woods" :
+    /^Helios GigaBox GB[DW] \d{3}\/\d(?:\/\d)?\s+[–-]\s+(?:Three|Single)-Phase Centrifugal Extractor Fan$/i.test(title) ? "Helios" : undefined;
+  const brand = code("Brand") || code("Manufacturer") || namedBrand;
+  const gtin = code("GTIN") || code("EAN") || code("UPC");
+  return {
+    sku: code("Merchant SKU"),
+    brand,
+    mpn: code("MPN") || (brand === "Fläkt Woods" ? matchedPart : undefined),
+    ...(gtin && validGtin(gtin) ? { gtin } : {}),
+  };
 }

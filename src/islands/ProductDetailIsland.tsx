@@ -1,6 +1,7 @@
 import { preparePublicHtml, publicProductDescription } from "@/lib/public-html";
 import { initialProductSelection, productOfferDetails, selectedProductUrl } from "@/lib/product-discovery";
-import { buildProductJsonLd } from "@/lib/seo";
+import { shopListingJsonLd } from "@/lib/shop-listing";
+import { deliveryText } from "@/lib/shop-policies";
 import {
   Heart,
   ShoppingCart,
@@ -194,7 +195,7 @@ const normalizeVariantTableColumns = (value: unknown): VariantTableColumns => {
   };
 };
 
-function ProductDetailIsland({ id, initialProduct, initialRelated, imageSets = {}, selectionQuery = "" }: { id: string; initialProduct?: any; initialRelated?: any[]; imageSets?: Record<string, string>; selectionQuery?: string }) {
+function ProductDetailIsland({ id, initialProduct, initialRelated, imageSets = {}, selectionQuery = "", returnDays }: { id: string; returnDays?: number; initialProduct?: any; initialRelated?: any[]; imageSets?: Record<string, string>; selectionQuery?: string }) {
   const wishlist = useStore($wishlist);
   const customer = useStore($customer);
   
@@ -717,16 +718,15 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, imageSets = {
   // Keep the canonical page URL stable. Only the offer refers to the chosen option.
   useEffect(() => {
     const script = document.head.querySelector<HTMLScriptElement>('script[data-product][type="application/ld+json"]');
-    if (!script?.textContent || !product) return;
-    const data = JSON.parse(script.textContent);
-    if (new URL(data.url).pathname !== window.location.pathname) return;
-    const offer = productOfferDetails(product, selectedVariants, data.url);
-    data.offers = buildProductJsonLd({
-      name: product.name, url: data.url, sellerName: document.querySelector<HTMLMetaElement>('meta[property="og:site_name"]')?.content,
-      ...offer,
-    }).offers;
+    if (!script?.textContent || !product || product.price_on_request) return;
+    const { url } = JSON.parse(script.textContent);
+    if (new URL(url).pathname !== window.location.pathname) return;
+    const offer = productOfferDetails(product, selectedVariants, url);
+    const seller = document.querySelector<HTMLMetaElement>('meta[property="og:site_name"]')?.content;
+    const data = shopListingJsonLd(product, offer, url, seller, returnDays);
     script.textContent = JSON.stringify(data).replace(/</g, '\\u003c');
-    for (const [field, value] of [["amount", data.offers?.price], ["currency", data.offers?.priceCurrency]]) {
+    const price = offer.price && offer.price > 0 ? offer.price.toFixed(2) : undefined;
+    for (const [field, value] of [["amount", price], ["currency", price ? "GBP" : undefined]]) {
       const property = "product:price:" + field;
       const meta = document.head.querySelector<HTMLMetaElement>('meta[property="' + property + '"]');
       if (!value) {
@@ -740,7 +740,7 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, imageSets = {
         document.head.append(tag);
       }
     }
-  }, [product, selectedVariants]);
+  }, [product, selectedVariants, returnDays]);
 
   if (loading && !product) {
     return (
@@ -1016,6 +1016,16 @@ function ProductDetailIsland({ id, initialProduct, initialRelated, imageSets = {
                   combinationColumns={variantTableColumns.combination}
                   embedded
                 />
+              )}
+
+              {!product.price_on_request && (
+                <div className="my-5 space-y-2 border-y border-[#d5deea] py-4 text-sm leading-6 text-[#485876]">
+                  <p>{deliveryText}</p>
+                  <p>
+                    {returnDays && <>Return unused standard items in their original condition within {returnDays} days of delivery. You pay return postage unless the item is faulty or incorrect. Exceptions apply. </>}
+                    <a href="/returns-policy" className="font-semibold text-primary underline underline-offset-2 hover:text-orange">See the full returns policy</a>
+                  </p>
+                </div>
               )}
 
               <div className={`flex items-center gap-3 ${isSelectionTableMode ? "pt-6" : "pt-2"}`}>

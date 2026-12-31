@@ -281,11 +281,17 @@ const initialVisibleProducts = Math.min(INITIAL_VISIBLE_COUNT, filteredProducts.
               <h3 class="text-[16px] leading-none font-semibold text-primary mb-5 font-sans">Categories</h3>
               <ul class="space-y-3">
                 {categories.map(category => (
-                  <li>
-                    <label class={`text-[15px] inline-flex items-center gap-2 transition-colors cursor-pointer ${categoryParam === category.slug ? 'text-orange font-semibold' : 'text-primary hover:text-orange'}`}>
-                      <input type="radio" name="category" value={category.slug} checked={categoryParam === category.slug} onchange="this.form?.requestSubmit()" class="h-4 w-4 accent-orange" />
-                      {category.name} ({category.products_count})
+                  <li class="flex items-start gap-2">
+                    <label class={`min-w-0 flex-1 text-[15px] inline-flex items-start gap-2 transition-colors cursor-pointer ${categoryParam === category.slug ? 'text-orange font-semibold' : 'text-primary hover:text-orange'}`}>
+                      <input type="radio" name="category" value={category.slug} checked={categoryParam === category.slug} onchange="this.form?.requestSubmit()" class="mt-1 h-4 w-4 shrink-0 accent-orange" />
+                      <span class="break-words">{category.name} ({category.products_count})</span>
                     </label>
+                    {category.slug && (
+                      <a href={`/shop/category/${encodeURIComponent(category.slug)}`} aria-label={`View ${category.name}`}
+                        class="shrink-0 text-sm font-semibold text-primary underline underline-offset-2 hover:text-orange focus-visible:outline-2">
+                        View<span aria-hidden="true"> →</span>
+                      </a>
+                    )}
                   </li>
                 ))}
                 <li>

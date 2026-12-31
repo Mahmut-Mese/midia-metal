@@ -71,7 +71,7 @@ const { title, noindex } = Astro.props;
   await writeFile(join(fixture, 'src', 'service-content.css'), '');
   await writeFile(join(fixture, 'src', 'pages', 'shop', '[slug].astro'), await readFile(join(root, 'src', 'pages', 'shop', '[slug].astro')));
   await writeFile(join(fixture, 'src', 'pages', 'llms.txt.ts'), await readFile(join(root, 'src', 'pages', 'llms.txt.ts')));
-  for (const name of ['api-base.ts', 'public-api.ts', 'catalogue-images.ts', 'pricing.ts', 'variants.ts', 'dimensions.ts', 'seo.ts', 'product-discovery.ts', 'stock.ts', 'settings.ts', 'general-settings.ts', 'media.ts', 'contact-map.ts', 'page-guidance.ts', 'service-content-layout.ts', 'public-html.ts']) {
+  for (const name of ['api-base.ts', 'public-api.ts', 'catalogue-images.ts', 'pricing.ts', 'variants.ts', 'dimensions.ts', 'seo.ts', 'shop-listing.ts', 'shop-policies.ts', 'product-discovery.ts', 'stock.ts', 'settings.ts', 'general-settings.ts', 'media.ts', 'contact-map.ts', 'page-guidance.ts', 'service-content-layout.ts', 'public-html.ts']) {
     await writeFile(join(fixture, 'src', 'lib', name), await readFile(join(root, 'src', 'lib', name)));
   }
   await writeFile(join(fixture, 'src', 'islands', 'ProductDetailIsland.tsx'), `import React from 'react'; export default function ProductDetailIsland({initialProduct}) { return <h1>{initialProduct.name}</h1>; }`);

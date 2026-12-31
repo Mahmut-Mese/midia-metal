@@ -15,10 +15,11 @@ import ProductDetailIsland from '@/islands/ProductDetailIsland';
 import { publicProductDescription } from '@/lib/public-html';
 import { getApiBase } from '@/lib/api-base';
 import { fetchPublicJson, fetchPublicRecord, PublicApiError } from '@/lib/public-api';
-import { initialProductSelection, productIdentifiers, productOfferDetails } from '@/lib/product-discovery';
+import { initialProductSelection, productOfferDetails } from '@/lib/product-discovery';
 import { fetchSettings } from '@/lib/settings';
-import { normalizeMediaUrl } from '@/lib/media';
-import { productSearchMetadata, buildBreadcrumbJsonLd, buildProductJsonLd } from '@/lib/seo';
+import { productSearchMetadata, buildBreadcrumbJsonLd, stripHtml } from '@/lib/seo';
+import { shopListingJsonLd } from '@/lib/shop-listing';
+import { standardReturnDays, standardReturnsApply } from '@/lib/shop-policies';
 
 const siteUrl = import.meta.env.SITE;
 const API = `${getApiBase()}/v1`;
@@ -58,35 +59,15 @@ if (product?.slug && slug !== canonicalSegment) return Astro.redirect(productPat
 const siteName = settingsResult.status === 'fulfilled' && settingsResult.value.site_name || 'Midia Metal';
 const productName = product?.name || 'Product';
 const { title: pageTitle, description: pageDescription } = productSearchMetadata(product, siteName);
-const rawDescription = product?.description || '';
 const productUrl = new URL(productPath, siteUrl).href;
 const selection = initialProductSelection(product, Astro.url.search);
-const facts = product?.specifications || {};
-const visibleReviews = (product?.reviews || [])
-  .map((row: { rating: number; comment?: string; created_at?: string; customer?: { name?: string } }) => ({
-    rating: Number(row.rating),
-    body: row.comment,
-    author: row.customer?.name,
-    datePublished: row.created_at,
-  }))
-  .filter((review: { rating: number }) => Number.isInteger(review.rating) && review.rating >= 1 && review.rating <= 5);
+const returnDays = product && standardReturnsApply(product) && settingsResult.status === 'fulfilled'
+  ? standardReturnDays(stripHtml(settingsResult.value.returns_refunds_content || '')) : undefined;
 const offer = productOfferDetails(product || {}, selection, productUrl);
-const absoluteMedia = (value: unknown) => new URL(normalizeMediaUrl(value), siteUrl).href;
 const photoUrls = [product?.image, ...(Array.isArray(product?.gallery) ? product.gallery : [])]
   .filter((value): value is string => typeof value === 'string' && !!value.trim());
 const imageSets = await catalogueSrcSets([...photoUrls, ...related.map(item => item.image)]);
-const productImages = photoUrls.map(absoluteMedia);
-const productJsonLd = buildProductJsonLd({
-  name: productName,
-  description: facts['Specification review'] ? pageDescription : rawDescription || pageDescription,
-  image: productImages[0],
-  images: productImages,
-  reviews: visibleReviews,
-  ...productIdentifiers(facts),
-  sellerName: siteName,
-  url: productUrl,
-  ...offer,
-});
+const productJsonLd = shopListingJsonLd(product || {}, offer, productUrl, siteName, returnDays);
 
 const breadcrumbJsonLd = buildBreadcrumbJsonLd([
   { name: 'Home', url: `${siteUrl}/` },
@@ -104,7 +85,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
   imageAlt={product?.image_alt_texts?.[photoUrls[0]]}
   canonicalPath={productUnavailable ? undefined : productPath}
   noindex={productUnavailable}
-  ogType={productUnavailable ? 'website' : 'product'}
+  ogType={productUnavailable || product?.price_on_request ? 'website' : 'product'}
   productPrice={productUnavailable ? null : offer.price}
   structuredData={productUnavailable ? [] : [productJsonLd, breadcrumbJsonLd]}
 >
@@ -121,6 +102,7 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
     ) : <ProductDetailIsland
       id={slug!}
       initialProduct={product}
+      returnDays={returnDays}
       selectionQuery={Astro.url.search}
       initialRelated={related}
       imageSets={imageSets}

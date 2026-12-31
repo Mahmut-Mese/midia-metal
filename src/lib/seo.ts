@@ -1,3 +1,4 @@
+import { checkoutShippingService, merchantReturnPolicy } from "./shop-policies";
 import { normalizeMediaUrl } from "./media";
 import { getGoogleMapsSearchUrl } from "./contact-map";
 
@@ -277,7 +278,7 @@ export function buildBusinessJsonLdFromSettings(settings: Record<string, string 
   const profiles = value("business_profile_urls").split(/\s+/);
   // Prefer the configured public listing. Never put an iframe URL or API key in hasMap.
   const listing = profiles.find(profile => /^https:\/\/(?:www\.)?google\.(?:com|co\.uk)\/maps\?cid=\d+$/i.test(profile));
-  return buildOrganizationJsonLd({
+  const business = buildOrganizationJsonLd({
     name,
     url: new URL("/", siteUrl).href,
     logo: absolute(value("site_logo") || "/logo.png"),
@@ -295,6 +296,11 @@ export function buildBusinessJsonLdFromSettings(settings: Record<string, string 
       ...profiles,
     ],
   });
+  return {
+    ...business,
+    hasShippingService: checkoutShippingService(),
+    ...(value("returns_refunds_content") ? { hasMerchantReturnPolicy: merchantReturnPolicy(siteUrl) } : {}),
+  };
 }
 
 export function priceToNumber(price: string | number | null | undefined): number | null {
@@ -327,6 +333,8 @@ export function buildProductJsonLd({
   availability,
   brand,
   mpn,
+  gtin,
+  returnDays,
   offerUrl = url,
   sellerName = DEFAULT_SITE_NAME,
   ratingValue,
@@ -351,6 +359,8 @@ export function buildProductJsonLd({
   availability?: string;
   brand?: string;
   mpn?: string;
+  gtin?: string;
+  returnDays?: number;
   offerUrl?: string;
   sellerName?: string;
   ratingValue?: number;
@@ -373,7 +383,8 @@ export function buildProductJsonLd({
     ...(sku ? { sku } : {}),
     ...(brand?.trim() ? { brand: { "@type": "Brand", name: brand.trim() } } : {}),
     ...(mpn?.trim() ? { mpn: mpn.trim() } : {}),
-    ...(numericPrice !== null && numericPrice >= 0 ? { offers: {
+    ...(gtin ? { ["gtin" + gtin.length]: gtin } : {}),
+    ...(numericPrice !== null && numericPrice > 0 ? { offers: {
       "@type": "Offer",
       url: offerUrl,
       priceCurrency,
@@ -393,7 +404,8 @@ export function buildProductJsonLd({
           },
         })),
       } : {}),
-      seller: { "@type": "Organization", "@id": organisationId(url), name: sellerName },
+      ...(returnDays ? { hasMerchantReturnPolicy: merchantReturnPolicy(url, returnDays) } : {}),
+      seller: { "@type": "Organization", "@id": organisationId(url), name: sellerName, hasShippingService: checkoutShippingService() },
     } } : {}),
   };
 

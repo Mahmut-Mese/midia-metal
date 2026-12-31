@@ -210,7 +210,7 @@ it('keeps the address, share link, structured offer and basket on the selected s
   window.history.replaceState({ index: 3 }, '', path + '?utm_source=email#sizes');
   const push = vi.spyOn(window.history, 'pushState');
   try {
-    render(<ProductDetailIsland id={fixture.slug} initialProduct={fixture} />);
+    render(<ProductDetailIsland id={fixture.slug} initialProduct={fixture} returnDays={14} />);
     const select = await screen.findByRole('combobox', { name: 'Size:' });
     expect(push).not.toHaveBeenCalled();
     fireEvent.change(select, { target: { value: large } });
@@ -223,12 +223,13 @@ it('keeps the address, share link, structured offer and basket on the selected s
     const offerUrl = new URL(share.searchParams.get('u')!);
     expect(offerUrl.searchParams.get('option.Size')).toBe(large);
     expect(offerUrl.searchParams.has('utm_source')).toBe(false);
-    expect(JSON.parse(ld.textContent!)).toMatchObject({ url, offers: { url: offerUrl.href, price: '105.00' } });
+    expect(JSON.parse(ld.textContent!)).toMatchObject({ url, offers: { url: offerUrl.href, price: '105.00', hasMerchantReturnPolicy: { merchantReturnDays: 14 } } });
     expect(document.head.querySelector('meta[property="product:price:amount"]')).toHaveAttribute('content', '105.00');
     window.history.replaceState({}, '', path);
     fireEvent.popState(window);
     expect(select).toHaveValue('200 mm');
     expect(JSON.parse(ld.textContent!).offers.price).toBe('75.00');
+    expect(JSON.parse(ld.textContent!).offers.hasMerchantReturnPolicy.merchantReturnDays).toBe(14);
     window.history.replaceState({}, '', selected);
     fireEvent.popState(window);
     expect(select).toHaveValue(large);
