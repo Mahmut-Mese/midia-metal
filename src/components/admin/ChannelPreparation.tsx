@@ -1,4 +1,5 @@
 import { channelNames, money } from "@/lib/adminChannels";
+import type { Suggestions } from "@/lib/channelDefaults";
 import {
     allocation, allocationTotal, reservedUnits, estimateProfit, inputValue, marketplaces,
     type Edit, type Marketplace, type PreparedItem,
@@ -9,6 +10,7 @@ export type Stock = { stock?: Count; safety_stock?: Count; held_stock?: number }
 type Props = {
     item: PreparedItem;
     edit: Edit;
+    suggestions: Suggestions;
     update: (patch: Edit) => void;
     stock: Stock;
     tracking: boolean;
@@ -20,9 +22,14 @@ const field = "mt-1 block w-full rounded-md border border-gray-300 bg-white px-2
 const summary = "cursor-pointer py-2 text-sm font-medium text-[#10275c]";
 const grid = "grid gap-3 sm:grid-cols-2";
 
-export default function ChannelPreparation({ item, edit, update, stock, tracking, google, prices }: Props) {
+export default function ChannelPreparation({ item, edit, suggestions, update, stock, tracking, google, prices }: Props) {
     const value = (key: keyof Edit) => inputValue(item, edit, key);
     const selected = marketplaces.filter(market => prices[market] !== undefined);
+    const amazonNew = selected.includes("amazon") && value("amazon_match") === "new";
+    const ebayNew = selected.includes("ebay") && value("ebay_match") === "new";
+    const active = google || selected.length > 0;
+    const barcode = Boolean(value("gtin").trim());
+    const exempt = Boolean(value("gtin_exemption").trim());
     // A saved local link is independent of a draft. Keep it accessible when
     // the draft is removed, including while an unlink is pending.
     const listings = marketplaces.filter(market => selected.includes(market)
@@ -37,14 +44,24 @@ export default function ChannelPreparation({ item, edit, update, stock, tracking
     const released = marketplaces.some(market => Number(item.preparation?.[`${market}_allocated`]) > 0 &&
         allocation(item, edit, market) === 0);
 
-    function input(key: keyof Edit, label: string, maxLength = 128, disabled = false) {
+    function input(key: keyof Edit, label: string, { maxLength = 128, disabled = false, optional = false }:
+        { maxLength?: number; disabled?: boolean; optional?: boolean | string } = {}) {
         const mode = key.endsWith("_allocated") || key === "gtin" ? "numeric" :
             key.endsWith("_pence") || key.endsWith("_bps") ? "decimal" : "text";
-        return <label className="block min-w-0">
-            {label}
-            <input type="text" className={field} inputMode={mode} maxLength={maxLength} disabled={disabled}
-                value={value(key)} onChange={event => update({ [key]: event.target.value })} />
-        </label>;
+        const suggestion = suggestions[key];
+        return <div className="min-w-0">
+            <label className="block">
+                {label}{optional && <span className="text-gray-600"> ({optional === true ? "optional" : optional})</span>}
+                <input type="text" className={field} inputMode={mode} maxLength={maxLength} disabled={disabled}
+                    value={value(key)} onChange={event => update({ [key]: event.target.value })} />
+            </label>
+            {suggestion && (value(key) === suggestion.value ?
+                <span className="text-gray-600">From {suggestion.source}{key === "brand" && suggestion.source === "manufacturer" && " · check brand"}</span>
+                : <button type="button" className="text-left text-indigo-700 underline underline-offset-2 [overflow-wrap:anywhere]"
+                    onClick={() => update({ [key]: suggestion.value })}>
+                    Use {suggestion.value} from {suggestion.source}
+                </button>)}
+        </div>;
     }
 
     function listing(market: Marketplace) {
@@ -64,7 +81,8 @@ export default function ChannelPreparation({ item, edit, update, stock, tracking
             });
         }
         return <div key={market} className="min-w-0 space-y-2">
-            {!removed && input(`${market}_category`, channelNames[channel] + " category", 255)}
+            {!removed && input(`${market}_category`, channelNames[channel] + " category", { maxLength: 255, optional: decision === "external" })}
+            {!removed && market === "ebay" && decision === "new" && <p>Enter the numeric eBay UK category ID.</p>}
             <label className="block">
                 {channelNames[channel]} listing decision
                 <select className={field} value={decision === "link" ? "link:" + id : decision}
@@ -101,13 +119,18 @@ export default function ChannelPreparation({ item, edit, update, stock, tracking
         <details className="pb-1">
             <summary className={summary}>Marketplace details {listings.length > 0 && "and listing matches"}</summary>
             <div className={grid}>
-                {input("brand", "Brand")}
-                {input("manufacturer", "Manufacturer")}
-                {input("gtin", "GTIN (barcode number)", 14)}
-                {input("mpn", "Manufacturer part number (MPN)")}
-                {input("gtin_exemption", "GTIN exemption reference", 255)}
+                {input("brand", "Brand", { optional: !active })}
+                {input("manufacturer", "Manufacturer", { optional: !selected.length })}
+                {input("gtin", "GTIN (barcode number)", { maxLength: 14,
+                    optional: !active || (!amazonNew && (exempt || "optional with an exemption")) })}
+                {input("mpn", "Manufacturer part number (MPN)", {
+                    optional: !ebayNew || amazonNew || barcode || (!exempt && "optional with a barcode") })}
+                {input("gtin_exemption", "GTIN exemption reference", { maxLength: 255,
+                    optional: !active || amazonNew || barcode || "optional with a GTIN" })}
             </div>
-            <p className="my-2">Use verified details for this size. Leave unknown values blank.</p>
+            <p className="my-2">Check these details before saving. They apply to this size across channels. Editing them leaves the website specifications unchanged.</p>
+            {amazonNew && <p className="mb-2">New Amazon UK listings require a valid GTIN.</p>}
+            {ebayNew && <p className="mb-2">For eBay UK, use an EAN or UPC{amazonNew ? "." : " or enter both the exemption reference and MPN."}</p>}
             {listings.length > 0 && <>
                 <p className="mb-2 font-medium text-[#10275c]">Review the last imported offers. Approved listings sync automatically when enabled.</p>
                 <div className={grid}>{listings.map(listing)}</div>
@@ -127,20 +150,21 @@ export default function ChannelPreparation({ item, edit, update, stock, tracking
                     : "Enable Track Stock and confirm the physical count in Stock details before allocating units."}</p>
                 <div className={grid + " mb-2"}>
                     {selected.map(market => <div key={market}>
-                        {input(`${market}_allocated`, channelNames[`${market}-uk`] + " units", 10,
-                            value(`${market}_match`) === "external" || (!counted && allocation(item, edit, market) === 0))}
+                        {input(`${market}_allocated`, channelNames[`${market}-uk`] + " units", {
+                            maxLength: 10, disabled: value(`${market}_match`) === "external" || (!counted && allocation(item, edit, market) === 0),
+                        })}
                     </div>)}
                 </div>
                 <p className="mb-2">Draft quantities are plans. Approval reserves units from website stock. Increasing an approved quantity reserves additional stock on save. Withdraw the listing before releasing it.</p>
             </details>
             <details>
                 <summary className={summary}>Costs and estimated profit</summary>
-                <p className="mb-2">Enter costs per unit excluding VAT. Prices include 20% VAT. Fees use the full selling price.
+                <p className="mb-2">These fields are only for profit estimates. Enter costs per unit excluding VAT. Prices include 20% VAT. Fees use the full selling price.
                     Margin uses sales excluding VAT. Enter 0 for a known zero cost.</p>
                 <div className="grid gap-3 sm:grid-cols-3">
-                    {input("unit_cost_pence", "Unit cost (£)")}
-                    {input("packaging_pence", "Packaging (£)")}
-                    {input("shipping_cost_pence", "Shipping cost (£)")}
+                    {input("unit_cost_pence", "Unit cost (£)", { optional: true })}
+                    {input("packaging_pence", "Packaging (£)", { optional: true })}
+                    {input("shipping_cost_pence", "Shipping cost (£)", { optional: true })}
                 </div>
                 <div className={grid + " my-3"}>
                     {selected.map(market => {
@@ -148,7 +172,7 @@ export default function ChannelPreparation({ item, edit, update, stock, tracking
                         const gross = prices[market];
                         const estimate = estimateProfit(gross, market, item, edit);
                         return <div key={market} className="min-w-0">
-                            {input(`${market}_fee_bps`, name + " fee (%)")}
+                            {input(`${market}_fee_bps`, name + " fee (%)", { optional: true })}
                             <div className="mt-2 rounded border border-gray-200 bg-white p-2 tabular-nums" aria-live="polite">
                                 {gross ? <strong>{name} · {money(gross)}</strong> : "Check the sale price."}
                                 {estimate ? <>

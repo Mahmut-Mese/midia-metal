@@ -13,8 +13,8 @@ import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
 import VariantColumnManager from "@/components/admin/VariantColumnManager";
 import DimensionInput from "@/components/admin/DimensionInput";
 import ProductCodeField from "@/components/admin/ProductCodeField";
-import ProductChannels, { channelChanges, createdDraftSummary, initialChannels, ProductDraftSummary, type Changes, type ChannelProduct } from "@/components/admin/ProductChannels";
-import { reservedUnits, preparationChanges, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
+import ProductChannels, { channelChanges, createdDraftSummary, initialChannels, productPreparationChanges, ProductDraftSummary, type Changes, type ChannelProduct } from "@/components/admin/ProductChannels";
+import { reservedUnits, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
 import { safeId, type AdminRoute } from "@/lib/adminChannels";
 import ProductInventory from "@/components/admin/ProductInventory";
 import RepeatedOptions, { repeatedRowCount } from "@/components/admin/RepeatedOptions";
@@ -364,13 +364,15 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
         ...product, image_alt_texts: { ...product.image_alt_texts, [url]: alt },
     }));
 
+    const rows = newSpecification.name.trim() || newSpecification.value.trim()
+        ? [...specificationRows, { ...newSpecification, id: nextSpecificationId.current }]
+        : specificationRows;
+    const specifications = Object.fromEntries(rows.map((row) => [row.name.trim(), row.value.trim()]));
+
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
         if (saving) return;
         try {
-            const rows = newSpecification.name.trim() || newSpecification.value.trim()
-                ? [...specificationRows, { ...newSpecification, id: nextSpecificationId.current }]
-                : specificationRows;
             const error = validateSpecifications(rows);
             setSpecificationError(error);
             if (error) {
@@ -391,14 +393,13 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
             }
             finalProduct.quantity_price_tiers = quantityPriceTiersForStorage(finalProduct.quantity_price_tiers || []);
             if (derivedPrice !== null && !finalProduct.price_on_request) finalProduct.price = derivedPrice.toFixed(2);
-            finalProduct.specifications = Object.fromEntries(rows.map((row) => [row.name.trim(), row.value.trim()]));
+            finalProduct.specifications = specifications;
 
             finalProduct.tags = tagsInput.split(",").map((tag) => tag.trim()).filter(Boolean);
             finalProduct.product_code = String(finalProduct.product_code ?? "").trim().toUpperCase();
             delete finalProduct.sku;
-            if (Object.keys(preparationEdits).length) {
-                finalProduct.preparation_changes = preparationChanges(finalProduct.channel_items, preparationEdits);
-            }
+            const preparation = productPreparationChanges(finalProduct, draftChanges, preparationEdits);
+            if (preparation.length) finalProduct.preparation_changes = preparation;
             delete finalProduct.channel_items;
             if (finalProduct.id) {
                 if (Object.keys(draftChanges).length) finalProduct.channel_changes = channelChanges(draftChanges);
@@ -1626,7 +1627,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                     <ProductCodeField name={currentProduct.name || ""} productId={currentProduct.id}
                                         value={currentProduct.product_code || ""}
                                         onChange={product_code => setCurrentProduct({ ...currentProduct, product_code })} />
-                                    <ProductChannels product={currentProduct} focusItem={focusItem ?? undefined}
+                                    <ProductChannels product={{ ...currentProduct, specifications }} focusItem={focusItem ?? undefined}
                                         preparationEdits={preparationEdits} onPrepare={setPreparationEdits}
                                         changes={draftChanges} onChange={setDraftChanges} />
                                     <div className="col-span-2">
@@ -1782,7 +1783,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                     <div className="col-span-2">
                                         <p id="specifications-label" className="block text-sm font-medium text-gray-700 mb-2">Specifications</p>
                                         <datalist id="product-fact-names">
-                                            {["Manufacturer", "Merchant SKU", "MPN", "Manufacturer reference", "Specification review", "Measurement reference", "Nominal thickness"].map(key => <option key={key} value={key} />)}
+                                            {["Brand", "Manufacturer", "Merchant SKU", "MPN", "GTIN", "EAN", "UPC", "Manufacturer reference", "Specification review", "Measurement reference", "Nominal thickness"].map(key => <option key={key} value={key} />)}
                                         </datalist>
                                         <div role="group" aria-labelledby="specifications-label" aria-describedby={specificationError ? "specifications-error" : undefined} className="space-y-3">
                                             {specificationRows.map((row, index) => (

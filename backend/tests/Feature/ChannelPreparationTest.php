@@ -108,6 +108,19 @@ class ChannelPreparationTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_editor_knows_when_shared_details_would_affect_an_approved_google_listing(): void
+    {
+        $product = $this->product();
+        $id = $product['variants'][0]['item_id'];
+        $this->save($product, ['brand' => 'Filter Co'], ['google-shopping' => true])->assertOk()
+            ->assertJsonPath('channel_items.0.has_approved_listing', false);
+        DB::table('channel_listings')->where('item_id', $id)->update(['approved_at' => now()]);
+        $items = $this->getJson('/api/admin/products?search=BF')->assertOk()->json('data.0.channel_items');
+        $this->assertTrue(collect($items)->sole('item_id', $id)['has_approved_listing']);
+        $this->assertFalse(collect($items)->sole('item_id', $product['variants'][1]['item_id'])['has_approved_listing']);
+        Http::assertNothingSent();
+    }
+
     public function test_invalid_changes_roll_back_the_entire_product_drafts_and_balances(): void
     {
         $product = $this->product();

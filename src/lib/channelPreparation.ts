@@ -15,6 +15,7 @@ export type PreparedItem = {
     preparation?: Preparation;
     reserved?: Record<Allocation, number>;
     approved?: Marketplace[];
+    has_approved_listing?: boolean;
     matches?: Partial<Record<`${Marketplace}-uk`, { listing_id: string; sku: string; title: string; conflict?: boolean; sku_mismatch?: boolean }[]>>;
     readiness?: Partial<Record<Destination, string[]>>;
 };

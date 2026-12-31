@@ -87,7 +87,7 @@ export default function ProductInventory({ product, allocations = {}, sizeStockV
                                     onChange={e => update(simple ? { stock_quantity: e.target.value } : { stock: e.target.value })} />
                             </label>}
                             <label className="text-xs text-gray-600 md:w-24">
-                                Safety stock
+                                Safety stock (optional)
                                 <input type="number" min="0" step="1" value={row.safety_stock ?? 0} className={field}
                                     aria-label={`Safety stock for ${name}`}
                                     onChange={e => update({ safety_stock: e.target.value })} />

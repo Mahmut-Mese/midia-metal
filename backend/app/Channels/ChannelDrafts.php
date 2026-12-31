@@ -113,6 +113,7 @@ class ChannelDrafts
                 'item_id' => $item->id, 'sku' => $item->sku, 'size' => implode(' · ', $item->selection),
                 'website_price_pence' => $price, 'issues' => $this->issues($product, $item, $price),
                 'readiness' => $readiness,
+                'has_approved_listing' => $item->channelDrafts->contains(fn ($draft) => $draft->approved_at !== null),
                 'drafts' => $item->channelDrafts->map->only(['channel', 'price_override_pence'])->values(),
             ];
         })->values()->all();

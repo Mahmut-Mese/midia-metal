@@ -31,14 +31,14 @@ const product = {
     channel_items: [item, { ...item, item_id: "second", sku: "FILTER-B", size: "B", drafts: [], preparation: {} }],
 };
 
-async function open(tracking = true, linked = false) {
+async function open(tracking = true, linked = false, override = {}) {
     const channel_items = linked ? [{ ...item, preparation: {
         ...item.preparation, amazon_match: "link", amazon_listing_id: "A1",
     } }] : product.channel_items;
     fetchMock.mockReset().mockImplementation(async (url, options) => {
         if (url === "/v1/settings" || url === "/admin/product-category-list") return [];
         if (options?.method === "PUT") return product;
-        return { data: [{ ...product, track_stock: tracking, channel_items }] };
+        return { data: [{ ...product, track_stock: tracking, channel_items, ...override }] };
     });
     render(<AdminProducts />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit Filters" }));
@@ -50,6 +50,80 @@ async function save() {
     return JSON.parse(request()[1].body as string);
 }
 const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+it("copies current specifications into an eBay draft while saving independent edits and an inherited website price", async () => {
+    await open(false, false, {
+        price: "£720.00", variant_mode: "legacy", item_id: "first", variants: [], specifications: { Manufacturer: "Fläkt Woods", MPN: "ABC" },
+        channel_items: [{ ...item, drafts: [], preparation: {}, website_price_pence: 72000 }],
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "eBay UK" }));
+    const price = screen.getByLabelText("eBay UK price in pounds");
+    expect(price).toHaveValue("720.00");
+    change("Price", "725");
+    expect(price).toHaveValue("725.00");
+    change("eBay UK price in pounds", "800.50");
+    change("Price", "730");
+    expect(price).toHaveValue("800.50");
+    fireEvent.click(screen.getByRole("button", { name: "Use website price for eBay UK" }));
+    expect(price).toHaveValue("730.00");
+    fireEvent.click(screen.getByText(/Marketplace details/));
+    expect(screen.getByLabelText("Manufacturer")).toHaveValue("Fläkt Woods");
+    expect(screen.getByLabelText("Brand")).toHaveValue("Fläkt Woods");
+    expect(screen.getByText(/From manufacturer/)).toBeVisible();
+    expect(screen.getByLabelText("Manufacturer part number (MPN) (optional)")).toHaveValue("ABC");
+    change("Brand", "Fan brand");
+    change("Specification 1 value", "Revised manufacturer");
+    expect(screen.getByLabelText("Manufacturer")).toHaveValue("Revised manufacturer");
+    expect(screen.getByLabelText("Brand")).toHaveValue("Fan brand");
+    change("New specification name", "eBay UK category ID");
+    change("New specification value", "45678");
+    expect(screen.getByLabelText("eBay UK category")).toHaveValue("45678");
+    change("eBay UK category", "12345");
+    const saved = await save();
+    expect(saved.specifications).toEqual({ Manufacturer: "Revised manufacturer", MPN: "ABC", "eBay UK category ID": "45678" });
+    expect(saved.channel_changes).toEqual([{ item_id: "first", channel: "ebay-uk", selected: true, price_override_pence: null }]);
+    expect(saved.preparation_changes).toEqual([{ item_id: "first", brand: "Fan brand",
+        manufacturer: "Revised manufacturer", mpn: "ABC", ebay_category: "12345" }]);
+});
+
+it("keeps an override on its own size and follows the one-unit website price on the other", async () => {
+    await open(true, false, {
+        channel_items: [
+            { ...item, drafts: [{ channel: "ebay-uk", price_override_pence: 12500 }] },
+            { ...product.channel_items[1], drafts: [{ channel: "ebay-uk", price_override_pence: null }] },
+        ],
+        quantity_price_tiers: [{ min_quantity: 1, max_quantity: 2, price: 110 }],
+    });
+    const price = () => screen.getByLabelText("eBay UK price in pounds");
+    expect(price()).toHaveValue("125.00");
+    change("Product or size", "second");
+    expect(price()).toHaveValue("110.00");
+    change("eBay UK price in pounds", "119.95");
+    change("Product or size", "first");
+    expect(price()).toHaveValue("125.00");
+    const body = await save();
+    expect(body.channel_changes).toEqual([{ item_id: "second", channel: "ebay-uk", selected: true, price_override_pence: 11995 }]);
+    expect(body).not.toHaveProperty("preparation_changes");
+});
+
+it("changes optional labels with Google, eBay and Amazon listing requirements", async () => {
+    await open(true, false, { channel_items: [{ ...item, drafts: [], matches: {}, preparation: {} }] });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Google Shopping/ }));
+    expect(screen.getByLabelText("Manufacturer (optional)")).toBeEnabled();
+    expect(screen.getByLabelText("Brand")).toBeEnabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "eBay UK" }));
+    expect(screen.getByLabelText("Manufacturer")).toBeEnabled();
+    expect(screen.getByLabelText("eBay UK fee (%) (optional)")).toBeEnabled();
+    change("eBay UK listing decision", "new");
+    change("GTIN exemption reference (optional with a GTIN)", "Confirmed by supplier");
+    expect(screen.getByLabelText("Manufacturer part number (MPN)")).toBeEnabled();
+    change("GTIN (barcode number) (optional)", "036000291452");
+    expect(screen.getByLabelText("Manufacturer part number (MPN) (optional)")).toBeEnabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Amazon UK" }));
+    change("Amazon UK listing decision", "new");
+    expect(screen.getByLabelText("GTIN (barcode number)")).toBeEnabled();
+    expect(screen.getByLabelText("GTIN exemption reference (optional)")).toBeEnabled();
+});
 
 it("plans the selected size without reducing website stock, and saves only product edits and the explicit link", async () => {
     await open();
@@ -71,7 +145,7 @@ it("plans the selected size without reducing website stock, and saves only produ
     expect(screen.getByText("Link on save · A1")).toBeVisible();
     change("Product or size", "second");
     expect(screen.queryByLabelText("Amazon UK units")).toBeNull();
-    change("Brand", "Test");
+    change("Brand (optional)", "Test");
     change("Product or size", "first");
     expect(screen.getByLabelText("Amazon UK units")).toHaveValue("4");
     const body = await save();
@@ -100,10 +174,10 @@ it("allows explicit unlinking after draft removal and shows Google's shared stoc
 it("calculates margin only with all costs, preserves explicit zeros and releases a removed draft", async () => {
     await open();
     fireEvent.click(screen.getByText("Costs and estimated profit"));
-    change("Packaging (£)", "0");
-    change("Shipping cost (£)", "5.00");
+    change("Packaging (£) (optional)", "0");
+    change("Shipping cost (£) (optional)", "5.00");
     expect(screen.queryByText(/Estimated profit £/)).toBeNull();
-    change("Amazon UK fee (%)", "12.50");
+    change("Amazon UK fee (%) (optional)", "12.50");
     expect(screen.getByText("Estimated profit £60.00 · Margin 60.0%")).toBeVisible();
     change("Amazon UK price in pounds", "60");
     expect(screen.getByText("Estimated profit £17.50 · Margin 35.0%")).toBeVisible();
