@@ -50,6 +50,9 @@ test('new products track stock and keep a separate price, count and SKU for each
   const reopened = await loaded.json();
   expect(reopened.variants).toHaveLength(4);
   await expect(tracking).toBeChecked();
+  const matrix = editor.getByRole('button', { name: 'Price matrix', exact: true });
+  await matrix.click();
+  await expect(editor.getByRole('table', { name: 'Prices, stock and shipping by size' })).toBeVisible();
   for (const { colour, size, price, stock } of rows) {
     const attributes = { Colour: colour, Size: size };
     const saved = created.variants.find(row => row.attributes.Colour === colour && row.attributes.Size === size);
@@ -127,16 +130,19 @@ test('cloning a combination copies stock and editable offers into a separate SKU
   expect(created.status(), await created.text()).toBe(201);
   const product = await created.json();
   const editor = page.getByRole('dialog', { name: 'Edit Product' });
-  const open = async () => {
-    await page.goto('/admin/products?edit=' + product.id);
-    await editor.getByRole('tab', { name: 'Prices & stock' }).click();
-  };
-  const table = editor.getByRole('table', { name: 'Prices and stock by size' });
+  const open = () => page.goto('/admin/products?edit=' + product.id);
+  const table = editor.getByRole('table', { name: 'Prices, stock and shipping by size' });
+  const shipping = (name: string) => table.getByRole('group', { name: 'Shipping for ' + name, exact: true });
+  const originalParcel = shipping(product.variants[0].sku);
   const clone = page.getByRole('button', { name: 'Clone', exact: true });
   const rows = table.getByRole('row').filter({ has: clone });
   const original = rows.first();
   const copy = rows.nth(1);
   await open();
+  await editor.getByLabel('Measurement unit').selectOption('mm');
+  await originalParcel.getByLabel('Weight (kg)').fill('2');
+  await originalParcel.getByLabel('Length (mm)').fill('100');
+  await originalParcel.getByLabel(/^Own parcel for /).check();
   await original.getByLabel(/^eBay UK stock for /).fill('0');
   await original.getByLabel(/^eBay UK stock for /).fill('1');
   await expect(original.getByText('Cap 1', { exact: true })).toBeVisible();
@@ -152,11 +158,19 @@ test('cloning a combination copies stock and editable offers into a separate SKU
   await expect(copy.getByLabel(/^Amazon UK price in pounds for /)).toHaveValue('679.95');
   await expect(copy.getByLabel(/^eBay UK price in pounds for /)).toHaveValue('651.00');
   await expect(copy.getByText('Cap 1', { exact: true })).toBeVisible();
+  const cloneParcel = shipping('Row 2');
+  await expect(cloneParcel.getByLabel('Weight (kg)')).toHaveValue('2');
+  await expect(cloneParcel.getByLabel('Length (mm)')).toHaveValue('100');
+  await expect(cloneParcel.getByLabel(/^Own parcel for /)).toBeChecked();
 
   await copy.getByLabel('Type', { exact: true }).fill('xy');
   await copy.getByLabel('Type', { exact: true }).blur();
   await copy.getByLabel(/^Website price in pounds for /).fill('700.00');
   await copy.getByLabel(/^Physical stock for /).fill('3');
+  await cloneParcel.getByLabel('Length (mm)').fill('150');
+  await cloneParcel.getByLabel(/^Own parcel for /).uncheck();
+  await expect(originalParcel.getByLabel('Length (mm)')).toHaveValue('100');
+  await expect(originalParcel.getByLabel(/^Own parcel for /)).toBeChecked();
   await copy.getByRole('checkbox', { name: / on Google Shopping$/ }).uncheck();
   await expect(original.getByLabel('Type', { exact: true })).toHaveValue('xx');
   await expect(original.getByLabel(/^Physical stock for /)).toHaveValue('1');
@@ -168,20 +182,32 @@ test('cloning a combination copies stock and editable offers into a separate SKU
   const result = await saved.json();
   expect(result.variants).toHaveLength(2);
   const [source, added] = result.variants;
-  expect(source).toMatchObject({ item_id: product.variants[0].item_id, sku: product.variants[0].sku, stock: 1 });
+  expect(source).toMatchObject({
+    item_id: product.variants[0].item_id, sku: product.variants[0].sku, stock: 1,
+    shipping_weight_kg: 2, shipping_length_cm: 10, ships_separately: true,
+  });
   expect(added).toMatchObject({
     item_id: expect.any(String), sku: expect.any(String), attributes: { Colour: 'red', Type: 'xy' }, price: '£700.00', stock: 3,
+    shipping_weight_kg: 2, shipping_length_cm: 15, ships_separately: false,
   });
   expect(added.item_id).not.toBe(source.item_id);
   expect(added.sku).not.toBe(source.sku);
   await expect(editor).toHaveCount(0);
   await open();
+  await expect(originalParcel.getByLabel('Length (mm)')).toHaveValue('100');
+  await expect(shipping(added.sku).getByLabel('Length (mm)')).toHaveValue('150');
+  await expect(shipping(added.sku).getByLabel(/^Own parcel for /)).not.toBeChecked();
   await expect(original.getByRole('checkbox', { name: / on Google Shopping$/ })).toBeChecked();
   await expect(copy.getByRole('checkbox', { name: / on Google Shopping$/ })).not.toBeChecked();
   await expect(copy.getByLabel(/^Amazon UK price in pounds for /)).toHaveValue('679.95');
   await expect(copy.getByLabel(/^eBay UK price in pounds for /)).toHaveValue('700.00');
   await expect(copy.getByLabel(/^Amazon UK stock for /)).toHaveValue('3');
   await expect(copy.getByLabel(/^eBay UK stock for /)).toHaveValue('1');
+
+  await page.setViewportSize({ width: 1110, height: 840 });
+  await originalParcel.getByLabel('Weight (kg)').scrollIntoViewIfNeeded();
+  await expect(originalParcel.getByLabel(/^Own parcel for /)).toBeInViewport();
+  await expect(original.getByRole('button', { name: 'Clone', exact: true })).toBeInViewport();
 
   // The browser suite shares one database. Leave no marketplace drafts for other tests.
   const cleanup = await page.request.put('/api/admin/products/' + product.id, { data: {

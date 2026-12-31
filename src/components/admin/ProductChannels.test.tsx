@@ -26,7 +26,7 @@ it("summarises selection by size and provides a single jump to edit offers", () 
     expect(panel.getByRole("checkbox", { name: "Google Ads for all sizes" })).not.toBeChecked();
     expect(panel.queryByRole("spinbutton")).toBeNull();
     expect(panel.queryByRole("textbox")).toBeNull();
-    fireEvent.click(panel.getByRole("button", { name: "Edit prices and stock by size" }));
+    fireEvent.click(panel.getByRole("button", { name: "Edit prices, stock and shipping" }));
     expect(onEditSizes).toHaveBeenCalledOnce();
     const changes: Changes = {
         "firstgoogle-ads": { item_id: "first", channel: "google-ads", selected: true, price: "" },
@@ -150,7 +150,7 @@ it("updates QA publication warnings from edits before saving, independently of l
     expect(notice).toBeVisible();
     rerender(panel({ amazon_category: "Filters" }));
     expect(notice).not.toHaveTextContent("Category missing");
-    expect(notice).toHaveTextContent("Assign units");
+    expect(notice).toHaveTextContent("Assign stock to this size.");
     rerender(panel({ amazon_category: "Filters", amazon_allocated: "1" }));
     expect(notice).toHaveTextContent("Amazon UK uses the sandbox only.");
     expect(notice).not.toHaveTextContent("Issues to resolve");

@@ -158,12 +158,12 @@ function nextAction(product: ChannelProduct, item: ChannelItem | undefined, edit
     const variant = product.variants?.find(row => (row.item_id || row.client_key) === item.item_id);
     const stock = variant ?? (product.variants?.length ? {} : { ...product, stock: product.stock_quantity });
     if (market && !sharesStock(item, market)) {
-        if (!allocation(item, edit, market)) return "Assign units in Prices & stock.";
+        if (!allocation(item, edit, market)) return "Assign stock to this size.";
     } else {
         const available = availableUnits(item, edit, stock, Boolean(product.track_stock));
         const cap = market && (edit[`${market}_allocated`] ?? item.stock_limits?.[market] ?? "all");
         if (available == null || available <= 0 || (market && cap !== "all" && !Number(cap)))
-            return "Check availability in Prices & stock.";
+            return "Check the available stock for this size.";
     }
     if (market && (!decision || decision === "unreviewed")) return "Choose a listing decision in Marketplace details.";
     if (market && decision === "new" && item.matches?.[`${market}-uk`]?.length) return "Review possible matches in Marketplace details.";
@@ -304,7 +304,7 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
                 <span className="text-xs text-slate-600">Select all sizes or edit individual rows below.</span>
                 {onEditSizes && <button type="button" onClick={onEditSizes}
                     className="text-xs font-medium text-indigo-700 underline underline-offset-2 sm:ml-auto">
-                    Edit prices and stock by size
+                    Edit prices, stock and shipping
                 </button>}
             </div>
             <ChannelOverview product={product} items={items} changes={changes} blocked={blocked} publication={publication}

@@ -30,6 +30,14 @@ async function openEditor(tracking: boolean, override = {}) {
   fireEvent.click(await screen.findByRole('button', { name: 'Edit Panels' }));
 }
 
+function openMatrix() {
+  const toggle = screen.getByRole('button', { name: 'Price matrix' });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  return toggle;
+}
+
 async function save() {
   fireEvent.click(screen.getByRole('button', { name: 'Save Product' }));
   const update = () => fetchMock.mock.calls.find(([, options]) => options?.method === 'PUT');
@@ -39,13 +47,20 @@ async function save() {
 
 it('changes only the chosen colour and size, preserving SKUs, stock and missing combinations', async () => {
   await openEditor(true);
-  expect(screen.getByRole('tab', { name: 'Price matrix' })).toHaveAttribute('aria-selected', 'true');
+  const price = screen.getByLabelText('Website price in pounds for PANEL-B100');
+  const shipping = screen.getByRole('group', { name: 'Shipping for PANEL-B100' });
+  expect(price).toBeVisible();
+  expect(shipping).toBeVisible();
+  const toggle = openMatrix();
   expect(screen.getByRole('button', { name: 'Add Blue / 10X20X150' })).toBeEnabled();
   expect(screen.queryByLabelText('Price for Blue / 10X20X150')).toBeNull();
   expect(screen.queryByLabelText('Stock for Blue / 10X20X150')).toBeNull();
   expect(screen.getByLabelText<HTMLInputElement>('Stock for Red / 10X20X150').value).toBe('0');
   fireEvent.change(screen.getByLabelText('Price for Blue / 10X20X100'), { target: { value: '129.95' } });
-  fireEvent.mouseDown(screen.getByRole('tab', { name: 'Prices & stock' }), { button: 0 });
+  expect(price).toHaveValue('129.95');
+  expect(shipping).toBeVisible();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
   for (const row of variants) {
     const input = screen.getByLabelText<HTMLInputElement>('Website price in pounds for ' + row.sku);
     expect(input.value).toBe(row.item_id === 'b' ? '129.95' : row.price.slice(1));
@@ -64,6 +79,7 @@ it('respects disabled tracking on an existing product and starts each new produc
   await openEditor(false);
   const tracking = () => screen.getByRole('checkbox', { name: 'Track Stock' });
   expect(tracking()).not.toBeChecked();
+  openMatrix();
   expect(screen.queryByLabelText('Stock for Red / 10X20X100')).toBeNull();
   expect((await save()).track_stock).toBe(false);
   fireEvent.click(await screen.findByRole('button', { name: 'Add Product' }));
@@ -77,6 +93,7 @@ it('respects disabled tracking on an existing product and starts each new produc
 
 it('requires the missing pair to have its own price and never substitutes the starting price', async () => {
   await openEditor(true);
+  openMatrix();
   fireEvent.click(screen.getByRole('button', { name: 'Add Blue / 10X20X150' }));
   const input = screen.getByLabelText('Price for Blue / 10X20X150');
   expect(input).toHaveValue('');
@@ -94,6 +111,7 @@ it('requires the missing pair to have its own price and never substitutes the st
 
 it('adds only new values without filling intentional gaps or overwriting original rows', async () => {
   await openEditor(true);
+  openMatrix();
   fireEvent.click(screen.getByRole('button', { name: 'Add values' }));
   fireEvent.change(screen.getByLabelText('Colour values'), { target: { value: 'Red, Green, Green' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add 2 combinations' }));

@@ -38,8 +38,9 @@ test('admin edits variant measurements without a product shipping panel and a mi
 
   const editDivider = page.getByRole('button', { name: `Edit ${divider.name}`, exact: true });
   await editDivider.click();
-  await page.getByRole('tab', { name: 'Shipping & packaging' }).click();
-  const row = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Clone', exact: true }) });
+  const table = page.getByRole('table', { name: 'Prices, stock and shipping by size' });
+  const row = table.getByRole('group', { name: `Shipping for ${divider.variants[0].sku}`, exact: true });
+  await expect(table.getByLabel(`Website price in pounds for ${divider.variants[0].sku}`, { exact: true })).toHaveValue('10.00');
   const weight = row.getByRole('spinbutton', { name: 'Weight (kg)' });
   const length = row.getByRole('spinbutton', { name: 'Length (cm)' });
   const width = row.getByRole('spinbutton', { name: 'Width (cm)' });
@@ -74,7 +75,6 @@ test('admin edits variant measurements without a product shipping panel and a mi
 
   await page.reload();
   await editDivider.click();
-  await page.getByRole('tab', { name: 'Shipping & packaging' }).click();
   await expect(weight).toHaveValue('3.25');
   await expect(length).toHaveValue('175');
   await expect(width).toHaveValue('4');

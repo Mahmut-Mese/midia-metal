@@ -13,7 +13,7 @@ import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
 import VariantColumnManager from "@/components/admin/VariantColumnManager";
 import CombinationMatrix, { ExistingSizes } from "@/components/admin/CombinationMatrix";
 import { combinationError, combinationMatrix } from "@/lib/combinationMatrix";
-import VariantEditor, { type VariantTab } from "@/components/admin/VariantEditor";
+import VariantEditor from "@/components/admin/VariantEditor";
 import ProductCodeField from "@/components/admin/ProductCodeField";
 import ProductChannels, { createdDraftSummary, initialChannels, ProductDraftSummary, type Changes, type ChannelProduct } from "@/components/admin/ProductChannels";
 import { reservedUnits, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
@@ -104,7 +104,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     const [tagsInput, setTagsInput] = useState("");
     const [newSizeVariant, setNewSizeVariant] = useState(createEmptySizeVariant());
     const [newCombinationVariant, setNewCombinationVariant] = useState(createEmptyCombinationVariant());
-    const [variantTab, setVariantTab] = useState<VariantTab>("prices");
+    const [matrixOpen, setMatrixOpen] = useState(false);
     const [collapsedCombinationGroups, setCollapsedCombinationGroups] = useState<Record<string, boolean>>({});
     const [checkCombinations, setCheckCombinations] = useState(false);
     const [newCombinationOptionName, setNewCombinationOptionName] = useState("");
@@ -322,7 +322,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
         setNewCombinationVariant(createEmptyCombinationVariant(prod?.combination_variant_options_draft || prod?.variant_options || []));
         setNewCombinationOptionName("");
         setCheckCombinations(false);
-        setVariantTab(nextProduct.variant_mode === "combination" ? "matrix" : "prices");
+        setMatrixOpen(nextProduct.variant_mode === "combination" && !nextProduct.variants.length);
         setCollapsedCombinationGroups({});
         setIsEditing(true);
     };
@@ -453,7 +453,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
 
                 if (combinationIssue) {
                     setCheckCombinations(true);
-                    setVariantTab(matrix ? "matrix" : "prices");
                     requestAnimationFrame(() => document.getElementById("combination-error")?.scrollIntoView?.({ block: "center" }));
                     return;
                 }
@@ -925,7 +924,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     };
 
     const setProductVariantMode = (nextMode: "legacy" | "combination") => {
-        setVariantTab(nextMode === "combination" ? "matrix" : "prices");
+        setMatrixOpen(nextMode === "combination");
         setCurrentProduct((prev: any) => {
             if (!prev || prev.variant_mode === nextMode) {
                 return prev;
@@ -1186,7 +1185,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     }, []);
 
     const editStock = (index: number) => {
-        setVariantTab("prices");
         const group = combinationGroups.find(group => group.items.some(item => item.index === index));
         if (group && collapsedCombinationGroups[group.key]) {
             setCollapsedCombinationGroups(prev => ({ ...prev, [group.key]: false }));
@@ -1223,7 +1221,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
             })),
         }));
         setNewCombinationVariant(prev => ({ ...prev, attributes: { Colour: "", ...prev.attributes } }));
-        setVariantTab("matrix");
+        setMatrixOpen(true);
     }
 
     function addPairs(pairs: [string, string][]) {
@@ -1240,13 +1238,10 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
         }));
     }
 
-    const editPrices = () => {
-        setVariantTab("prices");
-        requestAnimationFrame(() => {
-            const tab = document.querySelector<HTMLElement>("#product-variants [data-variant-prices]");
-            tab?.scrollIntoView({ block: "start" });
-            tab?.focus({ preventScroll: true });
-        });
+    const editSizes = () => {
+        const editor = document.getElementById("product-variants");
+        editor?.scrollIntoView?.({ block: "start" });
+        editor?.focus({ preventScroll: true });
     };
 
     const editVariant = (index: number | null, field: string, value: unknown) => {
@@ -1431,7 +1426,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                     <ProductCodeField name={currentProduct.name || ""} productId={currentProduct.id}
                                         value={currentProduct.product_code || ""}
                                         onChange={product_code => setCurrentProduct({ ...currentProduct, product_code })} />
-                                    <ProductChannels onEditSizes={editPrices} product={{ ...editorProduct, specifications }} publication={publication} ebayReady={ebayReady} focusItem={focusItem ?? undefined}
+                                    <ProductChannels onEditSizes={editSizes} product={{ ...editorProduct, specifications }} publication={publication} ebayReady={ebayReady} focusItem={focusItem ?? undefined}
                                         preparationEdits={preparationEdits} onPrepare={setPreparationEdits}
                                         changes={draftChanges} onChange={setDraftChanges} />
                                     <div className="col-span-2">
@@ -1904,7 +1899,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                                 <div className="rounded-md border border-gray-200 bg-white p-4">
                                                     <p className="text-xs font-bold uppercase tracking-wider text-gray-500">Sellable Attributes</p>
                                                     <p className="mt-1 text-xs text-gray-500">
-                                                        Add two attributes for a custom price matrix, or use Prices &amp; stock for individual rows.
+                                                        Add two attributes to set prices in a matrix, or edit each combination below.
                                                     </p>
                                                                     <div className="mt-3 flex flex-wrap gap-2">
                                                                         {combinationOptionNames.filter((o) => o.toLowerCase() !== "tab").map((optionName) => (
@@ -1970,7 +1965,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                         <VariantEditor
                                             product={editorProduct}
                                             channelState={{ changes: draftChanges, edits: preparationEdits, onChange: setDraftChanges, onPrepare: setPreparationEdits }}
-                                            tab={variantTab} onTab={setVariantTab}
+                                            matrixOpen={matrixOpen} onToggleMatrix={() => setMatrixOpen(open => !open)}
                                             onTracking={track_stock => setCurrentProduct((prev: typeof currentProduct) => ({ ...prev, track_stock }))}
                                             matrix={matrix && <CombinationMatrix key={JSON.stringify(matrix.axes)}
                                                 matrix={matrix} variants={currentProduct.variants} tracking={currentProduct.track_stock}

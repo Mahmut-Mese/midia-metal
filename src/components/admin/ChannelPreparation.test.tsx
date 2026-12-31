@@ -48,8 +48,6 @@ async function open(tracking = true, linked = false, override = {}) {
     });
     render(<QueryClientProvider client={new QueryClient()}><AdminProducts /></QueryClientProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Edit Filters" }));
-    const prices = screen.getByRole("tab", { name: "Prices & stock" });
-    if (prices.getAttribute("aria-selected") !== "true") fireEvent.mouseDown(prices, { button: 0 });
 }
 async function save() {
     fireEvent.click(screen.getByRole("button", { name: "Save Product" }));
@@ -106,7 +104,7 @@ it("shares all available stock across both marketplaces and saves a separate cap
     })]);
 });
 
-it("unlocks a single product’s marketplace stock when tracking is enabled and preserves its identity", async () => {
+it("saves parcel details and marketplace stock on a single product without creating a size", async () => {
     await open(false, false, {
         variant_mode: "legacy", item_id: "first", variants: [], stock_quantity: 22,
         channel_items: [{ ...item, stock_limits: { amazon: null, ebay: null } }],
@@ -119,8 +117,11 @@ it("unlocks a single product’s marketplace stock when tracking is enabled and 
     change("Physical stock for FILTER-A", "8");
     expect(screen.getByLabelText("Amazon UK stock for FILTER-A")).toHaveValue(8);
     change("Amazon UK stock for FILTER-A", "2");
+    const shipping = within(screen.getByRole("group", { name: "Shipping for FILTER-A" }));
+    fireEvent.change(shipping.getByLabelText("Weight (kg)"), { target: { value: "1.25" } });
+    fireEvent.click(shipping.getByLabelText("Own parcel for FILTER-A"));
     const saved = await save();
-    expect(saved).toMatchObject({ item_id: "first", track_stock: true, variants: [] });
+    expect(saved).toMatchObject({ item_id: "first", track_stock: true, variants: [], shipping_weight_kg: 1.25, ships_separately: true });
     expect(Number(saved.stock_quantity)).toBe(8);
     expect(saved.preparation_changes).toEqual([{ item_id: "first", amazon_allocated: 2 }]);
 });

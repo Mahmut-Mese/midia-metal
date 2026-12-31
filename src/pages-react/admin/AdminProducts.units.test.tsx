@@ -77,7 +77,6 @@ async function mountProducts(fixtures = [product()]) {
 
 async function editProduct(name: string) {
   fireEvent.click(await screen.findByRole('button', { name: `Edit ${name}` }));
-  fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Shipping & packaging' }), { button: 0 });
   await screen.findByRole('combobox', { name: 'Measurement unit' });
 }
 
@@ -235,19 +234,26 @@ describe('product measurement units', () => {
     expect(saved.variant_table_columns.size.find((column: { key: string }) => column.key === 'shipping_length_cm').label).toBe('Overall length (cm)');
   });
 
-  it.each<Mode>(['legacy', 'combination'])('converts a new %s row while it is still a draft and saves canonical centimetres', async mode => {
+  it.each<Mode>(['legacy', 'combination'])('adds a new %s row with price, stock and parcel details together, saving canonical centimetres', async mode => {
     const fixture = product(mode);
     await mountProducts([fixture]);
     changeUnit('m');
     for (const [axis, value] of [['Length', '1.25'], ['Width', '0.5'], ['Height', '0.2']] as const) {
       fireEvent.change(draftDimension(axis, 'm'), { target: { value } });
     }
-    const draftRow = draftDimension('Length', 'm').closest('tr')!;
-    if (mode === 'combination') fireEvent.change(within(draftRow).getByPlaceholderText('Finish'), { target: { value: 'Polished' } });
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Prices & stock' }), { button: 0 });
-    fireEvent.change(screen.getByLabelText('Website price in pounds for new size'), { target: { value: '31.50' } });
-    fireEvent.change(screen.getByLabelText('Physical stock for new size'), { target: { value: '3' } });
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Shipping & packaging' }), { button: 0 });
+    const table = within(screen.getByRole('table', { name: 'Prices, stock and shipping by size' }));
+    const shipping = within(table.getByRole('group', { name: 'Shipping for new size' }));
+    const price = table.getByLabelText('Website price in pounds for new size');
+    const count = table.getByLabelText('Physical stock for new size');
+    const weight = shipping.getByRole('spinbutton', { name: 'Weight (kg)' });
+    const parcel = shipping.getByRole('checkbox', { name: 'Own parcel for new size' });
+    const draftRow = within(price.closest('tr')!);
+    for (const input of [price, count, weight, parcel]) expect(input).toBeVisible();
+    if (mode === 'combination') fireEvent.change(draftRow.getByPlaceholderText('Finish'), { target: { value: 'Polished' } });
+    fireEvent.change(price, { target: { value: '31.50' } });
+    fireEvent.change(count, { target: { value: '3' } });
+    fireEvent.change(weight, { target: { value: '4.75' } });
+    fireEvent.click(parcel);
 
     changeUnit('mm');
     expect(draftDimension('Length', 'mm')).toHaveValue(1250);
@@ -255,7 +261,11 @@ describe('product measurement units', () => {
     expect(draftDimension('Height', 'mm')).toHaveValue(200);
     changeUnit('cm');
     expect(draftDimension('Length', 'cm')).toHaveValue(125);
-    fireEvent.click(within(draftDimension('Length', 'cm').closest('tr')!).getByRole('button', { name: 'Add' }));
+    expect(price).toHaveValue('31.50');
+    expect(count).toHaveValue(3);
+    expect(weight).toHaveValue(4.75);
+    expect(parcel).toBeChecked();
+    fireEvent.click(draftRow.getByRole('button', { name: 'Add' }));
     changeUnit('m');
     expect(dimensionInputs('Length', 'm')[1]).toHaveValue(1.25);
     expect(draftDimension('Length', 'm')).toHaveValue(null);
@@ -265,7 +275,10 @@ describe('product measurement units', () => {
     expect(saved.variants).toHaveLength(2);
     expect(saved.variants[0]).toMatchObject({ shipping_length_cm: 100, shipping_width_cm: 50, shipping_height_cm: 20, stock: 7, custom_fields: { part_number: 'KEEP-100' } });
     if (mode === 'legacy') expect(saved.variants[0].value).toBe(sizeValue);
-    expect(saved.variants[1]).toMatchObject({ shipping_length_cm: 125, shipping_width_cm: 50, shipping_height_cm: 20, stock: 3 });
+    expect(saved.variants[1]).toMatchObject({
+      shipping_length_cm: 125, shipping_width_cm: 50, shipping_height_cm: 20,
+      stock: 3, shipping_weight_kg: 4.75, ships_separately: true,
+    });
     expect(Number(String(saved.variants[1].price).replace('£', ''))).toBe(31.5);
     if (mode === 'combination') expect(saved.variants[1].attributes).toEqual({ Finish: 'Polished' });
     else expect(saved.variants[1].value).toBe('Size : H 500 x W 1250 x D 200mm (19.69" x 49.21" x 7.87")');

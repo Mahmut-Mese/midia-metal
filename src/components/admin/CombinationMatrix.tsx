@@ -83,7 +83,7 @@ export default function CombinationMatrix({ matrix, variants, add, update, track
             </>}
             <p className="text-xs leading-5 text-gray-600">
                 {!empty && "Enter a price for each pair. "}{tracking && "New pairs start with 0 stock. "}
-                Use Prices &amp; stock to edit individual rows and marketplace offers.
+                Edit shipping and marketplace offers in the rows below.
             </p>
             {hasTiers && <p className="text-xs text-amber-800">Quantity pricing overrides these prices for quantities covered by a tier.</p>}
         </div>
