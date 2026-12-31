@@ -342,6 +342,9 @@ it("keeps unsaved clones out of channel edits and discards the choices for a rem
     expect(screen.queryByLabelText("Offer FILTER-B on eBay UK")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Clone" }));
     expect(screen.getAllByLabelText(/Offer .* on Amazon UK/)).toHaveLength(1);
+    const clonedFinish = screen.getAllByLabelText("Finish")[1];
+    fireEvent.change(clonedFinish, { target: { value: "C" } });
+    fireEvent.blur(clonedFinish);
     const body = await save();
     expect(body).not.toHaveProperty("channel_changes");
     expect(body).not.toHaveProperty("preparation_changes");

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Copy, Trash2 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { buildVariantValueFromDimensions, normalizeShippingNumber, normalizeVariantStock } from "@/lib/adminProductUtils";
@@ -10,7 +10,7 @@ import DimensionInput from "./DimensionInput";
 import { draftFor, type ChannelProduct } from "./ProductChannels";
 import { BulkChannelEdits, MarketHeading, OfferCells, offerRows, type ChannelState } from "./VariantChannels";
 
-export type VariantTab = "prices" | "shipping";
+export type VariantTab = "prices" | "shipping" | "matrix";
 type Shipping = {
     shipping_weight_kg?: string | number | null;
     shipping_length_cm?: string | number | null;
@@ -25,6 +25,7 @@ type Props = {
     product: ChannelProduct & Shipping;
     channelState: ChannelState;
     tab: VariantTab;
+    matrix?: ReactNode;
     onTab: (value: VariantTab) => void;
     unit: DimensionUnit;
     onUnit: (unit: DimensionUnit) => void;
@@ -60,8 +61,9 @@ function Attribute({ value, name, commit }: { value: string; name: string; commi
         }} />;
 }
 
-export default function VariantEditor({ product, channelState, tab, onTab, unit, onUnit, entries, groups, options,
+export default function VariantEditor({ product, channelState, tab: requestedTab, matrix, onTab, unit, onUnit, entries, groups, options,
     collapsed, onCollapse, columns, draft, onField, onClone, onRemove, onAdd }: Props) {
+    const tab = requestedTab === "matrix" && !matrix ? "prices" : requestedTab;
     const prices = tab === "prices";
     const offers = offerRows(product, entries, channelState.edits);
     const rows = Array.from(offers.values());
@@ -126,7 +128,7 @@ export default function VariantEditor({ product, channelState, tab, onTab, unit,
                     <input id={adding ? undefined : `variant-stock-${index}`} type="number" min={0} step={1}
                         aria-label={`Physical stock for ${name}`} className={numeric} value={variant.stock ?? ""}
                         onChange={event => update("stock", adding ? event.target.value : normalizeVariantStock(event.target.value))}
-                        placeholder={adding ? "10" : undefined} />
+                        placeholder={adding && product.track_stock ? "0" : undefined} />
                     {offer && offer.available != null && <span className={"mt-1 block text-right text-xs " +
                         (offer.available < 0 ? "text-red-700" : "text-slate-600")}>{offer.available} available</span>}
                 </td>
@@ -167,13 +169,15 @@ export default function VariantEditor({ product, channelState, tab, onTab, unit,
     return <Tabs id="product-variants" value={tab} onValueChange={value => onTab(value as VariantTab)}
         className="mt-5 min-w-0 rounded-lg border border-gray-200 bg-white text-gray-800">
         <TabsList aria-label="Product variants" className="flex h-auto w-full justify-start rounded-none border-b bg-transparent p-0">
-            <TabsTrigger value="prices" className={tabStyle + " scroll-mt-24"}>Prices &amp; stock</TabsTrigger>
+            {matrix && <TabsTrigger value="matrix" className={tabStyle}>Price matrix</TabsTrigger>}
+            <TabsTrigger data-variant-prices="" value="prices" className={tabStyle + " scroll-mt-24"}>Prices &amp; stock</TabsTrigger>
             <TabsTrigger value="shipping" className={tabStyle}>Shipping &amp; packaging</TabsTrigger>
         </TabsList>
-        <TabsContent key={tab} value={tab} className="mt-0 rounded-none">
+        {matrix && <TabsContent value="matrix" className="mt-0 rounded-none">{matrix}</TabsContent>}
+        {tab !== "matrix" && <TabsContent key={tab} value={tab} className="mt-0 rounded-none">
             <div className="space-y-2 px-3 py-3 text-xs leading-5 text-slate-600">
                 {prices ? <>
-                    <p>Enter the physical count once per size. Google Shopping and Google Ads follow the website price and availability.</p>
+                    <p>Enter the physical count once per size. {product.track_stock && "New rows without a count start at 0. "}Google Shopping and Google Ads follow the website price and availability.</p>
                     {rows.length > 0 && <>
                         <p>Tick a marketplace to use the website price or enter your own.
                             {" "}<strong>All</strong> follows available stock. Enter a lower limit or 0 to pause sales.</p>
@@ -241,6 +245,6 @@ export default function VariantEditor({ product, channelState, tab, onTab, unit,
                     <tfoot className="block border-t-2 border-gray-200 bg-gray-50 lg:table-footer-group">{row(draft, null)}</tfoot>
                 </table>
             </div>
-        </TabsContent>
+        </TabsContent>}
     </Tabs>;
 }
