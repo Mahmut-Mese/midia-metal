@@ -140,6 +140,8 @@ Route::prefix('admin')->middleware(SecureAdminTransport::class)->group(function 
 
         // Products
         Route::get('/sales-channels/{view}', Admin\SalesChannelController::class);
+        Route::post('/sales-channels/amazon-uk/sandbox', [Admin\SalesChannelController::class, 'amazonSandbox'])
+            ->middleware('throttle:4,1,amazon-sandbox:');
         Route::post('/sales-channels/{view}/check-connection', [Admin\SalesChannelController::class, 'checkConnection'])
             ->middleware('throttle:6,1,channel-access:');
         Route::post('/sales-channels/{view}/listing', [Admin\SalesChannelController::class, 'listing'])

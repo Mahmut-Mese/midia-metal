@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useOutletContext, useSearchParams } from "react-router-dom";
 import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Loader2, Pencil, Search, Store } from "lucide-react";
+import AmazonSandbox, { type AmazonSandboxResult } from "@/components/admin/AmazonSandbox";
 import ProductImage from "@/components/ProductImage";
 import { apiFetch } from "@/lib/api";
 import type { AdminJobRole } from "@/lib/adminAccess";
@@ -26,6 +27,7 @@ type Connection = {
 type Result = {
     view: Channel; connected: boolean; as_of: string; product_count: number; item_count: number;
     connection?: Connection;
+    amazon_sandbox?: AmazonSandboxResult | null;
     catalogue_counts?: Record<keyof typeof catalogueFilters, number> | null;
     offers_checked_at?: string | null;
     live_count: number; page: number; last_page: number; total: number; items: ChannelItem[]; orders: Summary | null;
@@ -210,7 +212,7 @@ function ListingDecision({ item, result, refresh }: ListingProps) {
     const [submitting, setSubmitting] = useState(false);
     const [message, setMessage] = useState("");
     const decision = item.decision;
-    if (!decision || !item.sku) return null;
+    if (!decision || !item.sku || (view === "amazon-uk" && result.amazon_sandbox)) return null;
     if (view === "ebay-uk" && !isSandbox(result) && result.connection?.environment !== "production") return null;
     const title = { approve: "Approve sync", withdraw: "Withdraw listing", release: "Release stock" }[decision.action];
     const warning = decision.action === "release"
@@ -295,6 +297,7 @@ function ListingRow({ item, result, refresh }: ListingProps) {
 }
 
 export default function AdminSalesChannels() {
+    const role = useOutletContext<AdminJobRole>();
     const [params, setParams] = useSearchParams();
     const { key } = useLocation();
     const view = channels.find(channel => channel === params.get("view")) ?? "website";
@@ -377,17 +380,20 @@ export default function AdminSalesChannels() {
             <button className={button} onClick={() => setParams({view})}>Reset filters</button>
         </div> : !result ? <div className="flex justify-center py-16" role="status"><Loader2 className="mr-2 animate-spin" />Loading channel…</div> :
             <div aria-busy={pending} className="space-y-5">
-                {view !== "website" && <ConnectionBanner key={key} result={result} pending={pending}
-                    onCheck={(connection, offersRefreshed) => {
-                        if (view === "ebay-uk" && (offersRefreshed || connection.environment !== result.connection?.environment)) {
-                            // Reload matches and discard confirmations made against the previous snapshot or environment.
-                            setData(undefined);
-                            setRetry(value => value + 1);
-                            return;
-                        }
-                        setData(current => current === result
-                            ? { ...current, connected: connection.status === "verified", connection } : current);
-                    }} />}
+                {view === "amazon-uk" && role === "super_admin" && result.amazon_sandbox
+                    ? <AmazonSandbox key={key} data={result.amazon_sandbox} pending={pending}
+                        onResult={amazon_sandbox => setData(current => current === result ? { ...current, amazon_sandbox } : current)} />
+                    : view !== "website" && <ConnectionBanner key={key} result={result} pending={pending}
+                        onCheck={(connection, offersRefreshed) => {
+                            if (view === "ebay-uk" && (offersRefreshed || connection.environment !== result.connection?.environment)) {
+                                // Reload matches and discard confirmations made against the previous snapshot or environment.
+                                setData(undefined);
+                                setRetry(value => value + 1);
+                                return;
+                            }
+                            setData(current => current === result
+                                ? { ...current, connected: connection.status === "verified", connection } : current);
+                        }} />}
                 <SummaryPanel key={view} result={result} update={update} />
                 <section className={panel} aria-label="Channel products">
                     <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:px-6">

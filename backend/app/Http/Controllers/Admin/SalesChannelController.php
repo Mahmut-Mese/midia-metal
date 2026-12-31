@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Channels\AmazonSandbox;
 use App\Channels\CatalogueReview;
 use App\Channels\ChannelApproval;
 use App\Channels\ChannelConnections;
@@ -25,6 +26,16 @@ use Throwable;
 class SalesChannelController extends Controller
 {
     public function __construct(private ChannelConnections $connections) {}
+
+    public function amazonSandbox(Request $request, AmazonSandbox $sandbox)
+    {
+        abort_unless($request->user()->job_role === AdminUser::SUPER_ADMIN, 403);
+        abort_unless(AmazonSandbox::available(), 404);
+        abort_if($request->all() !== [], 422, 'The sandbox test accepts no parameters.');
+
+        return response()->json(['amazon_sandbox' => $sandbox->preview(refresh: true)])
+            ->header('Cache-Control', 'private, no-store');
+    }
 
     public function listing(Request $request, string $view, ChannelApproval $approval)
     {
@@ -183,6 +194,8 @@ class SalesChannelController extends Controller
 
         return response()->json([
             'view' => $view, 'connected' => $website || $connection['status'] === 'verified',
+            ...($view === 'amazon-uk' && $request->user()->job_role === AdminUser::SUPER_ADMIN && AmazonSandbox::available()
+                ? ['amazon_sandbox' => app(AmazonSandbox::class)->preview()] : []),
             'connection' => $connection, 'as_of' => now()->toIso8601String(),
             'ads' => $view === 'google-ads' && $summary !== null ? app(GoogleAds::class)->summary($filters, $summary['sales_pence']) : null,
             'product_count' => $productCount, 'item_count' => $itemCount, 'live_count' => $website ? $itemCount : ($google ? app(GoogleMerchant::class)->liveCount($view) : $live->count()),
