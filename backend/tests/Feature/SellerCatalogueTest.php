@@ -28,9 +28,10 @@ class SellerCatalogueTest extends TestCase
 
     private SellerListings $api;
 
-    private function setupSeller(): void
+    private function prepareDraft(string $channel): void
     {
         Http::preventStrayRequests();
+        $market = explode('-', $channel)[0];
         $this->actingAs(AdminUser::factory()->create(), 'sanctum');
         $product = $this->postJson('/api/admin/products', [
             'name' => 'Steel filter', 'product_code' => 'STEEL', 'description' => 'Filter.',
@@ -41,17 +42,23 @@ class SellerCatalogueTest extends TestCase
         $this->item = CatalogItem::sole();
         $product['preparation_changes'] = [[
             'item_id' => $this->item->id, 'brand' => 'Example', 'manufacturer' => 'Example Works',
-            'gtin' => '036000291452', 'amazon_category' => 'Filters', 'amazon_match' => 'new', 'amazon_allocated' => 3,
+            'gtin' => '036000291452', $market.'_category' => $channel === 'ebay-uk' ? '12345' : 'Filters',
+            $market.'_match' => 'new', $market.'_allocated' => 3,
         ]];
-        $product['channel_changes'] = [['item_id' => $this->item->id, 'channel' => self::CHANNEL, 'selected' => true]];
+        $product['channel_changes'] = [['item_id' => $this->item->id, 'channel' => $channel, 'selected' => true]];
         $this->putJson('/api/admin/products/'.$product['id'], $product)->assertOk();
         $this->api = Mockery::mock(SellerListings::class);
         $this->app->instance(SellerListings::class, $this->api);
         $this->api->shouldReceive('snapshot')->andReturnUsing(fn () => $this->offers);
-        config(['marketplaces.catalogue.amazon-uk' => ['read' => true, 'write' => true], 'order_sync.amazon-uk' => true,
-            'marketplaces.checks_enabled' => true, 'marketplaces.amazon-uk' => [
+        config(["marketplaces.catalogue.$channel" => ['read' => true, 'write' => true], "order_sync.$channel" => true,
+            'marketplaces.checks_enabled' => true, "marketplaces.$channel" => [
                 'client_id' => 'example', 'client_secret' => 'example', 'refresh_token' => 'example', 'seller' => 'SELLER',
             ], 'app.frontend_url' => 'https://shop.example']);
+    }
+
+    private function setupSeller(): void
+    {
+        $this->prepareDraft(self::CHANNEL);
         $this->assertSame('disabled', $this->sync());
         $this->decision('approve', 1);
         Http::assertNothingSent();
@@ -90,6 +97,126 @@ class SellerCatalogueTest extends TestCase
     {
         return ['listing_id' => 'L1', 'sku' => $this->item->sku, 'gtin' => '036000291452', 'title' => 'Filter',
             'live' => true, 'manageable' => true, 'price_pence' => 1600, 'quantity' => 3];
+    }
+
+    private function prepareSandboxDraft(): SellerCatalogue
+    {
+        $this->prepareDraft('ebay-uk');
+        $this->app['env'] = 'qa';
+        config(['marketplaces.ebay_environment' => 'production']);
+        $catalogue = app(SellerCatalogue::class);
+        $this->assertSame('disabled', $catalogue->run('ebay-uk'));
+        Http::assertNothingSent();
+
+        config(['marketplaces.ebay_environment' => 'sandbox']);
+        Http::fake([
+            'https://api.sandbox.ebay.com/identity/v1/oauth2/token' => Http::response(['access_token' => 'example']),
+            'https://apiz.sandbox.ebay.com/commerce/identity/v1/user' => Http::response(['userId' => 'SELLER', 'registrationMarketplaceId' => 'EBAY_GB']),
+            'https://api.sandbox.ebay.com/sell/account/v1/fulfillment_policy*' => Http::response(['fulfillmentPolicies' => []]),
+            'https://api.sandbox.ebay.com/sell/fulfillment/v1/order?*' => Http::response(['total' => 0]),
+        ]);
+
+        return $catalogue;
+    }
+
+    public function test_qa_ebay_recheck_refreshes_offers_only_on_an_explicit_verified_sandbox_read(): void
+    {
+        $this->prepareSandboxDraft();
+        $this->offers = [$this->offer()];
+        $this->api->shouldNotReceive('publish', 'withdraw');
+        $path = '/api/admin/sales-channels/ebay-uk';
+        $this->getJson($path)->assertOk()->assertJsonPath('offers_checked_at', null);
+        Http::assertNothingSent();
+        $this->assertDatabaseEmpty('seller_snapshots');
+
+        config(['marketplaces.catalogue.ebay-uk.read' => false]);
+        $this->postJson($path.'/check-connection')->assertOk()->assertJsonPath('connected', true)
+            ->assertJsonMissingPath('offers_refreshed');
+        $this->assertDatabaseEmpty('seller_snapshots');
+
+        config(['marketplaces.catalogue.ebay-uk.read' => true]);
+        $this->postJson($path.'/check-connection')->assertOk()->assertJsonPath('connected', true)
+            ->assertJsonPath('offers_refreshed', true);
+        $this->assertDatabaseHas('channel_candidate_offers', ['channel' => 'ebay-uk', 'listing_id' => 'L1']);
+        $this->assertNotNull($this->getJson($path)->assertOk()->json('offers_checked_at'));
+        $this->assertDatabaseEmpty('marketplace_order_syncs');
+        $this->assertNull(ChannelListing::sole()->approved_at);
+    }
+
+    public function test_failed_qa_ebay_offer_refresh_keeps_verified_access_and_last_good_snapshot(): void
+    {
+        $this->prepareSandboxDraft();
+        $this->offers = [$this->offer()];
+        $path = '/api/admin/sales-channels/ebay-uk/check-connection';
+        $this->postJson($path)->assertOk()->assertJsonPath('offers_refreshed', true);
+        $this->travel(16)->minutes();
+        $this->offers = [['listing_id' => 'private-invalid-offer']];
+        $this->postJson($path)->assertOk()->assertJsonPath('connection.status', 'verified')
+            ->assertJsonPath('connected', true)->assertJsonPath('offers_refreshed', false)
+            ->assertDontSee('private-invalid-offer')->assertDontSee('Incomplete seller response');
+        $this->assertDatabaseHas('channel_candidate_offers', ['channel' => 'ebay-uk', 'listing_id' => 'L1']);
+        $this->assertNull(ChannelApproval::snapshotTime('ebay-uk'));
+    }
+
+    private function publishSandboxDraft(): SellerCatalogue
+    {
+        $catalogue = $this->prepareSandboxDraft();
+        $connections = app(ChannelConnections::class);
+        $this->assertSame('verified', $connections->check('ebay-uk')['status']);
+        $catalogue->run('ebay-uk', true);
+        $approval = "channels:listing approve ebay-uk {$this->item->sku} --confirm";
+        $this->artisan($approval)->assertFailed();
+        $this->artisan('channels:sync-orders ebay-uk')->assertSuccessful();
+        $this->artisan($approval)->assertSuccessful();
+        $account = ChannelApproval::account('ebay-uk');
+        $this->assertSame($account, ChannelListing::sole()->approved_account);
+        $this->assertSame(1, $this->item->fresh()->available());
+        $this->api->shouldReceive('publish')->once()->with('ebay-uk', Mockery::on(fn ($data) => $data['category'] === '12345' && $data['quantity'] === 3), null)->andReturn('987');
+        $catalogue->run('ebay-uk');
+        $this->assertSame('987', ChannelListing::sole()->remote_listing_id);
+
+        return $catalogue;
+    }
+
+    public function test_ebay_sandbox_approval_requires_fresh_reads_and_cannot_be_reused_in_production(): void
+    {
+        $this->publishSandboxDraft();
+        $account = ChannelListing::sole()->approved_account;
+        $this->app['env'] = 'production';
+        config(['marketplaces.ebay_environment' => 'production']);
+        $this->assertSame(hash('sha256', 'ebay-uk|SELLER'), ChannelApproval::account('ebay-uk'));
+        $this->assertNotSame($account, ChannelApproval::account('ebay-uk'));
+        $this->assertNull(ChannelApproval::snapshotTime('ebay-uk'));
+        $this->assertSame('unchecked', app(ChannelConnections::class)->status('ebay-uk')['status']);
+        $this->artisan("channels:listing withdraw ebay-uk {$this->item->sku} --confirm")->assertFailed();
+        $this->assertSame('pending', ChannelListing::sole()->sync_state);
+    }
+
+    public function test_ebay_confirms_an_uncertain_price_and_stock_update_by_reading_without_replaying_it(): void
+    {
+        $catalogue = $this->publishSandboxDraft();
+        $this->offers = [['listing_id' => '987'] + $this->offer()];
+        $catalogue->run('ebay-uk');
+        $draft = ChannelListing::sole();
+        $this->assertSame('synced', $draft->sync_state);
+        $draft->price_override_pence = 1695;
+        $draft->save();
+        $this->item->refresh()->forceFill(['ebay_allocated' => 4])->save();
+        $this->api->shouldReceive('publish')->once()->with('ebay-uk', Mockery::on(fn ($data) => $data['observed_quantity'] === 3
+            && $data['quantity'] === 4 && $data['price_pence'] === 1695), '987')->andThrow(new \RuntimeException);
+        $this->artisan('channels:sync-listings ebay-uk')->assertFailed();
+        $this->assertSame('sending', $draft->refresh()->sync_state);
+
+        // A stale snapshot cannot confirm the edit or trigger a second write.
+        $catalogue->run('ebay-uk');
+        $this->assertSame('sending', $draft->refresh()->sync_state);
+        $this->assertNotNull($draft->sync_issue);
+        $this->offers[0]['price_pence'] = 1695;
+        $this->offers[0]['quantity'] = 4;
+        $catalogue->run('ebay-uk');
+        $this->assertSame('synced', $draft->refresh()->sync_state);
+        $this->assertNull($draft->sync_issue);
+        $this->assertSame('987', $draft->remote_listing_id);
     }
 
     public function test_approval_reserves_then_sync_confirms_changes_and_releases_only_after_order_catchup(): void

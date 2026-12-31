@@ -23,7 +23,7 @@ final class MarketplaceOrderFeed
                 'lastUpdatedBefore' => $to->toIso8601ZuluString(), 'includedData' => 'FULFILLMENT,CANCELLATION,PROCEEDS',
                 'maxResultsPerPage' => 100, 'paginationToken' => $next];
         } else {
-            $url = 'https://api.ebay.com/sell/fulfillment/v1/order';
+            $url = EbayEnvironment::orders();
             $query = ['filter' => 'lastmodifieddate:['.$from->format('Y-m-d\TH:i:s.v\Z').'..'.$to->format('Y-m-d\TH:i:s.v\Z').']',
                 'limit' => 100, 'offset' => (int) $next];
         }

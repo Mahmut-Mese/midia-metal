@@ -21,6 +21,7 @@ type Summary = {
 type Connection = {
     status: "missing" | "disabled" | "unchecked" | "verified" | "failed" | "stale";
     checked_at: string | null;
+    environment?: "sandbox" | "production" | null;
 };
 type Result = {
     view: Channel; connected: boolean; as_of: string; product_count: number; item_count: number;
@@ -45,6 +46,13 @@ const googleViews = [
     { key: "google-ads", label: "Google Ads" },
 ] as const;
 const isShopping = (view: Channel) => view === "google-shopping" || view === "google-ads";
+const isSandbox = (result: Result) => result.view === "ebay-uk" && result.connection?.environment === "sandbox";
+
+function destinationName(result: Result) {
+    if (isSandbox(result)) return "eBay UK (Sandbox)";
+    if (result.view === "ebay-uk" && result.connection?.environment === "production") return "eBay UK (Production)";
+    return channelNames[result.view];
+}
 
 const dateLabel = (date: string) => new Date(date + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Europe/London" });
 const timeLabel = (date: string) => new Date(date).toLocaleString("en-GB", { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" });
@@ -62,15 +70,16 @@ const connectionLabel = {
     stale: "needs a fresh connection check",
 } as const;
 
-function ConnectionBanner({ result, pending, onCheck }: { result: Result; pending: boolean; onCheck: (connection: Connection) => void }) {
+function ConnectionBanner({ result, pending, onCheck }: { result: Result; pending: boolean; onCheck: (connection: Connection, offersRefreshed?: boolean) => void }) {
     const { view, connection } = result;
     const [checking, setChecking] = useState(false);
     const [error, setError] = useState(false);
+    const [offersFailed, setOffersFailed] = useState(false);
     const request = useRef<AbortController | null>(null);
     useEffect(() => () => request.current?.abort(), []);
     const status = connection?.status;
     const canCheck = status === "verified" || status === "unchecked" || status === "failed" || status === "stale";
-    const name = view === "google-shopping" ? "Google Merchant Center" : channelNames[view];
+    const name = view === "google-shopping" ? "Google Merchant Center" : destinationName(result);
     const verified = status === "verified" && !error;
     const Icon = verified ? CircleCheck : CircleAlert;
 
@@ -80,8 +89,9 @@ function ConnectionBanner({ result, pending, onCheck }: { result: Result; pendin
         request.current = controller;
         setChecking(true);
         setError(false);
+        setOffersFailed(false);
         try {
-            const reply = await apiFetch<Pick<Result, "view" | "connected" | "connection">>(
+            const reply = await apiFetch<Pick<Result, "view" | "connected" | "connection"> & { offers_refreshed?: boolean }>(
                 `/admin/sales-channels/${view}/check-connection`,
                 { method: "POST", body: "{}", signal: controller.signal },
             );
@@ -91,7 +101,8 @@ function ConnectionBanner({ result, pending, onCheck }: { result: Result; pendin
                 setError(true);
                 return;
             }
-            onCheck(reply.connection);
+            setOffersFailed(reply.offers_refreshed === false);
+            onCheck(reply.connection, reply.offers_refreshed);
         } catch {
             if (!controller.signal.aborted) setError(true);
         } finally {
@@ -110,6 +121,7 @@ function ConnectionBanner({ result, pending, onCheck }: { result: Result; pendin
                     {view === "google-ads" ? "Saving a draft won’t start a campaign or spend money. Approval may include the item in existing campaigns."
                         : view === "google-shopping" ? "Only approved products are eligible for Merchant Center sync."
                             : "Drafts stay in Midia until approved. " + (result.offers_checked_at ? "Offers checked " + timeLabel(result.offers_checked_at) + " UK." : "No recent offer snapshot. Check the seller portal before matching listings.")}</p>
+                {offersFailed && <p className="mt-1 text-amber-900" role="alert">Couldn’t refresh offers. Try Recheck again before matching listings.</p>}
                 {connection?.checked_at && Number.isFinite(Date.parse(connection.checked_at)) &&
                     <p className="mt-1 text-xs">Last checked {timeLabel(connection.checked_at)} UK</p>}
             </div>
@@ -190,19 +202,24 @@ function SummaryPanel({ result, update }: {result: Result; update: (patch: Recor
     </section>;
 }
 
-function ListingDecision({ item, view, refresh }: { item: ChannelItem; view: Channel; refresh: () => void }) {
+type ListingProps = { item: ChannelItem; result: Result; refresh: () => void };
+
+function ListingDecision({ item, result, refresh }: ListingProps) {
+    const { view } = result;
     const [confirming, setConfirming] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [message, setMessage] = useState("");
     const decision = item.decision;
     if (!decision || !item.sku) return null;
+    if (view === "ebay-uk" && !isSandbox(result) && result.connection?.environment !== "production") return null;
     const title = { approve: "Approve sync", withdraw: "Withdraw listing", release: "Release stock" }[decision.action];
     const warning = decision.action === "release"
         ? "Confirm all outstanding seller orders have been accounted for before returning units to the website."
         : decision.action === "withdraw"
             ? isShopping(view) ? "Remove this destination from the next feed." : "End this seller offer. Stock stays reserved until closure is confirmed."
             : isShopping(view) ? view === "google-ads" ? "Existing campaigns may spend money on this product." : "Include this product in the free listings feed."
-                : "Reserve the selected units and publish or manage this offer. Changes to its price and stock will sync automatically.";
+                : isSandbox(result) ? "Reserve the selected units here. The next sync will send the offer, price and stock to the eBay Sandbox."
+                    : "Reserve the selected units and publish or manage this offer. Changes to its price and stock will sync automatically.";
 
     async function submit() {
         if (submitting) return;
@@ -222,7 +239,7 @@ function ListingDecision({ item, view, refresh }: { item: ChannelItem; view: Cha
         {message ? <p role="alert" className="text-red-700">{message} <button className={button} onClick={refresh}>Reload</button></p>
             : !confirming ? <button type="button" className={button} onClick={() => setConfirming(true)}>{title}</button>
                 : <div className="space-y-2 rounded-md bg-amber-50 p-3 leading-5">
-                    <strong>{channelNames[view]} · {item.sku} · {item.price_pence == null ? "Check price" : money(item.price_pence)} · {item.stock_units ?? "Unknown"} units</strong>
+                    <strong>{destinationName(result)} · {item.sku} · {item.price_pence == null ? "Check price" : money(item.price_pence)} · {item.stock_units ?? "Unknown"} units</strong>
                     <p>{warning}</p>
                     <div className="flex flex-wrap gap-2">
                         <button type="button" className={button} disabled={submitting} onClick={submit}>{submitting ? "Saving…" : "Confirm " + title.toLowerCase()}</button>
@@ -232,7 +249,8 @@ function ListingDecision({ item, view, refresh }: { item: ChannelItem; view: Cha
     </div>;
 }
 
-function ListingRow({ item, view, refresh }: {item: ChannelItem; view: Channel; refresh: () => void}) {
+function ListingRow({ item, result, refresh }: ListingProps) {
+    const { view } = result;
     const params = new URLSearchParams({ edit: String(item.product_id) });
     if (item.item_id) params.set("item", item.item_id);
     const target = { to: "/admin/products?" + params, state: origin };
@@ -255,7 +273,7 @@ function ListingRow({ item, view, refresh }: {item: ChannelItem; view: Channel; 
             {item.price_pence == null ? (item.status === "Enquiry" ? "On request" : "—") : money(item.price_pence)}
         </div>
         <div className="col-span-2 col-start-1 row-start-3 min-w-0 text-xs text-gray-600 md:col-span-1 md:col-start-auto md:row-start-auto">
-            <span className={"inline-block rounded-full px-2.5 py-1 font-medium " + badge}>{item.status}</span>
+            <span className={"inline-block rounded-full px-2.5 py-1 font-medium " + badge}>{isSandbox(result) && item.status === "Live" ? "Active in sandbox" : item.status}</span>
             {item.stock_units != null && <span className="ml-2 tabular-nums">{item.stock_units} {view === "website" ?
                 "available" : isShopping(view) ? "shared with website" : item.planned ? "planned" : "allocated"}</span>}
             {item.issues.length > 0 && <p className="mt-1.5 leading-5 text-amber-900">{item.issues[0]}</p>}
@@ -272,7 +290,7 @@ function ListingRow({ item, view, refresh }: {item: ChannelItem; view: Channel; 
         <Link {...target} id={id+"-edit"} aria-label={"Edit " + (item.sku || item.name)} className={linkStyle + " col-start-2 row-start-2 justify-self-end md:col-start-auto md:row-start-auto"}>
             <Pencil size={14} /> Edit
         </Link>
-        {item.decision && <ListingDecision key={item.decision.review} item={item} view={view} refresh={refresh} />}
+        {item.decision && <ListingDecision key={item.decision.review} item={item} result={result} refresh={refresh} />}
     </li>;
 }
 
@@ -360,13 +378,21 @@ export default function AdminSalesChannels() {
         </div> : !result ? <div className="flex justify-center py-16" role="status"><Loader2 className="mr-2 animate-spin" />Loading channel…</div> :
             <div aria-busy={pending} className="space-y-5">
                 {view !== "website" && <ConnectionBanner key={key} result={result} pending={pending}
-                    onCheck={connection => setData(current => current === result
-                        ? { ...current, connected: connection.status === "verified", connection } : current)} />}
+                    onCheck={(connection, offersRefreshed) => {
+                        if (view === "ebay-uk" && (offersRefreshed || connection.environment !== result.connection?.environment)) {
+                            // Reload matches and discard confirmations made against the previous snapshot or environment.
+                            setData(undefined);
+                            setRetry(value => value + 1);
+                            return;
+                        }
+                        setData(current => current === result
+                            ? { ...current, connected: connection.status === "verified", connection } : current);
+                    }} />}
                 <SummaryPanel key={view} result={result} update={update} />
                 <section className={panel} aria-label="Channel products">
                     <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:px-6">
                         <div><h2 className="text-lg font-semibold text-[#10275c]">Products</h2>
-                            <p className="mt-0.5 text-xs text-gray-600">{result.product_count} {result.product_count === 1 ? "product" : "products"} · {result.item_count} {result.item_count === 1 ? "item" : "items"} · {result.live_count} {view === "website" ? "on website" : "published by Midia"}</p>
+                            <p className="mt-0.5 text-xs text-gray-600">{result.product_count} {result.product_count === 1 ? "product" : "products"} · {result.item_count} {result.item_count === 1 ? "item" : "items"} · {result.live_count} {view === "website" ? "on website" : isSandbox(result) ? "in the eBay Sandbox" : "published by Midia"}</p>
                         </div>
                         {view === "website" && result.catalogue_counts && <label className="flex w-full flex-wrap items-center gap-2 text-sm font-medium text-gray-700 sm:ml-auto sm:w-auto">
                             Catalogue review
@@ -395,7 +421,7 @@ export default function AdminSalesChannels() {
                         <div className="hidden grid-cols-[minmax(0,1fr)_6rem_minmax(9rem,25%)_4rem] gap-x-5 border-y bg-gray-50 px-6 py-2.5 text-xs font-semibold uppercase tracking-wide text-gray-500 md:grid">
                             <span>Product and size</span><span className="text-right">Price</span><span>Status</span><span className="text-right">Action</span>
                         </div>
-                        <ul className="divide-y divide-gray-100">{result.items.map(item => <ListingRow key={item.item_id || item.product_id} item={item} view={view} refresh={() => setRetry(value => value + 1)} />)}</ul>
+                        <ul className="divide-y divide-gray-100">{result.items.map(item => <ListingRow key={item.item_id || item.product_id} item={item} result={result} refresh={() => setRetry(value => value + 1)} />)}</ul>
                     </> : <div className="space-y-2 border-t border-gray-100 p-8 text-center">
                         <Store className="mx-auto text-gray-400" size={25} />
                         {params.has("search") || view === "website" || result.page > 1 ? <p>No matching items.</p> : <>

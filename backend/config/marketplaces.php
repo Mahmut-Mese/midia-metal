@@ -9,6 +9,8 @@ return [
         'ebay-uk' => ['read' => env('EBAY_UK_OFFERS_ENABLED', false), 'write' => env('EBAY_UK_PUBLISH_ENABLED', false)],
     ],
     'checks_enabled' => env('CHANNEL_ACCOUNT_CHECKS_ENABLED', false),
+    'ebay_environment' => env('EBAY_UK_ENVIRONMENT', 'sandbox'),
+    'ebay_runame' => env('EBAY_UK_REDIRECT_URI'),
     'amazon-uk' => [
         'enabled' => env('AMAZON_UK_DISPATCH_ENABLED', false),
         'seller' => env('AMAZON_UK_SELLER_ID'),

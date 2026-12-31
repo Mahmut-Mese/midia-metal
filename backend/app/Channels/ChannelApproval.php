@@ -20,7 +20,10 @@ final class ChannelApproval
             ? config("marketplaces.$channel.seller")
             : config('marketplaces.google-shopping.account_id').'|'.($channel === 'google-ads' ? config('marketplaces.google-ads.customer_id') : '');
 
-        return hash('sha256', $channel.'|'.$id);
+        // Preserve existing production approvals, while isolating identical sandbox seller IDs.
+        $prefix = $channel === 'ebay-uk' && EbayEnvironment::sandbox() ? 'sandbox|' : '';
+
+        return hash('sha256', $prefix.$channel.'|'.$id);
     }
 
     public static function snapshotTime(string $channel): ?string
@@ -41,7 +44,7 @@ final class ChannelApproval
     {
         $this->require(in_array($channel, ChannelDrafts::DESTINATIONS, true)
             && in_array($action, ['approve', 'withdraw', 'release', 'retry', 'adopt'], true), 'Choose a supported channel and action.');
-        $this->require(app()->environment('production'), 'Approvals are disabled outside production.');
+        $this->require(EbayEnvironment::allows($channel), 'Approvals are disabled for this environment.');
         $marketplace = in_array($channel, ChannelDrafts::MARKETPLACES, true);
         $this->require($marketplace || in_array($action, ['approve', 'withdraw'], true), 'Google supports approve and withdraw.');
         $account = self::account($channel);
@@ -152,7 +155,7 @@ final class ChannelApproval
 
     public static function enabled(string $channel): bool
     {
-        if (! app()->environment('production')) {
+        if (! EbayEnvironment::allows($channel)) {
             return false;
         }
         if (in_array($channel, ChannelDrafts::MARKETPLACES, true)) {

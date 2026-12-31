@@ -21,7 +21,7 @@ final class MarketplaceOrderSync
     public function enabled(string $channel): bool
     {
         return in_array($channel, ChannelDrafts::MARKETPLACES, true)
-            && app()->environment('production') && config("order_sync.$channel") === true;
+            && EbayEnvironment::allows($channel) && config("order_sync.$channel") === true;
     }
 
     private function verified(string $channel): bool

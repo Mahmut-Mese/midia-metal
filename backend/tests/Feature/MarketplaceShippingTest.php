@@ -351,6 +351,26 @@ class MarketplaceShippingTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_sandbox_target_and_sandbox_orders_cannot_reach_live_dpd_or_tracking(): void
+    {
+        $order = $this->seller('ebay-uk', true);
+        $remote = [];
+        $this->provider($order, $remote);
+        $client = app(MarketplaceClient::class);
+        $this->assertNotNull($client->accountKey($order));
+        config(['marketplaces.ebay_environment' => 'sandbox']);
+        $this->assertNull($client->accountKey($order));
+        $this->app['env'] = 'qa';
+        $this->assertNull($client->accountKey($order));
+        $this->app['env'] = 'production';
+        config(['marketplaces.ebay_environment' => 'production']);
+        $order->forceFill(['shipping_metadata' => ['mode' => 'sandbox'] + $order->shipping_metadata])->save();
+        $this->assertNull($client->accountKey($order));
+        $this->act($order)->assertConflict();
+        $this->assertDatabaseEmpty('marketplace_dispatches');
+        Http::assertNothingSent();
+    }
+
     public function test_ebay_rechecks_instructions_and_address_and_records_a_valid_fulfilment_reference(): void
     {
         $order = $this->seller('ebay-uk', true);
@@ -438,6 +458,7 @@ class MarketplaceShippingTest extends TestCase
     private function provider(Order $order, array &$remote, int $response = 204, bool $bookingTimeout = false): void
     {
         $this->app['env'] = 'production';
+        config(['marketplaces.ebay_environment' => 'production']);
         $channel = $order->order_channel;
         config([
             'marketplaces.'.$channel => ['enabled' => true, 'seller' => 'test-seller', 'service' => 'STANDARD',

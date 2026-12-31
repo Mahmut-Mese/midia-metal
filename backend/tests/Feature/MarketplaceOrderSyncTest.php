@@ -39,7 +39,7 @@ class MarketplaceOrderSyncTest extends TestCase
         Http::preventStrayRequests();
         Mail::fake();
         $this->app['env'] = 'production';
-        config(['marketplaces.checks_enabled' => true]);
+        config(['marketplaces.checks_enabled' => true, 'marketplaces.ebay_environment' => 'production']);
         foreach (['amazon-uk', 'ebay-uk'] as $channel) {
             config(["order_sync.$channel" => true, "marketplaces.$channel" => [
                 'seller' => 'SELLER', 'client_id' => 'private-client', 'client_secret' => 'private-secret',
@@ -125,6 +125,108 @@ class MarketplaceOrderSyncTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_ebay_order_sync_blocks_incompatible_and_unknown_targets_before_contacting_ebay(): void
+    {
+        foreach ([['production', 'sandbox'], ['qa', 'production'], ['local', 'production'], ['production', 'typo']] as [$app, $target]) {
+            $this->app->detectEnvironment(fn () => $app);
+            config(['marketplaces.ebay_environment' => $target]);
+            $this->assertFalse(app(MarketplaceOrderSync::class)->enabled('ebay-uk'));
+            $this->artisan('channels:sync-orders ebay-uk')->expectsOutputToContain('ebay-uk disabled')->assertSuccessful();
+        }
+        Http::assertNothingSent();
+        $this->assertDatabaseEmpty('marketplace_order_syncs');
+    }
+
+    public function test_ebay_sandbox_imports_are_identifiable_and_ineligible_for_live_dispatch(): void
+    {
+        $productionAccount = ChannelApproval::account('ebay-uk');
+        $this->app->detectEnvironment(fn () => 'qa');
+        config(['marketplaces.ebay_environment' => 'sandbox']);
+        $this->assertNotSame($productionAccount, ChannelApproval::account('ebay-uk'));
+        $item = $this->item('ebay-uk');
+        $this->ebay[] = $this->ebay($item->sku);
+        $this->runSync('ebay-uk');
+        $this->runSync('ebay-uk');
+        Http::assertSent(fn (Request $r) => $r->method() === 'GET'
+            && str_starts_with($r->url(), 'https://api.sandbox.ebay.com/sell/fulfillment/v1/order?'));
+        Http::assertNotSent(fn (Request $r) => ! in_array(parse_url($r->url(), PHP_URL_HOST),
+            ['api.sandbox.ebay.com', 'apiz.sandbox.ebay.com'], true));
+        $order = Order::sole();
+        $this->assertSame('EBY-SANDBOX-'.$this->ebay[0]['orderId'], $order->order_number);
+        $this->assertSame('sandbox', $order->shipping_metadata['mode']);
+        $this->assertDatabaseCount('inventory_holds', 1);
+        $this->assertDatabaseHas('catalog_items', ['ebay_allocated' => 1, 'held' => 1]);
+        $this->assertTrue(app(MarketplaceOrderSync::class)->fresh('ebay-uk'));
+
+        $this->app->detectEnvironment(fn () => 'production');
+        config(['marketplaces.ebay_environment' => 'production', 'services.shipping.mock' => false,
+            'services.shipping.carriers.dpd.key' => 'test', 'services.shipping.carriers.dpd.secret' => 'test',
+            'services.shipping.carriers.dpd.base_url' => 'https://api.customers.dpd.co.uk']);
+        $this->assertNull(app(MarketplaceParcel::class)->account($order));
+        $this->assertNull(app(MarketplaceClient::class)->accountKey($order));
+        $this->assertSame('unchecked', app(ChannelConnections::class)->status('ebay-uk')['status']);
+        $this->assertFalse(app(MarketplaceOrderSync::class)->fresh('ebay-uk'));
+        $this->assertDatabaseEmpty('marketplace_dispatches');
+        Mail::assertNothingSent();
+    }
+
+    public function test_sandbox_only_reserves_sales_after_approval_and_releases_a_cancelled_sale_once(): void
+    {
+        $this->app->detectEnvironment(fn () => 'local');
+        config(['marketplaces.ebay_environment' => 'sandbox']);
+        $item = $this->item('ebay-uk');
+        $item->channelDrafts()->update(['approved_at' => now()->subMinutes(30)]);
+        $old = $this->ebay($item->sku);
+        $sale = array_replace($old, ['orderId' => '12-34567-12346', 'creationDate' => now()->subMinutes(20)->toISOString()]);
+        $this->ebay = [$old, $sale];
+        $this->runSync('ebay-uk');
+        $this->runSync('ebay-uk');
+
+        $this->assertDatabaseCount('orders', 2);
+        $this->assertDatabaseHas('orders', ['external_order_ref' => $old['orderId'], 'channel_exception' => 'seller_portal']);
+        $order = Order::where('external_order_ref', $sale['orderId'])->sole();
+        $this->assertNull($order->channel_exception);
+        $this->assertDatabaseHas('inventory_holds', ['order_id' => $order->id, 'status' => 'ordered']);
+        $this->assertDatabaseHas('catalog_items', ['id' => $item->id, 'ebay_allocated' => 1, 'held' => 1]);
+
+        $this->ebay[1]['cancelStatus']['cancelState'] = 'CANCELED';
+        $this->ebay[1]['orderPaymentStatus'] = 'FULLY_REFUNDED';
+        $this->ebay[1]['lastModifiedDate'] = now()->subMinutes(5)->toISOString();
+        $this->runSync('ebay-uk');
+        $this->runSync('ebay-uk');
+
+        $this->assertSame('cancelled', $order->refresh()->status);
+        $this->assertSame('refunded', $order->payment_status);
+        $this->assertSame('35.00', $order->refunded_amount);
+        $this->assertDatabaseCount('inventory_holds', 1);
+        $this->assertDatabaseHas('inventory_holds', ['order_id' => $order->id, 'status' => 'released']);
+        $this->assertDatabaseHas('catalog_items', ['id' => $item->id, 'ebay_allocated' => 2, 'held' => 0, 'on_hand' => 6]);
+        $this->assertDatabaseEmpty('marketplace_dispatches');
+        Mail::assertNothingSent();
+    }
+
+    public function test_sandbox_cannot_retry_or_replace_a_live_order_with_the_same_seller_and_reference(): void
+    {
+        $this->app->detectEnvironment(fn () => 'local');
+        config(['marketplaces.ebay_environment' => 'sandbox']);
+        $item = $this->item('ebay-uk', 0);
+        $this->ebay[] = $this->ebay($item->sku);
+        $this->runSync('ebay-uk');
+        $order = Order::sole();
+        $this->assertSame('allocation_required', $order->channel_exception);
+        $order->forceFill(['shipping_metadata' => ['mode' => 'live'] + $order->shipping_metadata,
+            'order_number' => 'EBY-'.$order->external_order_ref])->saveQuietly();
+        $item->ebay_allocated = 2;
+        $item->save();
+        $this->ebay[0]['cancelStatus']['cancelState'] = 'CANCELED';
+        $this->artisan('channels:sync-orders ebay-uk')->assertFailed();
+        $this->assertSame('live', $order->refresh()->shipping_metadata['mode']);
+        $this->assertSame('allocation_required', $order->channel_exception);
+        $this->assertSame('processing', $order->status);
+        $this->assertDatabaseHas('catalog_items', ['ebay_allocated' => 2, 'held' => 0]);
+        $this->assertDatabaseEmpty('inventory_holds');
+    }
+
     public function test_amazon_pagination_reserves_once_and_cancel_restores_allocated_units(): void
     {
         $item = $this->item('amazon-uk');
@@ -179,6 +281,8 @@ class MarketplaceOrderSyncTest extends TestCase
         $this->ebay = [$data];
         $this->runSync('ebay-uk');
         $order = Order::sole();
+        $this->assertSame('live', $order->shipping_metadata['mode']);
+        $this->assertSame('EBY-'.$data['orderId'], $order->order_number);
         $this->assertSame('allocation_required', $order->channel_exception);
         $this->assertFalse(app(MarketplaceOrderSync::class)->fresh('ebay-uk'));
         $this->assertDatabaseEmpty('inventory_holds');

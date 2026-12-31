@@ -17,6 +17,11 @@ const item = {
     product_id: 42, item_id: null, name: "Sink top", sku: "SINK", size: "", image: "", price_pence: null,
     status: "Review options", issues: ["Check the packed weight.", "Review specifications."],
 };
+const ebayDraft = (environment: string | null) => ({
+    ...result, view: "ebay-uk", connection: { status: "verified", checked_at: result.as_of, environment },
+    items: [{ ...item, item_id: "sku-id", status: "Draft", price_pence: 1299, stock_units: 2, planned: true,
+        issues: [], decision: { action: "approve", review: "saved-version" } }],
+});
 
 afterEach(() => {
     cleanup();
@@ -45,19 +50,18 @@ describe("Sales Channels catalogue review", () => {
         expect(screen.queryByLabelText("Catalogue review")).toBeNull();
     });
 
-    it("requires a separate confirmation of the exact review before posting approval", async () => {
-        const draft = { ...result, view: "ebay-uk", items: [
-            { ...item, item_id: "sku-id", status: "Draft", price_pence: 1299, stock_units: 2, planned: true,
-                issues: [], decision: { action: "approve", review: "saved-version" } },
-        ] };
+    it.each(["Sandbox", "Production"])("requires confirmation of the exact eBay %s review before posting approval", async label => {
+        const draft = ebayDraft(label.toLowerCase());
         request.mockResolvedValueOnce(draft).mockResolvedValueOnce({ recorded: true })
             .mockResolvedValueOnce({ ...draft, items: [{ ...item, status: "Approved" }] });
         render(<MemoryRouter initialEntries={["/admin/sales-channels?view=ebay-uk"]}>
             <AdminSalesChannels />
         </MemoryRouter>);
         expect(await screen.findByText("2 planned")).toBeVisible();
+        expect(screen.getByText(`eBay UK (${label}) account access verified.`)).toBeVisible();
         fireEvent.click(screen.getByText("Approve sync"));
-        expect(screen.getByText(/SINK · £12.99 · 2 units/)).toBeVisible();
+        expect(screen.getByText(`eBay UK (${label}) · SINK · £12.99 · 2 units`)).toBeVisible();
+        expect(Boolean(screen.queryByText(/to the eBay Sandbox\./))).toBe(label === "Sandbox");
         fireEvent.click(screen.getByText("Cancel"));
         expect(request).toHaveBeenCalledTimes(1);
         fireEvent.click(screen.getByText("Approve sync"));
@@ -67,6 +71,50 @@ describe("Sales Channels catalogue review", () => {
         expect(JSON.parse(request.mock.calls[1][1]?.body as string)).toEqual({
             action: "approve", sku: "SINK", confirmed: true, review: "saved-version",
         });
+    });
+
+    it("hides eBay approvals if the destination is unknown", async () => {
+        request.mockResolvedValueOnce(ebayDraft(null));
+        render(<MemoryRouter initialEntries={["/admin/sales-channels?view=ebay-uk"]}>
+            <AdminSalesChannels />
+        </MemoryRouter>);
+        expect(await screen.findByText("2 planned")).toBeVisible();
+        expect(screen.queryByText("Approve sync")).toBeNull();
+    });
+
+    it("reloads refreshed Sandbox offers and reports a failed refresh separately from seller access", async () => {
+        const sandbox = ebayDraft("sandbox");
+        request.mockResolvedValueOnce(sandbox)
+            .mockResolvedValueOnce({ ...sandbox, offers_refreshed: false })
+            .mockResolvedValueOnce({ ...sandbox, offers_refreshed: true })
+            .mockResolvedValueOnce({ ...sandbox, offers_checked_at: result.as_of, items: [] });
+        render(<MemoryRouter initialEntries={["/admin/sales-channels?view=ebay-uk"]}>
+            <AdminSalesChannels />
+        </MemoryRouter>);
+        fireEvent.click(await screen.findByText("Recheck"));
+        expect(await screen.findByText(/Couldn’t refresh offers/)).toBeVisible();
+        expect(screen.getByText("eBay UK (Sandbox) account access verified.")).toBeVisible();
+        expect(request).toHaveBeenCalledTimes(2);
+        fireEvent.click(screen.getByText("Recheck"));
+        expect(await screen.findByText(/Offers checked/)).toBeVisible();
+        expect(screen.queryByText(/Couldn’t refresh offers/)).toBeNull();
+        expect(request).toHaveBeenLastCalledWith("/admin/sales-channels/ebay-uk?", expect.anything());
+    });
+
+    it("reloads eBay listings instead of relabelling a pending confirmation when the environment changes", async () => {
+        const sandbox = ebayDraft("sandbox");
+        const production = ebayDraft("production");
+        request.mockResolvedValueOnce(sandbox).mockResolvedValueOnce(production).mockResolvedValueOnce({ ...production, items: [] });
+        render(<MemoryRouter initialEntries={["/admin/sales-channels?view=ebay-uk"]}>
+            <AdminSalesChannels />
+        </MemoryRouter>);
+        fireEvent.click(await screen.findByText("Approve sync"));
+        expect(screen.getByText("Confirm approve sync")).toBeVisible();
+        fireEvent.click(screen.getByText("Recheck"));
+        expect(await screen.findByText("eBay UK (Production) account access verified.")).toBeVisible();
+        expect(screen.queryByText("Confirm approve sync")).toBeNull();
+        expect(screen.queryByText("SINK")).toBeNull();
+        expect(request).toHaveBeenLastCalledWith("/admin/sales-channels/ebay-uk?", expect.anything());
     });
 
     it.each([["amazon-uk", "2 allocated"], ["google-ads", "2 shared with website"]])(

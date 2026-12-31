@@ -15,12 +15,24 @@ final class MarketplaceOrderImport
 {
     public function __construct(private CatalogInventory $catalog, private InventoryReservations $reservations) {}
 
+    private function mode(string $channel): string
+    {
+        return $channel === 'ebay-uk' && EbayEnvironment::sandbox() ? 'sandbox' : 'live';
+    }
+
+    private function sameSeller(Order $order, string $channel): bool
+    {
+        // The same seller and external order identifiers can occur in both eBay environments.
+        return data_get($order->shipping_metadata, 'marketplace.seller') === config("marketplaces.$channel.seller")
+            && ($channel !== 'ebay-uk' || data_get($order->shipping_metadata, 'mode') === $this->mode($channel));
+    }
+
     private function existing(string $channel, string $ref): ?Order
     {
         $matches = Order::where('order_channel', $channel)->where('external_order_ref', $ref)->lockForUpdate()->limit(2)->get();
         $order = $matches->first();
         if ($matches->count() > 1 || ($order && ($order->payment_method !== 'marketplace'
-            || data_get($order->shipping_metadata, 'marketplace.seller') !== config("marketplaces.$channel.seller")
+            || ! $this->sameSeller($order, $channel)
             || ! data_get($order->shipping_metadata, 'sync.updated')))) {
             // A legacy or different seller order requires explicit reconciliation.
             throw new UnexpectedValueException;
@@ -52,16 +64,21 @@ final class MarketplaceOrderImport
                 || ($booked && ! $shipped && $state === 'shipped')
                 || ($state === 'pending' && $order->payment_status !== 'pending'));
 
+            $meta['mode'] = $this->mode($channel);
+            $prefix = match (true) {
+                $channel === 'amazon-uk' => 'AMZ-',
+                $meta['mode'] === 'sandbox' => 'EBY-SANDBOX-',
+                default => 'EBY-',
+            };
             $order ??= (new Order)->forceFill([
                 // The unique order number prevents duplicate insertion even across workers.
-                'order_number' => ($channel === 'amazon-uk' ? 'AMZ-' : 'EBY-').$data['id'],
+                'order_number' => $prefix.$data['id'],
                 'external_order_ref' => $data['id'], 'order_channel' => $channel,
                 // The general revenue report also groups orders by created_at.
                 'placed_at' => $data['created'], 'created_at' => $data['created'],
                 'customer_name' => 'Marketplace', 'customer_email' => '', 'shipping_address' => '',
                 'payment_method' => 'marketplace', 'fulfilment_owner' => $owner,
             ]);
-            $meta['mode'] = 'live';
             $meta['marketplace'] = ['seller' => config("marketplaces.$channel.seller"), 'service' => $data['service'],
                 'programme' => $data['review'] ? 'review' : 'seller_standard'];
             $meta['sync']['updated'] = $updated;
@@ -187,7 +204,7 @@ final class MarketplaceOrderImport
             DB::transaction(function () use ($id, $channel) {
                 $order = Order::lockForUpdate()->findOrFail($id);
                 if ($order->channel_exception !== 'allocation_required'
-                    || data_get($order->shipping_metadata, 'marketplace.seller') !== config("marketplaces.$channel.seller")
+                    || ! $this->sameSeller($order, $channel)
                     || DB::table('inventory_holds')->where('order_id', $id)->exists()) {
                     return;
                 }

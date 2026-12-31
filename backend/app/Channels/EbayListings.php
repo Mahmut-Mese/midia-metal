@@ -8,9 +8,12 @@ use Illuminate\Http\Client\PendingRequest;
 /** Read UK active listings, including legacy items. Write only single-SKU Inventory API offers. */
 final class EbayListings
 {
-    private const BASE = 'https://api.ebay.com/sell/inventory/v1/';
+    private readonly string $base;
 
-    public function __construct(private PendingRequest $http) {}
+    public function __construct(private PendingRequest $http)
+    {
+        $this->base = EbayEnvironment::api().'/sell/inventory/v1/';
+    }
 
     public function snapshot(): array
     {
@@ -19,7 +22,7 @@ final class EbayListings
         $offset = 0;
         $total = null;
         do {
-            $page = Result::json($this->http->get(self::BASE.'inventory_item', ['limit' => 100, 'offset' => $offset]));
+            $page = Result::json($this->http->get($this->base.'inventory_item', ['limit' => 100, 'offset' => $offset]));
             $total ??= $page['total'] ?? null;
             $items = $page['inventoryItems'] ?? ($total === 0 ? [] : null);
             Result::check(is_int($total) && $total >= 0 && $page['total'] === $total && empty($page['warnings'])
@@ -60,7 +63,7 @@ final class EbayListings
 
     private function offers(string $sku): array
     {
-        $response = $this->http->get(self::BASE.'offer', ['sku' => $sku, 'limit' => 100]);
+        $response = $this->http->get($this->base.'offer', ['sku' => $sku, 'limit' => 100]);
         if ($response->status() === 404 && $response->json('errors.0.errorId') === 25713) {
             return [];
         }
@@ -105,10 +108,10 @@ final class EbayListings
         $price = ['currency' => 'GBP', 'value' => number_format($item['price_pence'] / 100, 2, '.', '')];
         if ($id !== null) {
             $existing = $this->existing($sku, $id);
-            $inventory = Result::json($this->http->get(self::BASE.'inventory_item/'.rawurlencode($sku)));
+            $inventory = Result::json($this->http->get($this->base.'inventory_item/'.rawurlencode($sku)));
             $row = $this->row($inventory, $existing, true);
             Result::check($row['sku'] === $sku && $row['manageable'] && $row['quantity'] === $item['observed_quantity']);
-            $data = Result::json($this->http->post(self::BASE.'bulk_update_price_quantity', ['requests' => [[
+            $data = Result::json($this->http->post($this->base.'bulk_update_price_quantity', ['requests' => [[
                 'sku' => $sku, 'shipToLocationAvailability' => ['quantity' => $quantity],
                 'offers' => [['offerId' => $id, 'availableQuantity' => $quantity, 'price' => $price]],
             ]]]));
@@ -125,18 +128,18 @@ final class EbayListings
         foreach ($policies as $policy) {
             Result::check((bool) preg_match('/^\d+$/D', (string) $policy));
         }
-        $url = self::BASE.'inventory_item/'.rawurlencode($sku);
+        $url = $this->base.'inventory_item/'.rawurlencode($sku);
         $check = $this->http->get($url);
         Result::check($check->status() === 404 && $check->json('errors.0.errorId') === 25710);
         Result::check($this->http->put($url, $inventory)->status() === 204);
-        $created = Result::json($this->http->post(self::BASE.'offer', [
+        $created = Result::json($this->http->post($this->base.'offer', [
             'sku' => $sku, 'marketplaceId' => 'EBAY_GB', 'format' => 'FIXED_PRICE',
             'merchantLocationKey' => $location, 'listingPolicies' => $policies, 'categoryId' => $item['category'],
             'listingDescription' => e($item['description']), 'availableQuantity' => $quantity, 'pricingSummary' => ['price' => $price],
         ]), 201);
         $id = Result::id($created['offerId'] ?? null);
         Result::check((bool) preg_match('/^\d+$/D', $id));
-        $published = Result::json($this->http->post(self::BASE.'offer/'.$id.'/publish'));
+        $published = Result::json($this->http->post($this->base.'offer/'.$id.'/publish'));
         Result::id($published['listingId'] ?? null);
 
         return $id;
@@ -196,7 +199,7 @@ final class EbayListings
     public function withdraw(string $sku, string $id): void
     {
         $expected = Result::id(data_get($this->existing($sku, $id), 'listing.listingId'));
-        $result = Result::json($this->http->post(self::BASE.'offer/'.$id.'/withdraw'));
+        $result = Result::json($this->http->post($this->base.'offer/'.$id.'/withdraw'));
         Result::check(($result['listingId'] ?? null) === $expected);
     }
 }

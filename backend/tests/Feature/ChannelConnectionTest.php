@@ -64,6 +64,36 @@ class ChannelConnectionTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_qa_allows_manual_ebay_sandbox_checks_only_and_returns_a_safe_environment_label(): void
+    {
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $this->app['env'] = 'qa';
+        $settings = ['seller' => 'private-seller'] + self::MERCHANT;
+        config(['marketplaces.ebay_environment' => 'sandbox', 'marketplaces.ebay-uk' => $settings,
+            'marketplaces.amazon-uk' => $settings]);
+        $path = '/api/admin/sales-channels/ebay-uk';
+        $this->getJson($path)->assertOk()->assertJsonPath('connection.environment', 'sandbox')
+            ->assertJsonPath('connection.status', 'unchecked')->assertDontSee('private-');
+        $connections = app(ChannelConnections::class);
+        $connections->checkNext();
+        $this->assertSame('disabled', $connections->check('amazon-uk')['status']);
+        $this->assertSame('disabled', $connections->check('google-shopping')['status']);
+        Http::assertNothingSent();
+        Http::fake([
+            'https://api.sandbox.ebay.com/identity/v1/oauth2/token' => Http::response(['access_token' => 'private-token']),
+            'https://apiz.sandbox.ebay.com/commerce/identity/v1/user' => Http::response(['userId' => 'private-seller', 'registrationMarketplaceId' => 'EBAY_GB']),
+            'https://api.sandbox.ebay.com/sell/account/v1/fulfillment_policy?marketplace_id=EBAY_GB' => Http::response(['fulfillmentPolicies' => []]),
+        ]);
+        $this->postJson($path.'/check-connection')->assertOk()->assertJsonPath('connection.environment', 'sandbox')
+            ->assertJsonPath('connected', true)->assertDontSee('private-');
+        config(['marketplaces.ebay_environment' => 'production']);
+        $this->assertSame('disabled', $connections->check('ebay-uk')['status']);
+        $this->app['env'] = 'production';
+        $this->getJson($path)->assertOk()->assertJsonPath('connection.environment', 'production')
+            ->assertJsonPath('connection.status', 'unchecked')->assertDontSee('private-');
+        Http::assertSentCount(3);
+    }
+
     public function test_only_verified_account_access_is_shown_and_credential_rotation_invalidates_it(): void
     {
         $this->actingAs(AdminUser::factory()->create(), 'sanctum');

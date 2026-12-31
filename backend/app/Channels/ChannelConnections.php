@@ -34,7 +34,7 @@ final class ChannelConnections
                 return ['status' => 'missing', 'checked_at' => null];
             }
         }
-        if (! $this->enabled()) {
+        if (! EbayEnvironment::allows($channel) || config('marketplaces.checks_enabled') !== true) {
             return ['status' => 'disabled', 'checked_at' => null];
         }
 
@@ -107,6 +107,9 @@ final class ChannelConnections
     private function key(string $channel, array $settings): string
     {
         // Changing a credential must immediately invalidate the previous account result.
+        if ($channel === 'ebay-uk') {
+            $settings['environment'] = config('marketplaces.ebay_environment');
+        }
         $path = $settings['credentials_file'] ?? null;
         if (is_string($path) && str_starts_with($path, '/')) {
             $settings['file_version'] = @filemtime($path);

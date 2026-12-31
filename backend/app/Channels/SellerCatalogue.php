@@ -25,7 +25,7 @@ final class SellerCatalogue
 
     public function run(string $channel, bool $readOnly = false): string
     {
-        if (! in_array($channel, ChannelDrafts::MARKETPLACES, true) || ! app()->environment('production')
+        if (! in_array($channel, ChannelDrafts::MARKETPLACES, true) || ! EbayEnvironment::allows($channel)
             || config("marketplaces.catalogue.$channel.read") !== true) {
             return 'disabled';
         }

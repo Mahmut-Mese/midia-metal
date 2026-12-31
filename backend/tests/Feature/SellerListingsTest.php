@@ -6,6 +6,8 @@ use App\Channels\MarketplaceClient;
 use App\Channels\SellerListings;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -46,6 +48,7 @@ final class SellerListingsTest extends TestCase
         parent::setUp();
         Http::preventStrayRequests();
         $this->app['env'] = 'production';
+        config(['marketplaces.ebay_environment' => 'production']);
         foreach (['amazon-uk', 'ebay-uk'] as $channel) {
             config(["marketplaces.catalogue.$channel" => ['read' => true, 'write' => true],
                 "marketplaces.$channel" => ['client_id' => 'id', 'client_secret' => 'secret', 'refresh_token' => 'refresh', 'seller' => 'SELLER']]);
@@ -53,22 +56,43 @@ final class SellerListingsTest extends TestCase
         $this->api = new SellerListings;
     }
 
-    public function test_qa_and_disabled_writes_are_blocked_before_authorisation(): void
+    #[TestWith(['qa', 'sandbox', 'amazon-uk'])]
+    #[TestWith(['qa', 'production', 'ebay-uk'])]
+    #[TestWith(['local', 'production', 'ebay-uk'])]
+    #[TestWith(['production', 'sandbox', 'ebay-uk'])]
+    #[TestWith(['production', 'invalid', 'ebay-uk'])]
+    public function test_mismatched_environments_block_listing_access_before_authorisation(string $app, string $target, string $channel): void
     {
         Http::fake();
-        $this->app['env'] = 'qa';
+        $this->app['env'] = $app;
+        config(['marketplaces.ebay_environment' => $target]);
+        $this->expectException(RuntimeException::class);
         try {
-            $this->api->snapshot('amazon-uk');
-            $this->fail();
-        } catch (RuntimeException) {
+            $this->api->snapshot($channel);
+        } finally {
             Http::assertNothingSent();
         }
-        $this->app['env'] = 'production';
-        config(['marketplaces.catalogue.ebay-uk.write' => false]);
+    }
+
+    public static function ebayTargets(): array
+    {
+        return [
+            'production' => ['production', 'production', 'https://api.ebay.com'],
+            'sandbox' => ['qa', 'sandbox', 'https://api.sandbox.ebay.com'],
+        ];
+    }
+
+    #[TestWith(['production', 'production'])]
+    #[TestWith(['local', 'sandbox'])]
+    public function test_disabled_writes_are_blocked_before_authorisation(string $app, string $target): void
+    {
+        Http::fake();
+        $this->app['env'] = $app;
+        config(['marketplaces.ebay_environment' => $target, 'marketplaces.catalogue.ebay-uk.write' => false]);
+        $this->expectException(RuntimeException::class);
         try {
             $this->api->withdraw('ebay-uk', 'SKU-1', '987');
-            $this->fail();
-        } catch (RuntimeException) {
+        } finally {
             Http::assertNothingSent();
         }
     }
@@ -126,8 +150,35 @@ final class SellerListingsTest extends TestCase
         }
     }
 
-    public function test_ebay_combines_legacy_and_inventory_without_duplicates(): void
+    #[TestWith(['sandbox', '0', '0.00', true])]
+    #[TestWith(['production', '0', '0.00', false])]
+    #[TestWith(['sandbox', '1', '0.00', false])]
+    #[TestWith(['sandbox', '0', '12.50', false])]
+    #[TestWith(['sandbox', '', '', false])]
+    public function test_summary_without_active_list_requires_explicit_empty_sandbox_counts(string $target, string $count, string $value, bool $empty): void
     {
+        $this->app['env'] = $target === 'sandbox' ? 'local' : 'production';
+        config(['marketplaces.ebay_environment' => $target]);
+        Http::fakeSequence()->push(self::TOKEN)->push(<<<XML
+            <GetMyeBaySellingResponse xmlns="urn:ebay:apis:eBLBaseComponents">
+              <Ack>Success</Ack><Summary>
+                <ActiveAuctionCount>0</ActiveAuctionCount><AuctionSellingCount>$count</AuctionSellingCount>
+                <ClassifiedAdCount>0</ClassifiedAdCount><TotalAuctionSellingValue>$value</TotalAuctionSellingValue>
+              </Summary>
+            </GetMyeBaySellingResponse>
+            XML)->push(['total' => 0]);
+        if (! $empty) {
+            $this->expectException(RuntimeException::class);
+        }
+        $this->assertSame([], $this->api->snapshot('ebay-uk'));
+        Http::assertSentCount(3);
+    }
+
+    #[DataProvider('ebayTargets')]
+    public function test_ebay_combines_legacy_and_inventory_without_duplicates(string $app, string $target, string $origin): void
+    {
+        $this->app['env'] = $app;
+        config(['marketplaces.ebay_environment' => $target]);
         Http::fakeSequence()->push(self::TOKEN)->push(<<<'XML'
             <GetMyeBaySellingResponse xmlns="urn:ebay:apis:eBLBaseComponents">
               <Ack>Success</Ack><ActiveList>
@@ -147,13 +198,20 @@ final class SellerListingsTest extends TestCase
         $this->assertTrue($rows[0]['manageable']);
         $this->assertSame(1550, $rows[1]['price_pence']);
         $this->assertFalse($rows[1]['manageable']);
-        Http::assertSent(fn (Request $r) => $r->hasHeader('X-EBAY-API-IAF-TOKEN', 'sample-token')
+        Http::assertNotSent(fn (Request $r) => ! str_starts_with($r->url(), $origin.'/'));
+        Http::assertSent(fn (Request $r) => $r->url() === $origin.'/identity/v1/oauth2/token' && $r['grant_type'] === 'refresh_token');
+        Http::assertSent(fn (Request $r) => $r->url() === $origin.'/ws/api.dll' && $r->hasHeader('X-EBAY-API-IAF-TOKEN', 'sample-token')
+            && $r->hasHeader('X-EBAY-API-COMPATIBILITY-LEVEL', config('seller_listings.ebay.trading_version'))
             && $r->hasHeader('X-EBAY-API-CALL-NAME', 'GetMyeBaySelling') && ! $r->hasHeader('Authorization'));
+        Http::assertSent(fn (Request $r) => str_starts_with($r->url(), $origin.'/sell/inventory/v1/inventory_item?')
+            && $r->hasHeader('Authorization', 'Bearer sample-token'));
     }
 
-    public function test_ebay_create_update_and_withdraw_use_the_offer_id(): void
+    #[DataProvider('ebayTargets')]
+    public function test_ebay_create_update_and_withdraw_use_the_offer_id(string $app, string $target, string $origin): void
     {
-        config(['seller_listings.ebay.aspects' => '{"SKU-1":{"Material":["Steel"]}}',
+        $this->app['env'] = $app;
+        config(['marketplaces.ebay_environment' => $target, 'seller_listings.ebay.aspects' => '{"SKU-1":{"Material":["Steel"]}}',
             'seller_listings.ebay.location' => 'london', 'seller_listings.ebay.policies' => [
                 'paymentPolicyId' => '1', 'returnPolicyId' => '2', 'fulfillmentPolicyId' => '3',
             ]]);
@@ -165,9 +223,11 @@ final class SellerListingsTest extends TestCase
         $this->assertSame('987', $this->api->publish('ebay-uk', self::ITEM, null));
         $this->assertSame('987', $this->api->publish('ebay-uk', ['quantity' => 0] + self::ITEM, '987'));
         $this->api->withdraw('ebay-uk', 'SKU-1', '987');
+        Http::assertNotSent(fn (Request $r) => ! str_starts_with($r->url(), $origin.'/'));
         Http::assertSent(fn (Request $r) => $r->method() === 'PUT' && $r['product']['upc'] === ['036000291452'] && $r['product']['aspects']['Material'] === ['Steel']);
         Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/offer') && $r['merchantLocationKey'] === 'london'
             && $r['pricingSummary']['price'] === ['currency' => 'GBP', 'value' => '10.99'] && $r->hasHeader('Content-Language', 'en-GB'));
+        Http::assertSent(fn (Request $r) => $r->method() === 'POST' && $r->url() === $origin.'/sell/inventory/v1/offer/987/publish');
         Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/bulk_update_price_quantity')
             && $r['requests'][0]['offers'][0]['availableQuantity'] === 0);
         Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/offer/987/withdraw'));

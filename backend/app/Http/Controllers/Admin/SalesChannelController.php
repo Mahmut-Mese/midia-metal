@@ -8,8 +8,10 @@ use App\Channels\ChannelConnections;
 use App\Channels\ChannelDrafts;
 use App\Channels\ChannelOrders;
 use App\Channels\ChannelPreparation;
+use App\Channels\EbayEnvironment;
 use App\Channels\GoogleAds;
 use App\Channels\GoogleMerchant;
+use App\Channels\SellerCatalogue;
 use App\Http\Controllers\Controller;
 use App\Models\AdminUser;
 use App\Models\Product;
@@ -18,6 +20,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Throwable;
 
 class SalesChannelController extends Controller
 {
@@ -25,7 +28,7 @@ class SalesChannelController extends Controller
 
     public function listing(Request $request, string $view, ChannelApproval $approval)
     {
-        abort_unless(in_array($view, ChannelDrafts::DESTINATIONS, true) && app()->environment('production'), 404);
+        abort_unless(in_array($view, ChannelDrafts::DESTINATIONS, true) && EbayEnvironment::allows($view), 404);
         $data = $request->validate([
             'action' => 'required|in:approve,withdraw,release',
             'sku' => 'required|string|max:40', 'confirmed' => 'accepted', 'review' => 'required|string|size:64',
@@ -35,14 +38,36 @@ class SalesChannelController extends Controller
         return response()->json(['recorded' => true])->header('Cache-Control', 'private, no-store');
     }
 
+    private function connection(string $view, bool $check = false): array
+    {
+        $connection = $check ? $this->connections->check($view) : $this->connections->status($view);
+        if ($view === 'ebay-uk') {
+            $environment = config('marketplaces.ebay_environment');
+            $connection['environment'] = in_array($environment, ['sandbox', 'production'], true) ? $environment : null;
+        }
+
+        return $connection;
+    }
+
     public function checkConnection(string $view)
     {
         abort_unless(in_array($view, ChannelDrafts::DESTINATIONS, true), 404);
-        $connection = $this->connections->check($view);
-
-        return response()->json([
+        $connection = $this->connection($view, check: true);
+        $result = [
             'view' => $view, 'connected' => $connection['status'] === 'verified', 'connection' => $connection,
-        ])->header('Cache-Control', 'private, no-store');
+        ];
+        // QA has no scheduled catalogue sync. Only an explicit sandbox check may refresh offers here.
+        if ($result['connected'] && $view === 'ebay-uk' && app()->environment('qa')
+            && EbayEnvironment::sandbox() && config('marketplaces.catalogue.ebay-uk.read') === true) {
+            try {
+                $result['offers_refreshed'] = app(SellerCatalogue::class)->run($view, readOnly: true) !== 'disabled';
+            } catch (Throwable) {
+                // Keep verified access independent of snapshot errors and never expose provider responses.
+                $result['offers_refreshed'] = false;
+            }
+        }
+
+        return response()->json($result)->header('Cache-Control', 'private, no-store');
     }
 
     public function __invoke(Request $request, string $view, ChannelOrders $orders, ChannelDrafts $drafts,
@@ -128,7 +153,7 @@ class SalesChannelController extends Controller
             };
 
             $action = null;
-            if (! $website && app()->environment('production')) {
+            if (! $website && EbayEnvironment::allows($view)) {
                 if ($draft->approved_at && $draft->approved_account === ChannelApproval::account($view)) {
                     $action = match ($draft->sync_state) {
                         'closed' => 'release',
@@ -154,7 +179,7 @@ class SalesChannelController extends Controller
 
         // Catalogue editors need listing data only. Keep buyer references, sales and ad spend in the management view.
         $summary = $request->user()->job_role === AdminUser::SUPER_ADMIN ? $orders->summary($filters) : null;
-        $connection = $website ? null : $this->connections->status($view);
+        $connection = $website ? null : $this->connection($view);
 
         return response()->json([
             'view' => $view, 'connected' => $website || $connection['status'] === 'verified',

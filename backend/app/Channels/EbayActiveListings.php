@@ -32,10 +32,19 @@ final class EbayActiveListings
                     </Pagination></ActiveList>
                     <HideVariations>false</HideVariations>
                 </GetMyeBaySellingRequest>
-                XML, 'text/xml')->post('https://api.ebay.com/ws/api.dll');
+                XML, 'text/xml')->post(EbayEnvironment::api().'/ws/api.dll');
             Result::check($response->ok() && stripos($response->body(), '<!DOCTYPE') === false);
             $xml = simplexml_load_string($response->body(), SimpleXMLElement::class, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
             Result::check($xml !== false && $xml->getName() === 'GetMyeBaySellingResponse' && (string) $xml->Ack === 'Success');
+            // A new sandbox seller gets only Summary, without an ActiveList or pagination.
+            // Never discard a partial page or treat an ambiguous response as an empty shop.
+            if ($page === 1 && EbayEnvironment::sandbox() && ! isset($xml->ActiveList) && ! isset($xml->Errors)
+                && (string) $xml->Summary->ActiveAuctionCount === '0'
+                && (string) $xml->Summary->AuctionSellingCount === '0'
+                && (string) $xml->Summary->ClassifiedAdCount === '0'
+                && preg_match('/^0(?:\.0+)?$/D', (string) $xml->Summary->TotalAuctionSellingValue)) {
+                return [];
+            }
             $list = $xml->ActiveList;
             $count = (string) $list->PaginationResult->TotalNumberOfEntries;
             $last = (string) $list->PaginationResult->TotalNumberOfPages;

@@ -16,8 +16,6 @@ class MarketplaceClient
 {
     public const AMAZON = 'https://sellingpartnerapi-eu.amazon.com';
 
-    private const EBAY = 'https://api.ebay.com/sell/fulfillment/v1/order/';
-
     public const UK = 'A1F83G8C2ARO7P';
 
     public function accountKey(Order $order): ?string
@@ -25,6 +23,7 @@ class MarketplaceClient
         $channel = $order->order_channel;
         $settings = config("marketplaces.$channel");
         if (! app()->environment('production') || ! in_array($channel, ChannelDrafts::MARKETPLACES, true)
+            || ($channel === 'ebay-uk' && (! EbayEnvironment::allows($channel) || data_get($order->shipping_metadata, 'mode') !== 'live'))
             || ($settings['enabled'] ?? false) !== true || config('services.shipping.mock')
             || rtrim((string) config('services.shipping.carriers.dpd.base_url'), '/') !== 'https://api.customers.dpd.co.uk'
             || ! config('services.shipping.carriers.dpd.key') || ! config('services.shipping.carriers.dpd.secret')) {
@@ -61,18 +60,16 @@ class MarketplaceClient
         DispatchBlocked::unless(in_array($channel, ChannelDrafts::MARKETPLACES, true), 'Unsupported marketplace.');
         $amazon = $channel === 'amazon-uk';
         $http = Http::acceptJson()->withoutRedirecting()->connectTimeout(4)->timeout(12);
-        $auth = (clone $http)->asForm();
         $body = ['grant_type' => 'refresh_token', 'refresh_token' => $settings['refresh_token']];
         if ($amazon) {
-            $response = $auth->post('https://api.amazon.com/auth/o2/token', $body + [
+            $response = (clone $http)->asForm()->post('https://api.amazon.com/auth/o2/token', $body + [
                 'client_id' => $settings['client_id'], 'client_secret' => $settings['client_secret'],
             ]);
         } else {
             if ($probe) {
-                $body['scope'] = 'https://api.ebay.com/oauth/api_scope/commerce.identity.readonly https://api.ebay.com/oauth/api_scope/sell.account.readonly';
+                $body['scope'] = EbayOAuth::ACCOUNT_SCOPES;
             }
-            $response = $auth->withBasicAuth($settings['client_id'], $settings['client_secret'])
-                ->post('https://api.ebay.com/identity/v1/oauth2/token', $body);
+            $response = EbayOAuth::token($settings, $body);
         }
         $token = $response->json('access_token');
         if (! $response->ok() || ! is_string($token) || blank($token)) {
@@ -92,7 +89,7 @@ class MarketplaceClient
             ? $this->request($order)->get(self::AMAZON.'/orders/2026-01-01/orders/'.$id, [
                 'includedData' => 'FULFILLMENT,CANCELLATION,PACKAGES'.($recipient ? ',RECIPIENT' : '').($buyer ? ',BUYER' : ''),
             ])
-            : $this->request($order)->get(self::EBAY.$id);
+            : $this->request($order)->get(EbayEnvironment::orders().'/'.$id);
         $data = $amazon ? $response->json('order') : $response->json();
         DispatchBlocked::unless($response->ok() && ($data['orderId'] ?? null) === $order->external_order_ref
             && ($amazon ? data_get($data, 'salesChannel.marketplaceId') === self::UK
@@ -133,7 +130,7 @@ class MarketplaceClient
                 return (string) $order->id;
             }
         } else {
-            $url = self::EBAY.$id.'/shipping_fulfillment';
+            $url = EbayEnvironment::shippingFulfilments($order->external_order_ref);
             $response = $this->request($order)->post($url, [
                 'lineItems' => $this->providerLines($dispatch, 'lineItemId'), 'shippedDate' => $date,
                 'shippingCarrierCode' => $dispatch->carrier_code, 'trackingNumber' => $dispatch->tracking,
@@ -157,7 +154,7 @@ class MarketplaceClient
         if ($amazon) {
             $packages = $this->read($order, false)['packages'] ?? [];
         } else {
-            $response = $this->request($order)->get(self::EBAY.rawurlencode($order->external_order_ref).'/shipping_fulfillment');
+            $response = $this->request($order)->get(EbayEnvironment::shippingFulfilments($order->external_order_ref));
             $packages = $response->ok() ? $response->json('fulfillments', []) : [];
         }
         if (count($packages) !== 1) {

@@ -42,7 +42,7 @@ class SellerListings
 
     private function call(string $channel, bool $write, callable $operation): mixed
     {
-        if (! in_array($channel, ChannelDrafts::MARKETPLACES, true) || ! app()->environment('production')
+        if (! in_array($channel, ChannelDrafts::MARKETPLACES, true) || ! EbayEnvironment::allows($channel)
             || config("marketplaces.catalogue.$channel.read") !== true
             || ($write && config("marketplaces.catalogue.$channel.write") !== true)) {
             throw new RuntimeException('Seller listing access disabled.');

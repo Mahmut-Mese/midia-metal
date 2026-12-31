@@ -60,14 +60,14 @@ final class SellerAccountProbe
 
     private function ebay(PendingRequest $http, string $seller): bool
     {
-        $profile = (clone $http)->get('https://apiz.ebay.com/commerce/identity/v1/user');
+        $profile = (clone $http)->get(EbayEnvironment::apiz().'/commerce/identity/v1/user');
         if (! $profile->ok() || $profile->json('errors')
             || ! in_array($seller, [$profile->json('userId'), $profile->json('username')], true)
             || $profile->json('status', 'CONFIRMED') !== 'CONFIRMED') {
             return false;
         }
 
-        $policies = $http->get('https://api.ebay.com/sell/account/v1/fulfillment_policy', ['marketplace_id' => 'EBAY_GB']);
+        $policies = $http->get(EbayEnvironment::api().'/sell/account/v1/fulfillment_policy', ['marketplace_id' => 'EBAY_GB']);
         $rows = $policies->json('fulfillmentPolicies');
 
         return $policies->ok() && ! $policies->json('errors') && is_array($rows) && array_is_list($rows)

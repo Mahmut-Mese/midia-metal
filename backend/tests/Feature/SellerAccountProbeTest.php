@@ -24,6 +24,8 @@ class SellerAccountProbeTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->app['env'] = 'production';
+        config(['marketplaces.ebay_environment' => 'production']);
         Http::preventStrayRequests();
     }
 
