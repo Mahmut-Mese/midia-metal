@@ -32,8 +32,7 @@ export function inputValue(item: PreparedItem, edit: Edit, key: keyof Preparatio
     return decimal(key) ? (Number(saved) / 100).toFixed(2) : String(saved);
 }
 
-// Keep partial decimal input as text until saving. An explicit zero is a known
-// cost, whereas a blank cost should never produce a profit projection.
+// Marketplace price overrides and costs saved in older private drafts use hundredths.
 export function hundredths(value: string, max = 99999999) {
     if (!/^\d+(?:\.\d{1,2})?$/.test(value)) return null;
     const scaled = Math.round(Number(value) * 100);
@@ -97,16 +96,4 @@ export function preparationChanges(items: PreparedItem[], edits: PreparationEdit
         }
         return patch;
     });
-}
-
-export function estimateProfit(gross: number, marketplace: Marketplace, item: PreparedItem, edit: Edit) {
-    const cost = hundredths(inputValue(item, edit, "unit_cost_pence"));
-    const packaging = hundredths(inputValue(item, edit, "packaging_pence"));
-    const shipping = hundredths(inputValue(item, edit, "shipping_cost_pence"));
-    const feeRate = hundredths(inputValue(item, edit, `${marketplace}_fee_bps`), 10000);
-    if (!gross || cost == null || packaging == null || shipping == null || feeRate == null) return null;
-    const net = Math.round(gross / 1.2);
-    const fee = Math.round(gross * feeRate / 10000);
-    const profit = net - cost - packaging - shipping - fee;
-    return { net, fee, profit, margin: (100 * profit / net).toFixed(1) };
 }

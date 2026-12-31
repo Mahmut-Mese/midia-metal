@@ -190,12 +190,7 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
     const selected = blocked ? [] : selectedChannels(changes, item);
     const details = item && channelDefaults(product, item, selected, edit);
     const needsReview = creating ? 0 : selected.filter(channel => (item.readiness?.[channel] ?? item.issues).length).length;
-    const prices = Object.fromEntries(marketplaces.flatMap(market => {
-        const channel = `${market}-uk` as const;
-        if (!selected.includes(channel)) return [];
-        const override = draftFor(changes, item, channel).price;
-        return [[market, override ? hundredths(override) : price]];
-    }));
+    const selectedMarkets = marketplaces.filter(market => selected.includes(`${market}-uk`));
 
     return (
         <section ref={section} aria-labelledby="product-channels-title"
@@ -267,13 +262,13 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
             {publication ? <PublicationNotice product={product} changes={changes} ebayReady={ebayReady}
                 preparationEdits={preparationEdits} current={item} blocked={blocked} /> : !blocked && <p id="product-channels-help" className="text-xs leading-5 text-gray-600">
                 {creating ? <>Save Product creates drafts for every size you add. No listings go live and no ads run.
-                    {marketplaces.some(market => selected.includes(`${market}-uk`)) &&
+                    {selectedMarkets.length > 0 &&
                         " Prices follow each size’s website price. An override applies to every size on that channel."}</> :
                     <>New drafts require approval in Sales Channels. Changes to approved listings sync automatically.
                         {" "}Clear a price to follow the website price again.</>}
             </p>}
             {!creating && !blocked && onPrepare && item.preparation && <ChannelPreparation key={item.item_id}
-                item={item} edit={details.edit} suggestions={details.suggestions} update={prepare} prices={prices} tracking={Boolean(product.track_stock)}
+                item={item} edit={details.edit} suggestions={details.suggestions} update={prepare} selected={selectedMarkets} tracking={Boolean(product.track_stock)}
                 productName={product.name ?? ""} google={selected.some(googleLabel)}
                 stock={variant ?? (product.variants?.length ? {} : { ...product, stock: product.stock_quantity })} />}
             {!creating && selected.length > 0 &&

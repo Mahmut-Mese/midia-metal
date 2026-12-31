@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { channelNames, money } from "@/lib/adminChannels";
+import { channelNames } from "@/lib/adminChannels";
 import EbayCategoryField from "./EbayCategoryField";
 import { AmazonCategoryField } from "./MarketplaceCategoryField";
 import type { Suggestions } from "@/lib/channelDefaults";
 import {
-    allocation, allocationTotal, reservedUnits, estimateProfit, inputValue, marketplaces, sharesStock,
+    allocation, allocationTotal, reservedUnits, inputValue, marketplaces, sharesStock,
     type Edit, type Marketplace, type PreparedItem,
 } from "@/lib/channelPreparation";
 
@@ -19,17 +19,16 @@ type Props = {
     stock: Stock;
     tracking: boolean;
     google: boolean;
-    prices: Partial<Record<Marketplace, number | null>>;
+    selected: Marketplace[];
 };
 
 const field = "mt-1 block w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 disabled:bg-gray-100";
 const summary = "cursor-pointer py-2 text-sm font-medium text-[#10275c]";
 const grid = "grid gap-3 sm:grid-cols-2";
 
-export default function ChannelPreparation({ item, productName, edit, suggestions, update, stock, tracking, google, prices }: Props) {
+export default function ChannelPreparation({ item, productName, edit, suggestions, update, stock, tracking, google, selected }: Props) {
     const [expanded, setExpanded] = useState(false);
     const value = (key: keyof Edit) => inputValue(item, edit, key);
-    const selected = marketplaces.filter(market => prices[market] !== undefined);
     const amazonNew = selected.includes("amazon") && value("amazon_match") === "new";
     const ebayNew = selected.includes("ebay") && value("ebay_match") === "new";
     const active = google || selected.length > 0;
@@ -82,8 +81,7 @@ export default function ChannelPreparation({ item, productName, edit, suggestion
 
     function input(key: keyof Edit, label: string, { maxLength = 128, disabled = false, optional = false }:
         { maxLength?: number; disabled?: boolean; optional?: boolean | string } = {}) {
-        const mode = key.endsWith("_allocated") || key === "gtin" ? "numeric" :
-            key.endsWith("_pence") || key.endsWith("_bps") ? "decimal" : "text";
+        const mode = key.endsWith("_allocated") || key === "gtin" ? "numeric" : "text";
         const suggestion = suggestions[key];
         return <div className="min-w-0">
             <label className="block">
@@ -182,55 +180,24 @@ export default function ChannelPreparation({ item, productName, edit, suggestion
             {available != null && available >= 0 ? `Website and Google share ${available} available units.`
                 : "Google shares website stock. Check Track Stock and the physical count in Stock details."}
         </p>}
-        {selected.length > 0 && <>
-            <details>
-                <summary className={summary}>{shared ? "Shared stock" : "Stock allocation"}
-                    {available != null && available >= 0 && <span className="ml-2 text-xs font-normal">{shared ? `${available} available` : `Website & Google · ${available}`}</span>}
-                </summary>
-                <p className="mb-2">{counted
-                    ? `Physical count ${stock.stock} · Held ${held} · Safety stock ${safety}${reserved ? " · Reserved " + reserved : ""}`
-                    : "Enable Track Stock and confirm the physical count in Stock details before allocating units."}</p>
-                <div className={grid + " mb-2"}>
-                    {selected.map(market => <div key={market}>
-                        {sharesStock(item, market) ? stockLimit(market) : input(`${market}_allocated`, channelNames[`${market}-uk`] + " units", {
-                            maxLength: 10, disabled: value(`${market}_match`) === "external" || (!counted && allocation(item, edit, market) === 0),
-                        })}
-                    </div>)}
-                </div>
-                {shared && <p className="mb-2">All follows available website stock as orders and restocks change it. Enter a limit to show fewer units, or 0 to pause sales. Marketplace updates can take time.</p>}
-                {selected.some(market => !sharesStock(item, market)) &&
-                    <p className="mb-2">Channels without All have dedicated stock. Withdraw an approved listing before releasing its units.</p>}
-            </details>
-            <details>
-                <summary className={summary}>Costs and estimated profit</summary>
-                <p className="mb-2">These fields are only for profit estimates. Enter costs per unit excluding VAT. Prices include 20% VAT. Fees use the full selling price.
-                    Margin uses sales excluding VAT. Enter 0 for a known zero cost.</p>
-                <div className="grid gap-3 sm:grid-cols-3">
-                    {input("unit_cost_pence", "Unit cost (£)", { optional: true })}
-                    {input("packaging_pence", "Packaging (£)", { optional: true })}
-                    {input("shipping_cost_pence", "Shipping cost (£)", { optional: true })}
-                </div>
-                <div className={grid + " my-3"}>
-                    {selected.map(market => {
-                        const name = channelNames[`${market}-uk`];
-                        const gross = prices[market];
-                        const estimate = estimateProfit(gross, market, item, edit);
-                        return <div key={market} className="min-w-0">
-                            {input(`${market}_fee_bps`, name + " fee (%)", { optional: true })}
-                            <div className="mt-2 rounded border border-gray-200 bg-white p-2 tabular-nums" aria-live="polite">
-                                {gross ? <strong>{name} · {money(gross)}</strong> : "Check the sale price."}
-                                {estimate ? <>
-                                    <p>Net sale {money(estimate.net)} · Fee {money(estimate.fee)}</p>
-                                    <p className={estimate.profit <= 0 ? "font-semibold text-red-700" : "font-semibold text-[#10275c]"}>
-                                        Estimated profit {money(estimate.profit)} · Margin {estimate.margin}%
-                                    </p>
-                                </> : <p>Enter all three costs and the fee to estimate profit.</p>}
-                            </div>
-                        </div>;
+        {selected.length > 0 && <details>
+            <summary className={summary}>{shared ? "Shared stock" : "Stock allocation"}
+                {available != null && available >= 0 && <span className="ml-2 text-xs font-normal">{shared ? `${available} available` : `Website & Google · ${available}`}</span>}
+            </summary>
+            <p className="mb-2">{counted
+                ? `Physical count ${stock.stock} · Held ${held} · Safety stock ${safety}${reserved ? " · Reserved " + reserved : ""}`
+                : "Enable Track Stock and confirm the physical count in Stock details before allocating units."}</p>
+            <div className={grid + " mb-2"}>
+                {selected.map(market => <div key={market}>
+                    {sharesStock(item, market) ? stockLimit(market) : input(`${market}_allocated`, channelNames[`${market}-uk`] + " units", {
+                        maxLength: 10, disabled: value(`${market}_match`) === "external" || (!counted && allocation(item, edit, market) === 0),
                     })}
-                </div>
-            </details>
-        </>}
+                </div>)}
+            </div>
+            {shared && <p className="mb-2">All follows available website stock as orders and restocks change it. Enter a limit to show fewer units, or 0 to pause sales. Marketplace updates can take time.</p>}
+            {selected.some(market => !sharesStock(item, market)) &&
+                <p className="mb-2">Channels without All have dedicated stock. Withdraw an approved listing before releasing its units.</p>}
+        </details>}
         {released && <p className="py-1 font-medium text-amber-800">This clears the plan. To release previously allocated units, withdraw any approved listing first.</p>}
         {total == null && <p role="alert" className="py-1 text-red-700">Enter whole, non-negative units for each allocation.</p>}
         {balance != null && balance < 0 && <p role="alert" className="py-1 text-red-700">

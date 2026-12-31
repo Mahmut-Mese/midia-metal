@@ -17,12 +17,19 @@ it("copies only selected marketplace fields and preserves saved values, cleared 
     expect(suggestions.brand.value).toBe("Website brand");
     expect(preparationChanges([row], { A: edit })).toEqual([{
         item_id: "A", manufacturer: "Correction", mpn: null, gtin: "036000291452",
-        packaging_pence: 0, shipping_cost_pence: 500, ebay_fee_bps: 1245,
     }]);
     expect(channelDefaults(product, item, ["google-shopping"], {}).edit).toEqual({
         brand: "Website brand", manufacturer: "Maker", gtin: "036000291452", mpn: "0011",
     });
     expect(channelDefaults(product, item, [], {}).edit).toEqual({});
+});
+
+it("ignores costs and marketplace fees in the catalogue when preparing offers", () => {
+    const { suggestions, edit } = channelDefaults(product, item, ["amazon-uk", "ebay-uk"], {});
+    for (const field of ["unit_cost_pence", "packaging_pence", "shipping_cost_pence", "amazon_fee_bps", "ebay_fee_bps"]) {
+        expect(suggestions).not.toHaveProperty(field);
+        expect(edit).not.toHaveProperty(field);
+    }
 });
 
 it("uses size fields by item ID, leaving shared identifiers for explicit confirmation", () => {
@@ -38,7 +45,7 @@ it("uses size fields by item ID, leaving shared identifiers for explicit confirm
     expect(first.edit).toEqual({ brand: "Website brand", manufacturer: "Maker" });
     expect(first.suggestions.mpn.value).toBe("0011");
     const second = channelDefaults(sizes, other, ["amazon-uk"], {});
-    expect(second.edit).toMatchObject({ brand: "Size B", gtin: "4006381333931", mpn: "007", amazon_category: "Fans", amazon_fee_bps: "10.00" });
+    expect(second.edit).toMatchObject({ brand: "Size B", gtin: "4006381333931", mpn: "007", amazon_category: "Fans" });
     expect(second.suggestions.mpn.source).toBe("size");
 });
 

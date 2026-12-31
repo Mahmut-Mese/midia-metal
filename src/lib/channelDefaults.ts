@@ -1,5 +1,5 @@
 import type { Destination } from "./adminChannels";
-import { hundredths, marketplaces, type Edit, type PreparedItem } from "./channelPreparation";
+import { marketplaces, type Edit, type PreparedItem } from "./channelPreparation";
 import { productIdentifiers } from "./product-discovery";
 import type { VariantTableColumns } from "@/types/product";
 
@@ -28,12 +28,6 @@ function sizeFacts(product: ProductFacts, row: SizeFacts | undefined) {
         facts.push([column?.label ?? key, value]);
     }
     return facts;
-}
-
-function amount(text: string, fee: boolean) {
-    const value = fee ? text.replace(/\s*%$/, "") : text.replace(/^£\s*/, "");
-    const scaled = hundredths(value, fee ? 10000 : undefined);
-    return scaled == null ? undefined : (scaled / 100).toFixed(2);
 }
 
 // Limit copying to fields with the same meaning. A website category, selling
@@ -87,20 +81,10 @@ export function channelDefaults(product: ProductFacts, item: PreparedItem, selec
         add("gtin_exemption", read(["gtinexemption", "gtinexemptionreference"]), 255);
     }
 
-    function cost(key: keyof Edit, fact?: Fact) {
-        const value = fact && amount(fact.value, key.endsWith("_bps"));
-        if (fact && value) add(key, { ...fact, value });
-    }
     const markets = marketplaces.filter(market => selected.includes(`${market}-uk`));
-    if (markets.length) {
-        cost("unit_cost_pence", read(["unitcost", "unitcostgbp", "costperunit"]));
-        cost("packaging_pence", read(["packagingcost", "packagingcostgbp", "packaginggbp"]));
-        cost("shipping_cost_pence", read(["shippingcost", "shippingcostgbp"]));
-    }
     for (const market of markets) {
         const category = read([market + "category", market + "categoryid", market + "ukcategory", market + "ukcategoryid"]);
         if (category && (market !== "ebay" || /^\d+$/.test(category.value))) add(`${market}_category`, category, 255);
-        cost(`${market}_fee_bps`, read([market + "fee", market + "ukfee", market + "feepercent", market + "ukfeepercent"]));
     }
     return { suggestions, edit: { ...inherited, ...edits } };
 }

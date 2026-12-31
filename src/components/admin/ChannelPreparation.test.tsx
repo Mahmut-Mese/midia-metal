@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { apiFetch } from "@/lib/api";
-import { estimateProfit, preparationChanges } from "@/lib/channelPreparation";
+import { preparationChanges } from "@/lib/channelPreparation";
 import { unpackDraft } from "@/lib/productPublication";
 import AdminProducts from "@/pages-react/admin/AdminProducts";
 
@@ -175,7 +175,6 @@ it("changes optional labels with Google, eBay and Amazon listing requirements", 
     expect(screen.getByLabelText("Brand")).toBeEnabled();
     fireEvent.click(screen.getByRole("checkbox", { name: "eBay UK" }));
     expect(screen.getByLabelText("Manufacturer")).toBeEnabled();
-    expect(screen.getByLabelText("eBay UK fee (%) (optional)")).toBeEnabled();
     change("eBay UK listing decision", "new");
     change("GTIN exemption reference (optional with a GTIN)", "Confirmed by supplier");
     expect(screen.getByLabelText("Manufacturer part number (MPN)")).toBeEnabled();
@@ -233,22 +232,28 @@ it("allows explicit unlinking after draft removal and shows Google's shared stoc
     }]);
 });
 
-it("calculates margin only with all costs, preserves explicit zeros and releases a removed draft", async () => {
+it("keeps marketplace prices and stock editable without offering or adding cost estimates", async () => {
+    await open(true, false, { specifications: {
+        "Packaging (£)": "2", "Shipping cost (£)": "5", "Amazon UK fee (%)": "12.5", "eBay fee (%)": "10",
+    } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "eBay UK" }));
+    expect(screen.queryByText(/estimated profit/i)).toBeNull();
+    expect(screen.queryAllByLabelText(/Unit cost|Packaging|Shipping cost|UK fee/i)).toHaveLength(0);
+    expect(screen.getByLabelText("eBay UK price in pounds")).toBeEnabled();
+    change("Amazon UK price in pounds", "75");
+    change("Amazon UK units", "3");
+    const body = await save();
+    expect(body.channel_changes).toContainEqual({ item_id: "first", channel: "amazon-uk", selected: true, price_override_pence: 7500 });
+    expect(body.preparation_changes).toEqual([{ item_id: "first", amazon_allocated: 3 }]);
+});
+
+it("releases the allocation when removing a marketplace draft", async () => {
     await open();
-    fireEvent.click(screen.getByText("Costs and estimated profit"));
-    change("Packaging (£) (optional)", "0");
-    change("Shipping cost (£) (optional)", "5.00");
-    expect(screen.queryByText(/Estimated profit £/)).toBeNull();
-    change("Amazon UK fee (%) (optional)", "12.50");
-    expect(screen.getByText("Estimated profit £60.00 · Margin 60.0%")).toBeVisible();
-    change("Amazon UK price in pounds", "60");
-    expect(screen.getByText("Estimated profit £17.50 · Margin 35.0%")).toBeVisible();
     fireEvent.click(screen.getByRole("checkbox", { name: "Amazon UK" }));
     expect(screen.getByText(/release previously allocated/)).toBeVisible();
     const body = await save();
     expect(body.channel_changes).toEqual([{ item_id: "first", channel: "amazon-uk", selected: false }]);
-    expect(body.preparation_changes).toEqual([{ item_id: "first", amazon_allocated: 0,
-        packaging_pence: 0, shipping_cost_pence: 500, amazon_fee_bps: 1250 }]);
+    expect(body.preparation_changes).toEqual([{ item_id: "first", amazon_allocated: 0 }]);
 });
 
 it("prevents allocating to untracked and externally managed drafts", async () => {
@@ -260,10 +265,12 @@ it("prevents allocating to untracked and externally managed drafts", async () =>
     expect(screen.getByLabelText("Amazon UK units")).toHaveValue("0");
 });
 
-it("rejects invalid precision, percentage and unit count and never assumes unknown costs", () => {
+it("preserves explicit costs from older drafts and validates stock and precision", () => {
     for (const edit of [{ unit_cost_pence: "2.345" }, { amazon_fee_bps: "100.01" }, { ebay_allocated: "1.5" }]) {
         expect(() => preparationChanges([item], { first: edit })).toThrow(/FILTER-A/);
     }
-    expect(estimateProfit(12000, "ebay", item, { packaging_pence: "0", ebay_fee_bps: "0" })).toBeNull();
+    const fields = { preparation_changes: [{ item_id: "first", packaging_pence: 0, shipping_cost_pence: 500, amazon_fee_bps: 1250 }] };
+    const { edits } = unpackDraft({ token: "draft", inventory_version: 1, fields });
+    expect(preparationChanges([item], edits)).toEqual(fields.preparation_changes);
     expect(preparationChanges([item], { first: { unit_cost_pence: "" } })).toEqual([{ item_id: "first", unit_cost_pence: null }]);
 });
