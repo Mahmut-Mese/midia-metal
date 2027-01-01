@@ -70,7 +70,7 @@ export function createdDraftSummary(product: ChannelProduct) {
 type Props = {
     product: ChannelProduct; focusItem?: string; changes: Changes; onChange?: (changes: Changes) => void;
     preparationEdits?: PreparationEdits; onPrepare?: (edits: PreparationEdits) => void;
-    publication?: boolean; ebayReady?: boolean;
+    publication?: boolean; ebayReady?: boolean; publishToAssign?: boolean; editingDraft?: boolean;
 };
 
 // Show the next action from the current form. The server checks every requirement again on Publish.
@@ -163,7 +163,7 @@ function ChannelOverview({ product, changes, onChange, preparationEdits = {}, on
         </ul>
         {overview.some(row => row.protectedRows) && <p>Approved listings and seller portal listings stay unchanged when you select or clear all sizes.</p>}
         {unsaved && <p>Save and reopen this product to include the new sizes in channel selection.</p>}
-        {blocked ? <p className="text-amber-900">{blocked}</p> : <>
+        {blocked ? <p className={product.price_on_request || product.inventory_review ? "text-amber-900" : undefined}>{blocked}</p> : <>
             {publication ? <p>Save draft keeps your changes private. {product.active
                 ? "Publish shows this product on the QA website."
                 : "Turn on Active to publish to the QA website or submit to channels."}
@@ -183,7 +183,7 @@ function ChannelOverview({ product, changes, onChange, preparationEdits = {}, on
     </div>;
 }
 
-export default function ProductChannels({ product, focusItem, changes, onChange, preparationEdits = {}, onPrepare, publication = false, ebayReady }: Props) {
+export default function ProductChannels({ product, focusItem, changes, onChange, preparationEdits = {}, onPrepare, publication = false, ebayReady, publishToAssign, editingDraft }: Props) {
     const creating = !product.id;
     const items = creating ? [] : channelItems(product);
     // The saved channel item keeps its identity as the admin edits dimensions or renames options.
@@ -204,9 +204,14 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
         return () => cancelAnimationFrame(frame);
     }, [focusItem]);
 
+    const pending = publishToAssign
+        ? "Publish this product to assign SKUs and enable sales channels."
+        : publication ? "Save a draft to assign SKUs and enable sales channels."
+            : "Save this product to assign SKUs and enable sales channels.";
     const blocked = product.price_on_request
         ? publication ? "Set a fixed price to choose channels." : "Set a fixed price to choose channels. Enquiry products stay on the website."
-        : !creating && (product.inventory_review || product.inventory_version === 0 || !item) ? "Review the options and save each sellable size before choosing channels." : "";
+        : !creating && product.inventory_review ? "Review the options in Sizes & variants before choosing channels."
+        : !creating && (product.inventory_version === 0 || !item) ? pending : "";
     const edit = preparationEdits[item?.item_id] ?? {};
     const prepare = (patch: Edit) => onPrepare?.({ ...preparationEdits, [item.item_id]: { ...edit, ...patch } });
     const selected = blocked ? [] : selectedChannels(changes, item);
@@ -237,7 +242,7 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
             {!creating && !blocked && onChange && onPrepare &&
                 <MarketplaceOffers product={product} items={items} item={item}
                     state={{ changes, edits: preparationEdits, onChange, onPrepare }} />}
-            {!creating && selected.length > 0 && !item.item_id.startsWith("new:") &&
+            {!editingDraft && !creating && selected.length > 0 && !item.item_id.startsWith("new:") &&
                 <details className="rounded-md border border-gray-200 bg-white px-3 py-2 text-xs leading-5 text-gray-700">
                     <summary className="cursor-pointer font-semibold text-[#10275c]">Readiness · Last saved</summary>
                     {selected.map(channel => {

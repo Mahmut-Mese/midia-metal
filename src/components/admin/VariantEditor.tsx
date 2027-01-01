@@ -41,6 +41,7 @@ type Props = {
     onCancelAdd: () => void;
     onUndo?: () => void;
     combinationCount?: number;
+    publishToAssign?: boolean;
 };
 
 const dimensions = ["shipping_length_cm", "shipping_width_cm", "shipping_height_cm"] as const;
@@ -119,7 +120,7 @@ function VariantRow({ editor, variant, index, saveDraft, discardDraft, cloneRow 
         <div className="variant-card-title">
             <SizeIcon />
             <h4>{label}</h4>
-            {!adding && <span className="variant-sku">{sku ? <>SKU <code>{sku}</code></> : "SKU assigned on save"}</span>}
+            {!adding && <span className="variant-sku">{sku ? <>SKU <code>{sku}</code></> : editor.publishToAssign ? "SKU assigned on publish" : "SKU assigned on save"}</span>}
             {!single && !adding && hasSize && <button type="button" className="variant-copy" aria-label="Clone" onClick={cloneRow}>
                 <Copy aria-hidden size={15} /><span>Duplicate</span>
             </button>}

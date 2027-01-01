@@ -181,6 +181,15 @@ it("updates QA publication warnings from edits before saving, independently of l
     expect(notice).toHaveTextContent("Category missing");
 });
 
+it("keeps current draft checks but hides the published readiness report", () => {
+    const row = { ...product, channel_items: [amazon], track_stock: true };
+    render(<ProductChannels publication editingDraft product={row} changes={{}}
+        preparationEdits={{ first: { amazon_category: "Filters" } }} />);
+    expect(screen.queryByText("Readiness · Last saved")).toBeNull();
+    expect(screen.queryByText("Choose a marketplace category.")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Assign stock to this size.");
+});
+
 it("warns about another selected size and removes the warning when unchecked", () => {
     const row = { ...product, channel_items: [item, { ...amazon, item_id: "second", sku: "FILTER-2" }] };
     const { rerender } = render(<ProductChannels publication product={row} changes={{}} />);

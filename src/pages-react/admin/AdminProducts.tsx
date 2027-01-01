@@ -22,7 +22,7 @@ import { safeId, type AdminRoute } from "@/lib/adminChannels";
 import type { SizeFacts } from "@/lib/channelDefaults";
 import { copyOffers, inheritOffers, newVariantKey, offerChangesForSave, withPendingOffers } from "@/lib/variantOffers";
 import { publicationSummary, unpackDraft, type Publication } from "@/lib/productPublication";
-import RepeatedOptions, { repeatedRowCount } from "@/components/admin/RepeatedOptions";
+import RepeatedOptions, { currentInventoryReview, repeatedRowCount } from "@/components/admin/RepeatedOptions";
 import QuantityPricingEditor, { quantityPriceTiersForStorage, toQuantityPriceTierDrafts, validateQuantityPriceTiers } from "@/components/admin/QuantityPricingEditor";
 import { getDimensionUnit } from "@/lib/dimensions";
 import { SortableTableHeader, sortRows, useTableSort } from "@/components/admin/SortableTableHeader";
@@ -87,6 +87,8 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     const [isEditing, setIsEditing] = useState(false);
     const [currentProduct, setCurrentProduct] = useState<any>(null);
     const editorProduct = withPendingOffers(currentProduct);
+    const review = currentInventoryReview(currentProduct);
+    const publishToAssign = publication && wasActive;
     const staleDraft = Boolean(currentProduct?.edit_draft && currentProduct.edit_draft.inventory_version !== currentProduct.inventory_version);
     const originalRepeats = useRef(0);
     const [specificationRows, setSpecificationRows] = useState<SpecificationRow[]>([]);
@@ -386,6 +388,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
             if (action) finalProduct.publication_action = action;
             if (currentProduct.edit_draft) finalProduct.draft_token = currentProduct.edit_draft.token;
             delete finalProduct.edit_draft;
+            delete finalProduct.inventory_review;
             delete finalProduct.publication_enabled;
             delete finalProduct.ebay_sandbox_ready;
             const photos = [finalProduct.image, ...(finalProduct.gallery || [])];
@@ -1034,7 +1037,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                         <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${product.active ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
                                             {product.active ? "Active" : "Inactive"}
                                         </span>
-                                        {product.inventory_review && (
+                                        {product.inventory_review && !product.edit_draft && (
                                             <div className="mt-1 text-xs text-amber-800" title={product.inventory_review}>Review options</div>
                                         )}
                                         {product.track_stock && (
@@ -1098,7 +1101,9 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                     <ProductCodeField name={currentProduct.name || ""} productId={currentProduct.id}
                                         value={currentProduct.product_code || ""}
                                         onChange={product_code => setCurrentProduct({ ...currentProduct, product_code })} />
-                                    <ProductChannels product={{ ...editorProduct, specifications }} publication={publication} ebayReady={ebayReady} focusItem={focusItem ?? undefined}
+                                    <ProductChannels product={{ ...editorProduct, specifications, inventory_review: review }}
+                                        publishToAssign={publishToAssign} editingDraft={Boolean(currentProduct.edit_draft)}
+                                        publication={publication} ebayReady={ebayReady} focusItem={focusItem ?? undefined}
                                         preparationEdits={preparationEdits} onPrepare={setPreparationEdits}
                                         changes={draftChanges} onChange={setDraftChanges} />
                                     <div className="col-span-2">
@@ -1368,8 +1373,8 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                             <span className="ml-2 text-sm text-gray-600">Featured</span>
                                         </label>
                                     </div>
-                                    {currentProduct.inventory_review && !currentProduct.price_on_request && (
-                                        <RepeatedOptions review={currentProduct.inventory_review}
+                                    {review && (
+                                        <RepeatedOptions review={review}
                                             rows={currentProduct.variants} originalCount={originalRepeats.current}
                                             keepOne={() => setCurrentProduct((prev: typeof currentProduct) => ({
                                                 ...prev, variants: prev.variants.slice(0, 1),
@@ -1531,7 +1536,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                             </p>
                                         )}
                                         <VariantEditor
-                                            product={editorProduct}
+                                            product={editorProduct} publishToAssign={publishToAssign}
                                             onTracking={track_stock => setCurrentProduct({ ...currentProduct, track_stock })}
                                             unit={dimensionUnit} onUnit={unit => setCurrentProduct({
                                                 ...currentProduct, variant_table_columns: { ...variantTableColumns, dimension_unit: unit },
