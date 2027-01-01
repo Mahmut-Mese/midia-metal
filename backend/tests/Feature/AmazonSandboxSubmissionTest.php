@@ -129,13 +129,22 @@ final class AmazonSandboxSubmissionTest extends TestCase
         $public = '/api/v1/products/'.$saved['id'];
         $change = ['name' => 'Revised filter', 'publication_action' => 'draft'] + $saved;
         $change['variants'][0]['stock'] = 4;
+        $change['variants'][0]['dimension_unit'] = 'mm';
+        $change['variants'][0]['size_group'] = 'size-1';
+        $change['variant_table_columns']['pending_attributes'] = ['Texture'];
         $token = $this->putJson($url, $change)->assertOk()->assertJsonPath('active', true)
             ->assertJsonPath('inventory_version', $saved['inventory_version'])->json('edit_draft.token');
         $this->getJson($public)->assertOk()->assertJsonPath('name', 'Baffle filter')->assertJsonPath('variants.0.stock', 8)
             ->assertJsonMissingPath('edit_draft')->assertDontSee($token);
         $draft = $this->getJson($url)->assertOk()->assertJsonPath('edit_draft.fields.name', 'Revised filter')
+            ->assertJsonPath('edit_draft.fields.variants.0.dimension_unit', 'mm')
+            ->assertJsonPath('edit_draft.fields.variants.0.size_group', 'size-1')
+            ->assertJsonPath('edit_draft.fields.variant_table_columns.pending_attributes', ['Texture'])
             ->assertJsonPath('edit_draft.token', $token)->json('edit_draft');
         $this->putJson($url, ['publication_action' => 'publish', 'draft_token' => $token] + $draft['fields'])
+            ->assertJsonPath('variants.0.dimension_unit', 'mm')
+            ->assertJsonPath('variants.0.size_group', 'size-1')
+            ->assertJsonPath('variant_table_columns.pending_attributes', ['Texture'])
             ->assertOk()->assertJsonPath('publication.website', true)->assertJsonPath('publication.amazon', []);
         $this->getJson($public)->assertOk()->assertJsonPath('name', 'Revised filter')->assertJsonPath('variants.0.stock', 4);
         $this->assertDatabaseEmpty('product_edit_drafts');

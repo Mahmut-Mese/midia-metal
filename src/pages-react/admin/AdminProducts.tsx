@@ -11,17 +11,17 @@ import { useSiteSettings } from "@/lib/use-site-settings";
 import ProductImage from "@/components/ProductImage";
 import SectionTemplateEditor from "@/components/admin/SectionTemplateEditor";
 import VariantColumnManager from "@/components/admin/VariantColumnManager";
-import CombinationMatrix, { ExistingSizes } from "@/components/admin/CombinationMatrix";
-import { combinationError, combinationMatrix } from "@/lib/combinationMatrix";
+import CombinationBuilder from "@/components/admin/CombinationBuilder";
+import { combinationError, validCombinationPrice } from "@/lib/combinationMatrix";
+import { addSize, attributesFor, changeAttribute, freshRow, groupSizes, nextGroup, sizeValue, type VariantRange, type AttributeEdit } from "@/lib/variantCombinations";
 import VariantEditor from "@/components/admin/VariantEditor";
 import ProductCodeField from "@/components/admin/ProductCodeField";
 import ProductChannels, { createdDraftSummary, initialChannels, ProductDraftSummary, type Changes, type ChannelProduct } from "@/components/admin/ProductChannels";
-import { reservedUnits, type PreparationEdits, type PreparedItem } from "@/lib/channelPreparation";
+import type { PreparationEdits, PreparedItem } from "@/lib/channelPreparation";
 import { safeId, type AdminRoute } from "@/lib/adminChannels";
-import { cloneCustomFields, type SizeFacts } from "@/lib/channelDefaults";
-import { copyOffers, newVariantKey, offerChangesForSave, withPendingOffers } from "@/lib/variantOffers";
+import type { SizeFacts } from "@/lib/channelDefaults";
+import { copyOffers, inheritOffers, newVariantKey, offerChangesForSave, withPendingOffers } from "@/lib/variantOffers";
 import { publicationSummary, unpackDraft, type Publication } from "@/lib/productPublication";
-import ProductInventory from "@/components/admin/ProductInventory";
 import RepeatedOptions, { repeatedRowCount } from "@/components/admin/RepeatedOptions";
 import QuantityPricingEditor, { quantityPriceTiersForStorage, toQuantityPriceTierDrafts, validateQuantityPriceTiers } from "@/components/admin/QuantityPricingEditor";
 import { getDimensionUnit } from "@/lib/dimensions";
@@ -37,21 +37,15 @@ import type { VariantTableSection, VariantTableColumn } from "@/types/product";
 import { parseMoneyValue } from "@/lib/pricing";
 import {
     normalizeVariantStock,
-    normalizeVariantCustomFields,
-    normalizeShippingNumber,
-    buildVariantValueFromDimensions,
     stripCurrencyForAdmin,
     formatPriceForStorage,
-    normalizeVariantPrice,
     normalizeVariantOptionName,
-    slugifyVariantGroupKey,
     normalizeVariantOptionList,
     normalizeSpecifications,
     normalizeCombinationAttributes,
     getVariantModeForProduct,
     mapVariantsToProductPrice,
     mapVariantsForStorage,
-    createEmptyCombinationVariant,
     mapCombinationVariantsToAdmin,
     mapCombinationVariantsForStorage,
     DEFAULT_VARIANT_TABLE_COLUMNS,
@@ -59,7 +53,6 @@ import {
     buildCustomColumnKey,
     cloneVariantTableColumns,
     normalizeVariantTableColumns,
-    getDraftField,
     createEmptySizeVariant,
 } from "@/lib/adminProductUtils";
 
@@ -103,11 +96,9 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     const nextSpecificationId = useRef(0);
     const [tagsInput, setTagsInput] = useState("");
     const [newSizeVariant, setNewSizeVariant] = useState(createEmptySizeVariant());
-    const [newCombinationVariant, setNewCombinationVariant] = useState(createEmptyCombinationVariant());
-    const [matrixOpen, setMatrixOpen] = useState(false);
-    const [collapsedCombinationGroups, setCollapsedCombinationGroups] = useState<Record<string, boolean>>({});
+    const [editingAttribute, setEditingAttribute] = useState(false);
+    const [undoRemoval, setUndoRemoval] = useState<(() => void) | null>(null);
     const [checkCombinations, setCheckCombinations] = useState(false);
-    const [newCombinationOptionName, setNewCombinationOptionName] = useState("");
     const [newSelectionTableTabValue, setNewSelectionTableTabValue] = useState("");
 
     const [searchTerm, setSearchTerm] = useState("");
@@ -240,6 +231,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
 
             return {
                 ...product,
+                track_stock: product.track_stock ?? true,
                 pdf_download_enabled: product.pdf_download_enabled !== false,
                 product_code: product.product_code || "",
                 variant_mode: variantMode,
@@ -254,12 +246,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                 show_variant_in_title: Boolean(product.show_variant_in_title),
                 specifications: normalizeSpecifications(product.specifications),
                 variants: variantMode === "combination" ? combinationVariants : legacyVariants,
-                legacy_variants_draft: legacyVariants,
-                combination_variants_draft: combinationVariants,
-                legacy_variant_option_draft: legacyOptionName,
-                combination_variant_options_draft: combinationOptionNames,
-                combination_frontend_variant_layout_draft: normalizedFrontendLayout,
-                combination_selection_table_config_draft: normalizeSelectionTableConfig(product.selection_table_config, combinationOptionNames, product.variants || [], selectionTableSourceKeys),
                 variant_table_columns: variantTableColumns,
                 variant_option: legacyOptionName,
             };
@@ -299,12 +285,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                 order: 0,
                 specifications: {},
                 variants: [],
-                legacy_variants_draft: [],
-                combination_variants_draft: [],
-                legacy_variant_option_draft: "Size",
-                combination_variant_options_draft: [],
-                combination_frontend_variant_layout_draft: "default" satisfies FrontendVariantLayout,
-                combination_selection_table_config_draft: normalizeSelectionTableConfig(null),
                 variant_table_columns: cloneVariantTableColumns(DEFAULT_VARIANT_TABLE_COLUMNS),
                 variant_option: "Size",
                 show_variant_in_title: false,
@@ -319,11 +299,9 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
         setQuantityPricingError("");
         setTagsInput(Array.isArray(nextProduct.tags) ? nextProduct.tags.join(", ") : "");
         setNewSizeVariant(createEmptySizeVariant());
-        setNewCombinationVariant(createEmptyCombinationVariant(prod?.combination_variant_options_draft || prod?.variant_options || []));
-        setNewCombinationOptionName("");
         setCheckCombinations(false);
-        setMatrixOpen(nextProduct.variant_mode === "combination" && !nextProduct.variants.length);
-        setCollapsedCombinationGroups({});
+        setEditingAttribute(false);
+        setUndoRemoval(null);
         setIsEditing(true);
     };
 
@@ -387,6 +365,12 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
         if (saving || staleDraft) return;
+        const unfinished = Object.entries(newSizeVariant).some(([key, value]) => key === "custom_fields"
+            ? Object.values(newSizeVariant.custom_fields).some(Boolean) : key !== "dimension_unit" && value !== "" && value != null && value !== false);
+        if (editingAttribute || unfinished) {
+            toast.error(editingAttribute ? "Save or cancel the attribute first." : "Save or discard the new size first.");
+            return;
+        }
         const button = (e.nativeEvent as SubmitEvent).submitter;
         const intent = button instanceof HTMLButtonElement ? button.value : "";
         const action = publication ? (intent === "publish" || intent === "deactivate" ? intent : "draft") : undefined;
@@ -438,12 +422,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
             finalProduct.price = formatPriceForStorage(finalProduct.price);
             finalProduct.old_price = finalProduct.old_price ? formatPriceForStorage(finalProduct.old_price) : "";
             delete finalProduct.is_divider_bar;
-            delete finalProduct.legacy_variants_draft;
-            delete finalProduct.combination_variants_draft;
-            delete finalProduct.legacy_variant_option_draft;
-            delete finalProduct.combination_variant_options_draft;
-            delete finalProduct.combination_frontend_variant_layout_draft;
-            delete finalProduct.combination_selection_table_config_draft;
             finalProduct.variant_mode = finalProduct.variant_mode === "combination" ? "combination" : "legacy";
             finalProduct.frontend_variant_layout = normalizeFrontendVariantLayout(finalProduct.frontend_variant_layout);
             finalProduct.variant_table_columns = normalizeVariantTableColumns(finalProduct.variant_table_columns);
@@ -488,14 +466,14 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                     if (!row.client_key) continue;
                     const value = row.value?.trim();
                     if (!value || sizes.some((other, i) => index !== i && other.option === row.option && other.value?.trim() === value)) {
-                        toast.error("Give row " + (index + 1) + " a different size label before saving.");
+                        toast.error("Give row " + (index + 1) + " different dimensions before saving.");
                         return;
                     }
                 }
                 finalProduct.variants = mapVariantsForStorage(sizes, finalProduct.price || "");
 
                 if (!finalProduct.price_on_request && !finalProduct.item_id && (finalProduct.variants || []).length === 0) {
-                    toast.error("Add at least one simple option row before saving.");
+                    toast.error("Add at least one size before saving.");
                     return;
                 }
             }
@@ -709,7 +687,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
             return {
                 ...prev,
                 variant_options: nextOptionNames,
-                combination_variant_options_draft: nextOptionNames,
                 variants: [
                     ...(hasTabOption
                         ? prev.variants || []
@@ -740,41 +717,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
         setNewSelectionTableTabValue("");
     };
 
-    const addVariantForGroup = (groupLabel: string) => {
-        setCurrentProduct((prev: any) => {
-            if (!prev) return prev;
-            const optionNames = normalizeVariantOptionList(prev.variant_options);
-            const stSourceKeys = [
-                ...optionNames,
-                ...normalizeVariantTableColumns(prev.variant_table_columns).combination.map((column: VariantTableColumn) => column.key),
-            ];
-            const stConfig = normalizeSelectionTableConfig(prev.selection_table_config, optionNames, prev.variants || [], stSourceKeys);
-            const tabKey = stConfig.tab_option || optionNames[0] || "";
-            const attributes: Record<string, string> = Object.fromEntries(optionNames.map((o) => [o, ""]));
-            if (tabKey && !tabKey.startsWith("custom:") && Object.prototype.hasOwnProperty.call(attributes, tabKey)) {
-                attributes[tabKey] = groupLabel;
-            }
-            return {
-                ...prev,
-                variants: [
-                    ...(prev.variants || []),
-                    {
-                        attributes,
-                        price: "",
-                        stock: null,
-                        shipping_weight_kg: null,
-                        shipping_length_cm: null,
-                        shipping_width_cm: null,
-                        shipping_height_cm: null,
-                        shipping_class: "standard",
-                        ships_separately: false,
-                        custom_fields: {},
-                    },
-                ],
-            };
-        });
-    };
-
     const removeSelectionTableTab = (tabValue: string) => {
         setCurrentProduct((prev: any) => {
             if (!prev) return prev;
@@ -803,331 +745,6 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                 },
             };
         });
-    };
-
-    const updateSizeVariantField = (index: number, field: string, value: unknown) => {
-        setCurrentProduct((prev: any) => {
-            if (!prev) return prev;
-
-            const variants = [...(prev.variants || [])];
-            const nextVariant = {
-                ...variants[index],
-                [field]: value,
-            };
-
-            if (String(nextVariant.option).toLowerCase() === "size" &&
-                ["shipping_length_cm", "shipping_width_cm", "shipping_height_cm"].includes(field)) {
-                const generatedValue = buildVariantValueFromDimensions(
-                    nextVariant.option,
-                    nextVariant.shipping_length_cm,
-                    nextVariant.shipping_width_cm,
-                    nextVariant.shipping_height_cm,
-                );
-
-                if (generatedValue) {
-                    nextVariant.value = generatedValue;
-                }
-            }
-
-            variants[index] = nextVariant;
-
-            return {
-                ...prev,
-                variants,
-            };
-        });
-    };
-
-    const removeVariantAtIndex = (index: number) => {
-        const row = currentProduct.variants[index];
-        const id = row?.item_id || row?.client_key;
-        if (id) {
-            const item = (currentProduct.channel_items as ChannelProduct["channel_items"])?.find(item => item.item_id === id);
-            if (item?.drafts.length) {
-                toast.error(`Remove and save the sales channel drafts for ${item.sku} before removing this size.`);
-                return;
-            }
-            // A channel selection made in this edit must not survive removing its size.
-            setDraftChanges(prev => Object.fromEntries(Object.entries(prev).filter(([, change]) => change.item_id !== id)));
-            setPreparationEdits(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== id)));
-        }
-        setCurrentProduct((prev: any) => {
-            if (!prev) return prev;
-
-            const variants = [...(prev.variants || [])];
-            variants.splice(index, 1);
-
-            return {
-                ...prev,
-                channel_items: id ? prev.channel_items?.filter((item: PreparedItem) => item.item_id !== id) : prev.channel_items,
-                variants,
-            };
-        });
-    };
-
-    const cloneVariantAtIndex = (index: number) => {
-        const variants = [...currentProduct.variants];
-        const source = variants[index];
-        if (!source) return;
-        const key = newVariantKey();
-        const offer = editorProduct.channel_items?.find(item => item.item_id === (source.item_id || source.client_key));
-        if (offer && !currentProduct.price_on_request && !currentProduct.inventory_review) {
-            const { changes, edits } = copyOffers(offer, key, draftChanges, preparationEdits);
-            setDraftChanges(changes);
-            setPreparationEdits(edits);
-        }
-        variants.splice(index + 1, 0, {
-            ...source,
-            client_key: key,
-            item_id: undefined,
-            sku: undefined,
-            held_stock: undefined,
-            allocated_stock: undefined,
-            available_stock: undefined,
-            attributes: source.attributes ? { ...source.attributes } : source.attributes,
-            custom_fields: cloneCustomFields(currentProduct, source),
-        });
-        setCurrentProduct({ ...currentProduct, variants });
-    };
-
-    const appendNewSizeVariant = () => {
-        const generatedValue = buildVariantValueFromDimensions(
-            "Size",
-            newSizeVariant.shipping_length_cm,
-            newSizeVariant.shipping_width_cm,
-            newSizeVariant.shipping_height_cm,
-        );
-        const manualValue = String(newSizeVariant.value ?? "").trim();
-        const finalValue = generatedValue || manualValue || "Standard";
-
-        setCurrentProduct((prev: any) => ({
-            ...prev,
-            variants: [
-                ...(prev?.variants || []),
-                {
-                    option: "Size",
-                    value: finalValue,
-                    price: normalizeVariantPrice(newSizeVariant.price, prev?.price || ""),
-                    stock: normalizeVariantStock(newSizeVariant.stock) ?? (prev.track_stock ? 0 : null),
-                    shipping_weight_kg: normalizeShippingNumber(newSizeVariant.shipping_weight_kg),
-                    shipping_length_cm: normalizeShippingNumber(newSizeVariant.shipping_length_cm),
-                    shipping_width_cm: normalizeShippingNumber(newSizeVariant.shipping_width_cm),
-                    shipping_height_cm: normalizeShippingNumber(newSizeVariant.shipping_height_cm),
-                    shipping_class: newSizeVariant.shipping_class || "",
-                    ships_separately: Boolean(newSizeVariant.ships_separately),
-                    custom_fields: normalizeVariantCustomFields(newSizeVariant.custom_fields),
-                },
-            ],
-        }));
-
-        setNewSizeVariant(createEmptySizeVariant());
-    };
-
-    const setProductVariantMode = (nextMode: "legacy" | "combination") => {
-        setMatrixOpen(nextMode === "combination");
-        setCurrentProduct((prev: any) => {
-            if (!prev || prev.variant_mode === nextMode) {
-                return prev;
-            }
-
-            const currentVariantMode = prev.variant_mode === "combination" ? "combination" : "legacy";
-            const variantTableColumns = normalizeVariantTableColumns(prev.variant_table_columns);
-
-            const legacyVariantsDraft = currentVariantMode === "legacy"
-                ? (prev.variants || [])
-                : getDraftField(prev.legacy_variants_draft, []);
-            const combinationVariantsDraft = currentVariantMode === "combination"
-                ? (prev.variants || [])
-                : getDraftField(prev.combination_variants_draft, []);
-            const legacyVariantOptionDraft = currentVariantMode === "legacy"
-                ? String(prev.variant_option ?? "")
-                : String(getDraftField(prev.legacy_variant_option_draft, ""));
-            const combinationVariantOptionsDraft = currentVariantMode === "combination"
-                ? normalizeVariantOptionList(prev.variant_options)
-                : normalizeVariantOptionList(getDraftField(prev.combination_variant_options_draft, []));
-            const combinationFrontendLayoutDraft = currentVariantMode === "combination"
-                ? normalizeFrontendVariantLayout(prev.frontend_variant_layout)
-                : normalizeFrontendVariantLayout(getDraftField(prev.combination_frontend_variant_layout_draft, "default"));
-            const combinationSelectionConfigDraft = currentVariantMode === "combination"
-                ? prev.selection_table_config
-                : getDraftField(prev.combination_selection_table_config_draft, normalizeSelectionTableConfig(null));
-
-            // When first switching from a simple list, keep the live rows, including unsaved
-            // prices and counts. Once the matrix has attributes, restore its independent draft.
-            const sizeOption = normalizeVariantOptionName(legacyVariantsDraft[0]?.option);
-            const carrySizes = nextMode === "combination" && !combinationVariantOptionsDraft.length &&
-                sizeOption.toLowerCase() === "size" && legacyVariantsDraft.every((row: { option?: string }) =>
-                    normalizeVariantOptionName(row.option) === sizeOption);
-            const nextVariantOptions = carrySizes ? [sizeOption] : nextMode === "combination" ? combinationVariantOptionsDraft : [];
-            const nextVariants = carrySizes
-                ? mapCombinationVariantsToAdmin(legacyVariantsDraft, prev.price, nextVariantOptions)
-                : nextMode === "combination" ? combinationVariantsDraft : legacyVariantsDraft;
-            const nextFrontendLayout = nextMode === "combination" ? combinationFrontendLayoutDraft : "default";
-            const nextSelectionTableSourceKeys = [
-                ...nextVariantOptions,
-                ...variantTableColumns.combination.map((column) => column.key),
-            ];
-
-            return {
-                ...prev,
-                variant_mode: nextMode,
-                variants: nextVariants,
-                variant_options: nextVariantOptions,
-                variant_option: nextMode === "legacy" ? legacyVariantOptionDraft : String(prev.variant_option ?? ""),
-                legacy_variants_draft: legacyVariantsDraft,
-                combination_variants_draft: combinationVariantsDraft,
-                legacy_variant_option_draft: legacyVariantOptionDraft,
-                combination_variant_options_draft: combinationVariantOptionsDraft,
-                combination_frontend_variant_layout_draft: combinationFrontendLayoutDraft,
-                combination_selection_table_config_draft: combinationSelectionConfigDraft,
-                frontend_variant_layout: nextFrontendLayout,
-                selection_table_config: nextMode === "combination"
-                    ? normalizeSelectionTableConfig(
-                        combinationSelectionConfigDraft,
-                        nextVariantOptions,
-                        nextVariants,
-                        nextSelectionTableSourceKeys,
-                    )
-                    : prev.selection_table_config,
-            };
-        });
-
-        setNewSizeVariant(createEmptySizeVariant());
-        setNewCombinationVariant(createEmptyCombinationVariant(
-            nextMode === "combination"
-                ? normalizeVariantOptionList(currentProduct?.combination_variant_options_draft || currentProduct?.variant_options || [])
-                : [],
-        ));
-        setNewCombinationOptionName("");
-    };
-
-    const addCombinationOption = () => {
-        const optionName = normalizeVariantOptionName(newCombinationOptionName);
-        if (!optionName) {
-            toast.error("Enter an option name such as Height or Feature.");
-            return;
-        }
-
-        setCurrentProduct((prev: any) => {
-            if (!prev) return prev;
-
-            const existingOptions = normalizeVariantOptionList(prev.variant_options);
-            if (existingOptions.includes(optionName)) {
-                toast.error("That option already exists.");
-                return prev;
-            }
-
-            const nextOptions = [...existingOptions, optionName];
-
-            return {
-                ...prev,
-                variant_options: nextOptions,
-                variants: (prev.variants || []).map((variant: any) => ({
-                    ...variant,
-                    attributes: {
-                        ...normalizeCombinationAttributes(variant.attributes, existingOptions),
-                        [optionName]: "",
-                    },
-                })),
-            };
-        });
-
-        setNewCombinationVariant((prev) => ({
-            ...prev,
-            attributes: {
-                ...normalizeCombinationAttributes(prev.attributes, normalizeVariantOptionList(currentProduct?.variant_options)),
-                [optionName]: "",
-            },
-        }));
-        setNewCombinationOptionName("");
-    };
-
-    const removeCombinationOption = (optionName: string) => {
-        setCurrentProduct((prev: any) => {
-            if (!prev) return prev;
-
-            const nextOptions = normalizeVariantOptionList(prev.variant_options).filter((option) => option !== optionName);
-            const nextSelectionTableConfig = normalizeSelectionTableConfig(
-                prev.selection_table_config,
-                nextOptions,
-                prev.variants || [],
-                [
-                    ...nextOptions,
-                    ...normalizeVariantTableColumns(prev.variant_table_columns).combination.map((column) => column.key),
-                ],
-            );
-            return {
-                ...prev,
-                variant_options: nextOptions,
-                selection_table_config: nextSelectionTableConfig,
-                variants: (prev.variants || []).map((variant: any) => ({
-                    ...variant,
-                    attributes: normalizeCombinationAttributes(variant.attributes, nextOptions),
-                })),
-            };
-        });
-
-        setNewCombinationVariant((prev) => ({
-            ...prev,
-            attributes: Object.fromEntries(
-                Object.entries(prev.attributes || {}).filter(([key]) => key !== optionName),
-            ),
-        }));
-    };
-
-    const updateCombinationVariantField = (index: number, field: string, value: unknown) => {
-        setCurrentProduct((prev: any) => {
-            if (!prev) return prev;
-
-            const variants = [...(prev.variants || [])];
-            const nextVariant = {
-                ...variants[index],
-                [field]: value,
-            };
-
-            variants[index] = nextVariant;
-
-            return {
-                ...prev,
-                variants,
-            };
-        });
-    };
-
-    const appendNewCombinationVariant = () => {
-        const optionNames = normalizeVariantOptionList(currentProduct?.variant_options);
-
-        if (!optionNames.length) {
-            toast.error("Add an attribute or create pairs in the price matrix.");
-            return;
-        }
-        const attributes = normalizeCombinationAttributes(newCombinationVariant.attributes, optionNames);
-        const missingOption = optionNames.find((optionName) => !String(attributes[optionName] ?? "").trim());
-        if (missingOption) {
-            toast.error(`Please enter a value for ${missingOption}.`);
-            return;
-        }
-
-        setCurrentProduct((prev: any) => ({
-            ...prev,
-            variants: [
-                ...(prev?.variants || []),
-                {
-                    attributes,
-                    price: normalizeVariantPrice(newCombinationVariant.price, prev?.price || ""),
-                    stock: normalizeVariantStock(newCombinationVariant.stock) ?? (prev.track_stock ? 0 : null),
-                    shipping_weight_kg: normalizeShippingNumber(newCombinationVariant.shipping_weight_kg),
-                    shipping_length_cm: normalizeShippingNumber(newCombinationVariant.shipping_length_cm),
-                    shipping_width_cm: normalizeShippingNumber(newCombinationVariant.shipping_width_cm),
-                    shipping_height_cm: normalizeShippingNumber(newCombinationVariant.shipping_height_cm),
-                    shipping_class: newCombinationVariant.shipping_class || "",
-                    ships_separately: Boolean(newCombinationVariant.ships_separately),
-                    custom_fields: normalizeVariantCustomFields(newCombinationVariant.custom_fields),
-                },
-            ],
-        }));
-
-        setNewCombinationVariant(createEmptyCombinationVariant(optionNames));
     };
 
     const variantTableColumns = currentProduct
@@ -1166,93 +783,148 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
             label: `Column: ${column.label}`,
         })),
     ];
-    const combinationGroupSource = selectionTableConfig.tab_option && combinationVariantEntries.length > 0
-        ? selectionTableConfig.tab_option
-        : (combinationOptionNames[0] || "");
-    const combinationGroups = combinationVariantEntries.reduce((groups: Array<{ key: string; label: string; items: typeof combinationVariantEntries }>, entry: typeof combinationVariantEntries[number]) => {
-        const groupLabel = combinationGroupSource.startsWith("custom:")
-            ? String(entry.variant?.custom_fields?.[combinationGroupSource.slice("custom:".length)] ?? "Other").trim() || "Other"
-            : String(entry.variant?.attributes?.[combinationGroupSource] ?? "Other").trim() || "Other";
-        const groupKey = slugifyVariantGroupKey(groupLabel);
-        const existingGroup = groups.find((group) => group.key === groupKey);
-        if (existingGroup) {
-            existingGroup.items.push(entry);
-            return groups;
-        }
-
-        groups.push({ key: groupKey, label: groupLabel, items: [entry] });
-        return groups;
-    }, []);
-
-    const editStock = (index: number) => {
-        const group = combinationGroups.find(group => group.items.some(item => item.index === index));
-        if (group && collapsedCombinationGroups[group.key]) {
-            setCollapsedCombinationGroups(prev => ({ ...prev, [group.key]: false }));
-        }
-        requestAnimationFrame(() => {
-            const input = document.getElementById(`variant-stock-${index}`);
-            input?.scrollIntoView({ block: "center", inline: "center" });
-            input?.focus({ preventScroll: true });
-        });
-    };
-
     const combinations = currentProduct?.variant_mode === "combination";
-    // A saved product without options owns one inventory item on the product itself.
-    // Project it into the same editor without manufacturing a variant in the payload.
+    // A product with a single inventory item can stay that way until another size or option is added.
     const singleItem = !combinations && currentProduct?.item_id && !currentProduct.variants?.length;
     const sizeRows = singleItem
         ? [{ index: 0, variant: { ...currentProduct, stock: currentProduct.stock_quantity } }]
         : combinationVariantEntries;
+    const range: VariantRange = {
+        rows: sizeRows.map(({ variant }) => singleItem ? {
+            ...freshRow(currentProduct, variant), stock: variant.stock, safety_stock: variant.safety_stock,
+            item_id: variant.item_id, sku: variant.sku, option: "Size", value: sizeValue(variant),
+        } : variant),
+        options: combinationOptionNames,
+        pending: variantTableColumns.pending_attributes ?? [],
+    };
+    const attributes = attributesFor(range);
+    const combinationCount = attributes.reduce((n, attribute) => n * (attribute.values.length || 1), 1);
     const combinationIssue = combinations ? combinationError(combinationOptionNames, currentProduct.variants || [],
         currentProduct.price_on_request, currentProduct.track_stock) : "";
-    const matrix = combinations && !currentProduct.price_on_request
-        ? combinationMatrix(combinationOptionNames, currentProduct.variants || []) : null;
-
-    const sizeOnly = combinations && !currentProduct.price_on_request && combinationOptionNames.length === 1 &&
-        combinationOptionNames[0].toLowerCase() === "size" && sizeRows.length > 0;
-
-    function assignColour(colour: string) {
-        const options = ["Colour", combinationOptionNames[0]];
-        setCurrentProduct((prev: typeof currentProduct) => ({
-            ...prev,
-            variant_options: options,
-            variants: prev.variants.map((row: { attributes: Record<string, string> }) => ({
-                ...row, attributes: { Colour: colour, ...row.attributes },
-            })),
-        }));
-        setNewCombinationVariant(prev => ({ ...prev, attributes: { Colour: "", ...prev.attributes } }));
-        setMatrixOpen(true);
-    }
-
-    function addPairs(pairs: [string, string][]) {
-        if (!matrix) return;
-        const [a, b] = matrix.axes;
-        setCurrentProduct((prev: typeof currentProduct) => ({
-            ...prev,
-            variant_options: matrix.axes,
-            variants: [...prev.variants, ...pairs.map(([row, column]) => ({
-                attributes: { [a]: row, [b]: column },
-                price: "",
-                stock: prev.track_stock ? 0 : null,
-            }))],
-        }));
-    }
-
-    const editSizes = () => {
-        const editor = document.getElementById("product-variants");
-        editor?.scrollIntoView?.({ block: "start" });
-        editor?.focus({ preventScroll: true });
-    };
 
     const editVariant = (index: number | null, field: string, value: unknown) => {
         if (index === null) {
-            if (combinations) setNewCombinationVariant(prev => ({ ...prev, [field]: value }));
-            else setNewSizeVariant(prev => ({ ...prev, [field]: value }));
+            setNewSizeVariant(prev => ({ ...prev, [field]: value }));
         } else if (singleItem) {
             setCurrentProduct((prev: typeof currentProduct) => ({ ...prev, [field === "stock" ? "stock_quantity" : field]: value }));
-        } else if (combinations) updateCombinationVariantField(index, field, value);
-        else updateSizeVariantField(index, field, value);
+        } else {
+            setCurrentProduct((prev: typeof currentProduct) => {
+                const variants = [...prev.variants];
+                const row = { ...variants[index], [field]: value };
+                if (["shipping_length_cm", "shipping_width_cm", "shipping_height_cm"].includes(field)) {
+                    const label = sizeValue(row);
+                    const key = combinationOptionNames.find(name => name.toLowerCase() === "size");
+                    if (key && label) row.attributes = { ...row.attributes, [key]: label };
+                    else if (label && row.option?.toLowerCase() === "size") row.value = label;
+                }
+                variants[index] = row;
+                return { ...prev, variants };
+            });
+        }
     };
+
+    function applyRange(next: VariantRange) {
+        const keys = new Set(next.rows.map(row => row.item_id || row.client_key));
+        const removed = range.rows.filter(row => !keys.has(row.item_id || row.client_key));
+        const removedIds = new Set(removed.map(row => row.item_id || row.client_key).filter(Boolean));
+        const items = editorProduct.channel_items ?? [];
+        const blocked = items.find(item => removedIds.has(item.item_id) && item.drafts.length);
+        if (blocked) throw new Error("Remove and save the sales channel drafts for " + blocked.sku + " first.");
+        if (removed.some(row => row.item_id && Number(row.stock) > 0))
+            throw new Error("Save a stock count of zero for the affected items before removing them.");
+        if (removed.some(row => Number(row.stock) > 0) && editingAttribute)
+            throw new Error("Set stock to zero for the affected combinations before removing options.");
+        let changes: Changes = Object.fromEntries(Object.entries(draftChanges).filter(([, change]) => !removedIds.has(change.item_id)));
+        let edits: PreparationEdits = Object.fromEntries(Object.entries(preparationEdits).filter(([key]) => !removedIds.has(key)));
+        const variants = next.rows.map(row => {
+            if (row.item_id || row.client_key || range.rows.includes(row)) return row;
+            const key = newVariantKey();
+            ({ changes, edits } = inheritOffers(editorProduct, key, changes, edits));
+            return { ...row, client_key: key };
+        });
+        const combined = next.options.length > 0;
+        setDraftChanges(changes);
+        setPreparationEdits(edits);
+        setUndoRemoval(null);
+        setCurrentProduct({
+            ...currentProduct, variants, variant_mode: combined ? "combination" : "legacy",
+            variant_options: next.options,
+            variant_table_columns: { ...variantTableColumns, pending_attributes: next.pending },
+            ...(!combined && { frontend_variant_layout: "default", selection_table_config: null }),
+            channel_items: currentProduct.channel_items?.filter((item: PreparedItem) => !removedIds.has(item.item_id)),
+        });
+    }
+
+    function saveAttribute(edit: AttributeEdit) {
+        if (edit.previous === selectionTableConfig.tab_option && currentProduct.frontend_variant_layout === "selection_table")
+            throw new Error("This attribute controls the selection table tabs.");
+        const next = changeAttribute(range, edit, currentProduct);
+        if (next.rows === range.rows) {
+            setUndoRemoval(null);
+            setCurrentProduct({ ...currentProduct, variant_table_columns: { ...variantTableColumns, pending_attributes: next.pending } });
+        } else applyRange(next);
+    }
+
+    function appendNewSizeVariant() {
+        try {
+            if (editingAttribute) throw new Error("Save or cancel the attribute first.");
+            if (!currentProduct.price_on_request && !validCombinationPrice(newSizeVariant.price))
+                throw new Error("Enter a size price above £0 with up to two decimal places.");
+            if (singleItem && !range.rows[0].value) throw new Error("Enter the existing product dimensions first.");
+            const next = addSize(range, {
+                ...newSizeVariant, stock: currentProduct.track_stock ? normalizeVariantStock(newSizeVariant.stock) ?? 0 : null,
+            });
+            applyRange(next);
+            setNewSizeVariant(createEmptySizeVariant());
+            return true;
+        } catch (error) {
+            toast.error((error as Error).message);
+            return false;
+        }
+    }
+
+    function removeVariantAtIndex(index: number) {
+        const row = range.rows[index];
+        const key = row.item_id || row.client_key;
+        const rows = range.rows.filter((_, i) => i !== index);
+        try {
+            applyRange(rows.length ? { ...range, rows } : { rows, options: [], pending: attributes.map(a => a.name) });
+            const item = currentProduct.channel_items?.find((entry: PreparedItem) => entry.item_id === key);
+            const changes = Object.fromEntries(Object.entries(draftChanges).filter(([, change]) => key && change.item_id === key));
+            setUndoRemoval(() => () => {
+                setCurrentProduct((prev: typeof currentProduct) => {
+                    const variants = [...prev.variants];
+                    variants.splice(index, 0, row);
+                    return {
+                        ...prev, variants, variant_options: range.options, variant_mode: currentProduct.variant_mode,
+                        frontend_variant_layout: currentProduct.frontend_variant_layout, selection_table_config: currentProduct.selection_table_config,
+                        variant_table_columns: { ...prev.variant_table_columns, pending_attributes: range.pending },
+                        channel_items: item ? [...prev.channel_items, item] : prev.channel_items,
+                    };
+                });
+                setDraftChanges(prev => ({ ...prev, ...changes }));
+                if (key && preparationEdits[key]) setPreparationEdits(prev => ({ ...prev, [key]: preparationEdits[key] }));
+                setUndoRemoval(null);
+            });
+        } catch (error) {
+            toast.error((error as Error).message);
+        }
+    }
+
+    function cloneVariantAtIndex(index: number) {
+        const variants: VariantRange["rows"] = combinations ? groupSizes(range) : [...range.rows];
+        const source = variants[index];
+        const key = newVariantKey();
+        const offer = editorProduct.channel_items?.find(item => item.item_id === (source.item_id || source.client_key));
+        if (offer && !currentProduct.price_on_request && !currentProduct.inventory_review) {
+            const { changes, edits } = copyOffers(offer, key, draftChanges, preparationEdits);
+            setDraftChanges(changes);
+            setPreparationEdits(edits);
+        }
+        variants.splice(index + 1, 0, { ...freshRow(currentProduct, source), client_key: key, size_group: combinations ? nextGroup(variants)() : undefined });
+        setUndoRemoval(null);
+        setCurrentProduct({ ...currentProduct, variants });
+    }
 
     if (loading) return <div>Loading...</div>;
 
@@ -1399,14 +1071,14 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
             {
                 isEditing && (
                     <AdminDialog onClose={closeProduct}>
-                        <div className="bg-white rounded-lg shadow-xl w-full max-w-7xl max-h-[90dvh] overflow-y-auto">
+                        <div className="bg-white rounded-lg shadow-xl w-full max-w-[1480px] max-h-[96dvh] overflow-y-auto">
                             <div className="flex items-center justify-between p-6 border-b border-gray-100 sticky top-0 bg-white z-10">
                                 <AdminDialogTitle className="min-w-0 [overflow-wrap:anywhere] text-xl font-bold font-sans text-[#10275c]">{currentProduct.id ? "Edit Product" : "New Product"}</AdminDialogTitle>
                                 <button aria-label="Close product editor" type="button" onClick={closeProduct} className="text-gray-400 hover:text-gray-500">
                                     <X className="h-6 w-6" />
                                 </button>
                             </div>
-                            <form onSubmit={handleSave} className="p-6 space-y-4">
+                            <form onSubmit={handleSave} className="p-3 sm:p-5 space-y-4">
                                 {currentProduct.edit_draft && (wasActive || staleDraft) && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">
                                     <span>{staleDraft ? "Stock or product details changed. Review these edits before discarding the outdated draft."
                                         : "Editing a saved draft. The current website version is unchanged."}</span>
@@ -1426,7 +1098,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                     <ProductCodeField name={currentProduct.name || ""} productId={currentProduct.id}
                                         value={currentProduct.product_code || ""}
                                         onChange={product_code => setCurrentProduct({ ...currentProduct, product_code })} />
-                                    <ProductChannels onEditSizes={editSizes} product={{ ...editorProduct, specifications }} publication={publication} ebayReady={ebayReady} focusItem={focusItem ?? undefined}
+                                    <ProductChannels product={{ ...editorProduct, specifications }} publication={publication} ebayReady={ebayReady} focusItem={focusItem ?? undefined}
                                         preparationEdits={preparationEdits} onPrepare={setPreparationEdits}
                                         changes={draftChanges} onChange={setDraftChanges} />
                                     <div className="col-span-2">
@@ -1723,9 +1395,8 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                                                 <input
                                                                     type="radio"
                                                                     name="frontend_variant_layout"
-                                                                    checked={currentProduct.frontend_variant_layout === "selection_table"}
+                                                                    disabled={!combinations} checked={currentProduct.frontend_variant_layout === "selection_table"}
                                                                     onChange={() => {
-                                                                        setProductVariantMode("combination");
                                                                         setCurrentProduct((prev: any) => ({
                                                                             ...prev,
                                                                             variant_mode: "combination",
@@ -1836,6 +1507,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                                                         <div className="flex justify-end">
                                                                             <button
                                                                                 type="button"
+                                                                                disabled={!canRemove}
                                                                                 onClick={() => removeSelectionTableTab(tab.value)}
                                                                                 className="rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50"
                                                                             >
@@ -1852,99 +1524,30 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                         )}
                                     </div>
 
-                                    <div className="col-span-2 min-w-0 border-t bg-gray-50/50 py-6 px-1 rounded-lg">
-                                        <div className="px-4">
-                                            <label className="block text-sm font-bold text-[#10275c] mb-2 uppercase tracking-wider">Product Variants</label>
-                                            <p className="text-xs text-gray-500">
-                                                Choose how the product is sold, then set prices, stock and shipping measurements for each size.
+                                    <div className="col-span-2 min-w-0 space-y-4 border-t pt-5">
+                                        {checkCombinations && combinationIssue && (
+                                            <p id="combination-error" role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">
+                                                {combinationIssue}
                                             </p>
-                                        </div>
-
-                                        <div className="mt-4 px-4">
-                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                                <label className={`flex items-start gap-3 rounded-lg border p-4 transition-colors ${currentProduct.frontend_variant_layout === "selection_table" ? "cursor-not-allowed opacity-50 border-gray-200 bg-white" : `cursor-pointer ${currentProduct.variant_mode !== "combination" ? "border-[#eb5c10] bg-orange-50/40" : "border-gray-200 bg-white hover:border-gray-300"}`}`}>
-                                                    <input
-                                                        type="radio"
-                                                        name="variant_mode"
-                                                        checked={currentProduct.variant_mode !== "combination"}
-                                                        onChange={() => setProductVariantMode("legacy")}
-                                                        disabled={currentProduct.frontend_variant_layout === "selection_table"}
-                                                        className="mt-0.5 h-4 w-4 border-gray-300 text-[#eb5c10] focus:ring-[#eb5c10]"
-                                                    />
-                                                    <span>
-                                                        <span className="block text-sm font-semibold text-gray-800">Simple option lists</span>
-                                                        <span className="mt-1 block text-xs text-gray-500">Best for straightforward options like Size, Colour, or Finish where customers make one or two simple selections.</span>
-                                                    </span>
-                                                </label>
-                                                <label className={`flex items-start gap-3 rounded-lg border p-4 cursor-pointer transition-colors ${currentProduct.variant_mode === "combination" ? "border-[#eb5c10] bg-orange-50/40" : "border-gray-200 bg-white hover:border-gray-300"}`}>
-                                                    <input
-                                                        type="radio"
-                                                        name="variant_mode"
-                                                        checked={currentProduct.variant_mode === "combination"}
-                                                        onChange={() => setProductVariantMode("combination")}
-                                                        className="mt-0.5 h-4 w-4 border-gray-300 text-[#eb5c10] focus:ring-[#eb5c10]"
-                                                    />
-                                                    <span>
-                                                        <span className="block text-sm font-semibold text-gray-800">Combination matrix</span>
-                                                        <span className="mt-1 block text-xs text-gray-500">Give each pair, such as colour and size, its own price and stock count.</span>
-                                                    </span>
-                                                </label>
-                                            </div>
-                                        </div>
-
-                                        {sizeOnly && <ExistingSizes onAssign={assignColour} />}
+                                        )}
+                                        <VariantEditor
+                                            product={editorProduct}
+                                            onTracking={track_stock => setCurrentProduct({ ...currentProduct, track_stock })}
+                                            unit={dimensionUnit} onUnit={unit => setCurrentProduct({
+                                                ...currentProduct, variant_table_columns: { ...variantTableColumns, dimension_unit: unit },
+                                            })}
+                                            entries={sizeRows} options={combinationOptionNames} combinationCount={combinationCount}
+                                            columns={combinations ? visibleCombinationCustomColumns : visibleSizeColumns}
+                                            draft={newSizeVariant}
+                                            onField={editVariant} onClone={cloneVariantAtIndex} onRemove={removeVariantAtIndex}
+                                            onAdd={appendNewSizeVariant} onCancelAdd={() => setNewSizeVariant(createEmptySizeVariant())}
+                                            onUndo={undoRemoval ?? undefined}
+                                        />
+                                        <CombinationBuilder rowCount={range.rows.length} attributes={attributes} onSave={saveAttribute} onEditing={setEditingAttribute} />
                                         {combinations && (
-                                            <details key={matrix ? "grid" : "rows"} open={!matrix} className="mt-4 space-y-3 px-4">
-                                                <summary className="cursor-pointer text-sm font-medium text-[#10275c]">Custom attributes and display columns</summary>
-                                                <div className="rounded-md border border-gray-200 bg-white p-4">
-                                                    <p className="text-xs font-bold uppercase tracking-wider text-gray-500">Sellable Attributes</p>
-                                                    <p className="mt-1 text-xs text-gray-500">
-                                                        Add two attributes to set prices in a matrix, or edit each combination below.
-                                                    </p>
-                                                                    <div className="mt-3 flex flex-wrap gap-2">
-                                                                        {combinationOptionNames.filter((o) => o.toLowerCase() !== "tab").map((optionName) => (
-                                                                            <span key={optionName} className="inline-flex items-center gap-2 rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-semibold text-gray-700">
-                                                                                {optionName}
-                                                                                <button
-                                                                                    type="button"
-                                                                                    aria-label={`Remove ${optionName} attribute`}
-                                                                                    onClick={() => removeCombinationOption(optionName)}
-                                                                                    className="text-red-400 hover:text-red-600"
-                                                                                >
-                                                                                    <X className="h-3.5 w-3.5" />
-                                                                                </button>
-                                                                            </span>
-                                                                        ))}
-                                                    </div>
-                                                    <div className="mt-3 flex gap-2">
-                                                        <input
-                                                            type="text"
-                                                            value={newCombinationOptionName}
-                                                            onChange={(e) => setNewCombinationOptionName(e.target.value)}
-                                                            className="block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700 shadow-sm focus:border-[#eb5c10] focus:outline-none"
-                                                            aria-label="New attribute name"
-                                                            onKeyDown={event => {
-                                                                if (event.key === "Enter") { event.preventDefault(); addCombinationOption(); }
-                                                            }}
-                                                            placeholder="e.g. Material"
-                                                        />
-                                                        <button
-                                                            type="button"
-                                                            onClick={addCombinationOption}
-                                                            className="rounded-md bg-orange px-3 py-2 text-sm font-semibold text-white hover:bg-orange-hover"
-                                                        >
-                                                            Add Attribute
-                                                        </button>
-                                                    </div>
-                                                </div>
-
-                                                <div className="flex items-center justify-between gap-3 px-1">
-                                                    <div>
-                                                        <p className="text-xs font-bold uppercase tracking-wider text-gray-500">Extra Display Columns</p>
-                                                        <p className="mt-1 text-xs text-gray-400">
-                                                            Add row-specific display data such as Part Number, Airflow, Gauge, or P.D. The selection table shows these as columns; the default layout shows them in Specs after a combination is selected.
-                                                        </p>
-                                                    </div>
+                                            <details>
+                                                <summary className="cursor-pointer text-sm font-medium text-[#10275c]">Extra display columns</summary>
+                                                <div className="mt-3">
                                                     <VariantColumnManager
                                                         title="Extra Table Columns"
                                                         description="These display-only text columns are stored on each combination row. They appear as columns in Selection table layout, or under Specs in the default layout after a combination is selected."
@@ -1957,48 +1560,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                                 </div>
                                             </details>
                                         )}
-                                        {checkCombinations && combinationIssue && (
-                                            <p id="combination-error" role="alert" className="mx-4 mt-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">
-                                                {combinationIssue}
-                                            </p>
-                                        )}
-                                        <VariantEditor
-                                            product={editorProduct}
-                                            channelState={{ changes: draftChanges, edits: preparationEdits, onChange: setDraftChanges, onPrepare: setPreparationEdits }}
-                                            matrixOpen={matrixOpen} onToggleMatrix={() => setMatrixOpen(open => !open)}
-                                            onTracking={track_stock => setCurrentProduct((prev: typeof currentProduct) => ({ ...prev, track_stock }))}
-                                            matrix={matrix && <CombinationMatrix key={JSON.stringify(matrix.axes)}
-                                                matrix={matrix} variants={currentProduct.variants} tracking={currentProduct.track_stock}
-                                                hasTiers={Boolean(currentProduct.quantity_price_tiers?.length)}
-                                                add={addPairs} update={updateCombinationVariantField} />}
-                                            unit={dimensionUnit} onUnit={unit => setCurrentProduct((prev: typeof currentProduct) => ({
-                                                ...prev,
-                                                variant_table_columns: { ...normalizeVariantTableColumns(prev.variant_table_columns), dimension_unit: unit },
-                                            }))}
-                                            entries={sizeRows} groups={combinations ? combinationGroups : undefined}
-                                            options={combinationOptionNames}
-                                            collapsed={collapsedCombinationGroups}
-                                            onCollapse={key => setCollapsedCombinationGroups(prev => ({ ...prev, [key]: !prev[key] }))}
-                                            columns={combinations ? [...visibleCombinationCustomColumns, ...DEFAULT_VARIANT_TABLE_COLUMNS.size, ...FIXED_SIZE_COLUMNS] : visibleSizeColumns}
-                                            draft={combinations ? newCombinationVariant : newSizeVariant}
-                                            onField={editVariant} onClone={cloneVariantAtIndex} onRemove={removeVariantAtIndex}
-                                            onAdd={combinations ? appendNewCombinationVariant : appendNewSizeVariant}
-                                        />
-                                        {currentProduct.track_stock && !currentProduct.price_on_request && (currentProduct.variants?.length > 0 || currentProduct.item_id) && (
-                                            <ProductInventory product={currentProduct} search={searchTerm} editStock={editStock}
-                                                allocations={Object.fromEntries((currentProduct.channel_items ?? [])
-                                                    .filter((item: PreparedItem) => item.preparation && preparationEdits[item.item_id])
-                                                    .map((item: PreparedItem) => [item.item_id, reservedUnits(item, preparationEdits[item.item_id])]))}
-                                                onChange={(index, fields) => setCurrentProduct((prev: typeof currentProduct) =>
-                                                    index === null ? { ...prev, ...fields } : {
-                                                        ...prev,
-                                                        variants: prev.variants.map((row: object, i: number) => i === index ? { ...row, ...fields } : row),
-                                                    })} />
-                                        )}
-
-                                        </div>
-
-
+                                    </div>
                                 </div>
                                 <div className="pt-4 border-t flex flex-wrap justify-end gap-2 sticky bottom-0 bg-white shadow-[0_-5px_15px_-5px_rgba(0,0,0,0.05)] pb-4">
                                     <button

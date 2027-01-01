@@ -20,6 +20,8 @@ use Illuminate\Validation\ValidationException;
 
 class ProductController extends Controller
 {
+    private const VARIANT_METADATA = ['item_id', 'sku', 'safety_stock', 'dimension_unit', 'size_group'];
+
     public function __construct(private CatalogInventory $inventory, private ProductEditDrafts $drafts) {}
 
     public function recommendCode(Request $request, ProductCodes $codes)
@@ -293,7 +295,7 @@ class ProductController extends Controller
                 $shippingClass = null;
             }
 
-            $normalized[] = array_intersect_key($variant, array_flip(['item_id', 'sku', 'safety_stock'])) + [
+            $normalized[] = array_intersect_key($variant, array_flip(self::VARIANT_METADATA)) + [
                 'option' => $option,
                 'value' => $value,
                 'price' => $price,
@@ -373,7 +375,7 @@ class ProductController extends Controller
                 $shippingClass = null;
             }
 
-            $normalized[] = array_intersect_key($variant, array_flip(['item_id', 'sku', 'safety_stock'])) + [
+            $normalized[] = array_intersect_key($variant, array_flip(self::VARIANT_METADATA)) + [
                 'attributes' => $attributes,
                 'price' => $price,
                 'stock' => $stock,
@@ -461,6 +463,10 @@ class ProductController extends Controller
 
         if (in_array($columns['dimension_unit'] ?? null, ['mm', 'cm', 'm'], true)) {
             $normalized['dimension_unit'] = $columns['dimension_unit'];
+        }
+        // Attributes without values must not become storefront or inventory selectors.
+        if (isset($columns['pending_attributes'])) {
+            $normalized['pending_attributes'] = $columns['pending_attributes'];
         }
 
         return $normalized;

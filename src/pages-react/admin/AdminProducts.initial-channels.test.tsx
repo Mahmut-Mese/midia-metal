@@ -9,8 +9,8 @@ vi.mock('@/components/admin/RichTextEditor', () => ({ default: () => null }));
 
 const fetchMock = vi.mocked(apiFetch);
 const writes = () => fetchMock.mock.calls.filter(([, options]) => options?.method && options.method !== 'GET');
-const channels = () => within(screen.getByRole('group', { name: 'Channels for all new sizes' }));
-const amazon = () => channels().getByRole('checkbox', { name: 'Amazon UK' });
+const channels = () => within(screen.getByRole('region', { name: 'Sales channels' }));
+const amazon = () => channels().getByRole('checkbox', { name: 'Amazon UK for all sizes' });
 const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
 beforeEach(async () => {
@@ -60,9 +60,12 @@ it('selects channels before adding a size and creates the product and drafts in 
   change('Amazon UK price in pounds', '19.95');
   fireEvent.click(channels().getByRole('checkbox', { name: /Google Ads/ }));
   expect(channels().getByRole('checkbox', { name: /Google Shopping/ })).not.toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: 'Add size' }));
+  change('Length (cm)', '30');
+  change('Width (cm)', '20');
+  change('Height (cm)', '10');
   change('Website price in pounds for new size', '15.00');
-  const row = screen.getByLabelText('New size label').closest('tr')!;
-  fireEvent.click(within(row).getByRole('button', { name: 'Add' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save size' }));
   expect(amazon()).toBeChecked();
   expect(writes()).toHaveLength(0);
 
@@ -72,7 +75,7 @@ it('selects channels before adding a size and creates the product and drafts in 
     { channel: 'google-ads' },
   ]);
   expect(body.variants).toHaveLength(1);
-  expect(body.variants[0]).toMatchObject({ option: 'Size', value: 'Standard' });
+  expect(body.variants[0]).toMatchObject({ option: 'Size', value: expect.stringContaining('300'), shipping_length_cm: 30 });
   expect(body.variants[0]).not.toHaveProperty('item_id');
   expect(body).not.toHaveProperty('item_id');
   expect(body).not.toHaveProperty('channel_changes');

@@ -46,7 +46,7 @@ class SaveProductRequest extends FormRequest
     public function withValidator(Validator $validator): void
     {
         // ProductController normalizes column sections. Keep their existing JSON,
-        // including empty arrays, while validating the optional unit metadata.
+        // including empty arrays, while validating the optional editor metadata.
         $validator->excludeUnvalidatedArrayKeys = false;
 
         $validator->after(function (Validator $validator) {
@@ -163,6 +163,8 @@ class SaveProductRequest extends FormRequest
             'variants.*.sku' => 'nullable|string|max:40',
             'variants.*.stock' => 'nullable|integer|min:0|max:2147483647',
             'variants.*.safety_stock' => 'nullable|integer|min:0|max:2147483647',
+            'variants.*.dimension_unit' => 'sometimes|required|string|in:mm,cm,m',
+            'variants.*.size_group' => 'sometimes|required|string|max:64',
             'shipping_weight_kg' => 'nullable|numeric|min:0.01|max:999.999',
             'shipping_length_cm' => 'nullable|numeric|min:0.01|max:999.99',
             'shipping_width_cm' => 'nullable|numeric|min:0.01|max:999.99',
@@ -174,6 +176,8 @@ class SaveProductRequest extends FormRequest
             'variants' => $this->boolean('price_on_request') || $simple ? 'nullable|array' : 'required|array|min:1',
             'variant_table_columns' => 'nullable|array',
             'variant_table_columns.dimension_unit' => 'sometimes|required|string|in:mm,cm,m',
+            'variant_table_columns.pending_attributes' => 'sometimes|array|list',
+            'variant_table_columns.pending_attributes.*' => 'bail|required|string|max:255|distinct:ignore_case',
         ];
     }
 }

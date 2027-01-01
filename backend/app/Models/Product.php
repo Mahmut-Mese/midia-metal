@@ -62,11 +62,12 @@ class Product extends Model
     public function attributesToArray(): array
     {
         $attributes = parent::attributesToArray();
-        // Only the admin resource exposes the stable keys alongside private SKUs.
+        // Only the admin resource exposes editor state and stable inventory keys.
+        unset($attributes['variant_table_columns']['pending_attributes']);
         if (is_array($attributes['variants'] ?? null)) {
             foreach ($attributes['variants'] as &$variant) {
                 if (is_array($variant)) {
-                    unset($variant['item_id']);
+                    unset($variant['item_id'], $variant['dimension_unit'], $variant['size_group']);
                 }
             }
         }

@@ -38,9 +38,8 @@ test('admin edits variant measurements without a product shipping panel and a mi
 
   const editDivider = page.getByRole('button', { name: `Edit ${divider.name}`, exact: true });
   await editDivider.click();
-  const table = page.getByRole('table', { name: 'Prices, stock and shipping by size' });
-  const row = table.getByRole('group', { name: `Shipping for ${divider.variants[0].sku}`, exact: true });
-  await expect(table.getByLabel(`Website price in pounds for ${divider.variants[0].sku}`, { exact: true })).toHaveValue('10.00');
+  const row = page.getByRole('group', { name: `Shipping for ${divider.variants[0].sku}`, exact: true });
+  await expect(row.getByLabel(`Website price in pounds for ${divider.variants[0].sku}`, { exact: true })).toHaveValue('10.00');
   const weight = row.getByRole('spinbutton', { name: 'Weight (kg)' });
   const length = row.getByRole('spinbutton', { name: 'Length (cm)' });
   const width = row.getByRole('spinbutton', { name: 'Width (cm)' });
@@ -54,7 +53,8 @@ test('admin edits variant measurements without a product shipping panel and a mi
   await width.fill('4');
   await height.fill('3');
   await ownParcel.check();
-  await expect(row.getByRole('combobox')).toHaveCount(0);
+  await expect(row.getByRole('combobox', { name: 'Measurement unit' })).toHaveValue('cm');
+  await expect(row.getByRole('combobox')).toHaveCount(1);
   await expect(page.getByText('Delivery Type', { exact: true })).toHaveCount(0);
 
   const saveResponse = page.waitForResponse(response =>
@@ -80,7 +80,8 @@ test('admin edits variant measurements without a product shipping panel and a mi
   await expect(width).toHaveValue('4');
   await expect(height).toHaveValue('3');
   await expect(ownParcel).toBeChecked();
-  await expect(row.getByRole('combobox')).toHaveCount(0);
+  await expect(row.getByRole('combobox', { name: 'Measurement unit' })).toHaveValue('cm');
+  await expect(row.getByRole('combobox')).toHaveCount(1);
   await expect(shippingPanel).toHaveCount(0);
 
   const optionsResponse = await page.request.post(`${API_BASE}/shipping/options`, { data: {

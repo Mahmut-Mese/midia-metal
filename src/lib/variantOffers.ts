@@ -1,10 +1,8 @@
 import { destinations } from "./adminChannels";
 import type { SizeFacts } from "./channelDefaults";
 import { inputValue, marketplaces, sharesStock, type Edit, type PreparationEdits } from "./channelPreparation";
-import {
-    channelChanges, draftFor, productPreparationChanges, websitePrice,
-    type Changes, type ChannelItem, type ChannelProduct,
-} from "@/components/admin/ProductChannels";
+import { channelChanges, productPreparationChanges } from "@/components/admin/ProductChannels";
+import { channelItems, draftFor, websitePrice, type Changes, type ChannelItem, type ChannelProduct } from "./channelSelection";
 
 // Stable while the form is open, even if other rows are inserted or removed.
 // The API assigns the permanent item ID and SKU.
@@ -26,6 +24,21 @@ export function withPendingOffers(product: ChannelProduct) {
     return pending.length ? { ...product, channel_items: [...(product.channel_items ?? []), ...pending] } : product;
 }
 
+// A new size follows product-wide selections. Start with its own website price
+// and shared stock, without copying another item's caps, overrides or listing ID.
+export function inheritOffers(product: ChannelProduct, key: string, changes: Changes, edits: PreparationEdits) {
+    if (!product.id || product.inventory_version === 0 || product.price_on_request || product.inventory_review)
+        return { changes, edits };
+    const items = channelItems(product);
+    if (!items.length) return { changes, edits };
+    const next = { ...changes };
+    for (const channel of destinations) {
+        if (items.every(item => draftFor(changes, item, channel).selected))
+            next[key + channel] = { item_id: key, channel, selected: true, price: "" };
+    }
+    return { changes: next, edits };
+}
+
 // Snapshot the displayed values, including edits made since opening the form.
 // Keep the new item's listing identity, approvals and reservations independent.
 export function copyOffers(source: ChannelItem, key: string, changes: Changes, edits: PreparationEdits) {
@@ -43,10 +56,10 @@ export function copyOffers(source: ChannelItem, key: string, changes: Changes, e
     for (const market of marketplaces) {
         if (!next[key + market + "-uk"]) continue;
         const field = `${market}_allocated` as const;
-        // New items use shared stock. A dedicated quantity becomes a cap, never a reservation.
-        copy[field] = sharesStock(source, market)
-            ? edit[field] ?? String(source.stock_limits?.[market] ?? "all")
-            : inputValue(source, edit, field) || "0";
+        // Clones start with no stock. Cap previously limited offers at zero
+        // until this size gets its own limit. Only uncapped offers follow All.
+        const limit = edit[field] ?? String(source.stock_limits?.[market] ?? "all");
+        copy[field] = sharesStock(source, market) && limit === "all" ? "all" : "0";
     }
     return { changes: next, edits: Object.keys(copy).length ? { ...edits, [key]: copy } : edits };
 }

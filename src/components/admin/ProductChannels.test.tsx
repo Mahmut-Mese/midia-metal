@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import ProductChannels, { channelChanges, createdDraftSummary, initialChannels, ProductDraftSummary, type Changes } from "./ProductChannels";
-import { InitialOffers } from "./VariantChannels";
+import { inheritOffers, offerChangesForSave, withPendingOffers } from "@/lib/variantOffers";
 
 afterEach(cleanup);
 
@@ -13,34 +13,63 @@ const product = {
     id: 10, active: true, channel_items: [item, { ...item, item_id: "second", sku: "BF-445X445X47", size: "445 × 445 × 47 mm", website_price_pence: 1600, drafts: [] }],
 };
 
-it("summarises selection by size and provides a single jump to edit offers", () => {
-    const onEditSizes = vi.fn();
-    const { rerender } = render(<ProductChannels product={product} changes={{}} onEditSizes={onEditSizes} />);
+it("uses four top-level checkboxes without duplicate labels, counts or links", () => {
+    const { rerender } = render(<ProductChannels product={product} changes={{}} onChange={vi.fn()} />);
     const panel = within(screen.getByRole("region", { name: "Sales channels" }));
-    const row = (name: string) => within(panel.getByRole("list", { name: "Channel selection by size" })).getByText(name).closest("li");
-    expect(panel.getByText("Website · Active")).toBeVisible();
-    expect(row("Google Shopping")).toHaveTextContent("1/2");
-    expect(row("Google Ads")).toHaveTextContent("0/2");
+    const labels = panel.getByRole("list", { name: "Channel selection by size" });
+    expect(labels).toHaveTextContent(/^Amazon UKeBay UKGoogle ShoppingGoogle Ads$/);
+    expect(panel.queryByText(/Website ·|All selected|Not selected|Available/)).toBeNull();
     expect(panel.getAllByRole("checkbox")).toHaveLength(4);
     expect(panel.getByRole("checkbox", { name: "Google Shopping for all sizes" })).toBePartiallyChecked();
     expect(panel.getByRole("checkbox", { name: "Google Ads for all sizes" })).not.toBeChecked();
-    expect(panel.queryByRole("spinbutton")).toBeNull();
-    expect(panel.queryByRole("textbox")).toBeNull();
-    fireEvent.click(panel.getByRole("button", { name: "Edit prices, stock and shipping" }));
-    expect(onEditSizes).toHaveBeenCalledOnce();
+    expect(panel.queryByRole("button", { name: /Edit prices|Edit sizes/ })).toBeNull();
     const changes: Changes = {
         "firstgoogle-ads": { item_id: "first", channel: "google-ads", selected: true, price: "" },
         "secondamazon-uk": { item_id: "second", channel: "amazon-uk", selected: true, price: "" },
     };
-    rerender(<ProductChannels product={product} changes={changes} onEditSizes={onEditSizes} />);
+    rerender(<ProductChannels product={product} changes={changes} onChange={vi.fn()} onPrepare={vi.fn()} />);
     fireEvent.change(panel.getByLabelText("Product or size"), { target: { value: "second" } });
-    expect(row("Google Shopping")).toHaveTextContent("1/2");
-    expect(row("Google Ads")).toHaveTextContent("1/2");
-    expect(row("Amazon UK")).toHaveTextContent("1/2");
+    for (const name of ["Google Shopping", "Google Ads", "Amazon UK"])
+        expect(panel.getByLabelText(name + " for all sizes")).toBePartiallyChecked();
+    fireEvent.click(panel.getByText("Marketplace prices and stock"));
+    expect(panel.getByLabelText("Amazon UK price in pounds for BF-445X445X47")).toHaveValue("16.00");
+    expect(panel.getAllByRole("checkbox")).toHaveLength(4);
     expect(channelChanges(changes)).toEqual([
         { item_id: "first", channel: "google-ads", selected: true },
         { item_id: "second", channel: "amazon-uk", selected: true, price_override_pence: null },
     ]);
+});
+
+it("keeps the marketplace selection on the same item while its size or options change", () => {
+    const form = (finish: string) => <ProductChannels product={{ ...product, variants: [
+        { item_id: "first" }, { item_id: "second", attributes: { Size: "30 × 20 × 10 cm", Finish: finish } },
+    ] }} changes={{}} />;
+    const { rerender } = render(form("Gold"));
+    const picker = screen.getByLabelText("Product or size");
+    fireEvent.change(picker, { target: { value: "second" } });
+    expect(picker).toHaveDisplayValue("BF-445X445X47 · 30 × 20 × 10 cm · Gold");
+    rerender(form("Brushed"));
+    expect(picker).toHaveValue("second");
+    expect(picker).toHaveDisplayValue("BF-445X445X47 · 30 × 20 × 10 cm · Brushed");
+});
+
+it("inherits only product-wide choices on a new zero-stock combination and maps it to its final row", () => {
+    const previous = withPendingOffers({ ...product, inventory_version: 3, track_stock: true,
+        variants: [{ item_id: "first" }, { client_key: "new:1" }] });
+    const edits = { first: { amazon_allocated: "20" } };
+    const changes: Changes = {
+        "firstamazon-uk": { item_id: "first", channel: "amazon-uk", selected: true, price: "18.00" },
+        "new:1amazon-uk": { item_id: "new:1", channel: "amazon-uk", selected: true, price: "20.00" },
+    };
+    const next = inheritOffers(previous, "new:2", changes, edits);
+    expect(next.edits).toBe(edits);
+    expect(next.changes["new:2google-shopping"]).toBeUndefined();
+    const rows = [{ client_key: "new:2", stock: 0 }, ...previous.variants];
+    const current = withPendingOffers({ ...product, track_stock: true, variants: rows });
+    const saved = offerChangesForSave(current, rows, next.changes, next.edits);
+    expect(saved.channels).toContainEqual({ variant_index: 0, channel: "amazon-uk", selected: true, price_override_pence: null });
+    expect(saved.preparation).toEqual([{ item_id: "first", amazon_allocated: 20 }]);
+    expect(inheritOffers({ ...previous, inventory_version: 0 }, "new:2", changes, edits).changes).toBe(changes);
 });
 
 it("selects only the rows with offer controls, including a pending copy", () => {
@@ -76,27 +105,21 @@ it("combines duplicate issues in one expandable list without hiding the affected
     expect(screen.getByText(/Google publishing is off/)).toBeVisible();
 });
 
-it("keeps both sets of initial choices in sync without assuming a single size price", () => {
+it("sets initial choices at the top without assuming a single size price", () => {
     const onChange = vi.fn();
     const product = { price: "£20.00", variants: [{ price: "£25.00" }, { price: "£28.00" }] };
-    const form = (changes: Changes) => <>
-        <ProductChannels product={product} changes={changes} onChange={onChange} />
-        <InitialOffers product={product} state={{ changes, onChange, edits: {}, onPrepare: vi.fn() }} />
-    </>;
+    const form = (changes: Changes) => <ProductChannels product={product} changes={changes} onChange={onChange} />;
     const { rerender } = render(form({}));
-    expect(screen.getByText("Website · Unsaved")).toBeVisible();
+    expect(screen.queryByText("Website · Unsaved")).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
-    const choices = within(screen.getByRole("group", { name: "Channels for all new sizes" })).getAllByRole("checkbox");
-    const top = within(screen.getByRole("region", { name: "Sales channels" })).getAllByRole("checkbox");
+    const choices = screen.getAllByRole("checkbox");
     expect(choices).toHaveLength(4);
-    expect(top).toHaveLength(4);
-    for (const [index, choice] of choices.entries()) {
-        fireEvent.click(index % 2 ? choice : top[index]);
+    for (const choice of choices) {
+        fireEvent.click(choice);
         rerender(form(onChange.mock.lastCall![0]));
-        expect(top[index]).toBeChecked();
         expect(choice).toBeChecked();
     }
-    expect(screen.getAllByText("2/2")).toHaveLength(4);
+    expect(screen.queryByText("2/2")).toBeNull();
     expect(screen.queryByText(/£25.00/)).toBeNull();
     expect(screen.queryByText(/Local checks passed/)).toBeNull();
     expect(initialChannels(onChange.mock.lastCall![0])).toEqual([
@@ -121,9 +144,9 @@ it.each([
     [{ id: 13, active: true, inventory_review: "Check duplicate rows." }, "Website · Active", /Review the options/],
 ] as const)("explains why unavailable channels are disabled for %o", (row, status, reason) => {
     render(<ProductChannels product={row} changes={{}} />);
-    expect(screen.getByText(status)).toBeVisible();
+    expect(screen.queryByText(status)).toBeNull();
     expect(screen.getByText(reason)).toBeVisible();
-    expect(screen.getAllByText("Unavailable")).toHaveLength(4);
+    expect(screen.queryByText("Unavailable")).toBeNull();
     for (const checkbox of screen.getAllByRole("checkbox")) expect(checkbox).toBeDisabled();
 });
 

@@ -30,14 +30,6 @@ async function openEditor(tracking: boolean, override = {}) {
   fireEvent.click(await screen.findByRole('button', { name: 'Edit Panels' }));
 }
 
-function openMatrix() {
-  const toggle = screen.getByRole('button', { name: 'Price matrix' });
-  expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  fireEvent.click(toggle);
-  expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  return toggle;
-}
-
 async function save() {
   fireEvent.click(screen.getByRole('button', { name: 'Save Product' }));
   const update = () => fetchMock.mock.calls.find(([, options]) => options?.method === 'PUT');
@@ -51,16 +43,7 @@ it('changes only the chosen colour and size, preserving SKUs, stock and missing 
   const shipping = screen.getByRole('group', { name: 'Shipping for PANEL-B100' });
   expect(price).toBeVisible();
   expect(shipping).toBeVisible();
-  const toggle = openMatrix();
-  expect(screen.getByRole('button', { name: 'Add Blue / 10X20X150' })).toBeEnabled();
-  expect(screen.queryByLabelText('Price for Blue / 10X20X150')).toBeNull();
-  expect(screen.queryByLabelText('Stock for Blue / 10X20X150')).toBeNull();
-  expect(screen.getByLabelText<HTMLInputElement>('Stock for Red / 10X20X150').value).toBe('0');
-  fireEvent.change(screen.getByLabelText('Price for Blue / 10X20X100'), { target: { value: '129.95' } });
-  expect(price).toHaveValue('129.95');
-  expect(shipping).toBeVisible();
-  fireEvent.click(toggle);
-  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.change(price, { target: { value: '129.95' } });
   for (const row of variants) {
     const input = screen.getByLabelText<HTMLInputElement>('Website price in pounds for ' + row.sku);
     expect(input.value).toBe(row.item_id === 'b' ? '129.95' : row.price.slice(1));
@@ -79,8 +62,7 @@ it('respects disabled tracking on an existing product and starts each new produc
   await openEditor(false);
   const tracking = () => screen.getByRole('checkbox', { name: 'Track Stock' });
   expect(tracking()).not.toBeChecked();
-  openMatrix();
-  expect(screen.queryByLabelText('Stock for Red / 10X20X100')).toBeNull();
+  expect(screen.queryByLabelText('Physical stock for PANEL-R150')).toBeNull();
   expect((await save()).track_stock).toBe(false);
   fireEvent.click(await screen.findByRole('button', { name: 'Add Product' }));
   expect(tracking()).toBeChecked();
@@ -91,61 +73,99 @@ it('respects disabled tracking on an existing product and starts each new produc
   expect(tracking()).toBeChecked();
 });
 
-it('requires the missing pair to have its own price and never substitutes the starting price', async () => {
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const fill = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
+const expand = () => fireEvent.click(screen.getByText('Combinations', { selector: 'span' }));
+function add(name: string, text = '') {
+  click('Add Combination');
+  expect(screen.getByLabelText('Attribute name')).toHaveValue('');
+  expect(screen.getByLabelText('Options')).toHaveValue('');
+  fill('Attribute name', name);
+  fill('Options', text);
+  click('Save attribute');
+}
+
+it('validates each combination price instead of substituting the starting price', async () => {
   await openEditor(true);
-  openMatrix();
-  fireEvent.click(screen.getByRole('button', { name: 'Add Blue / 10X20X150' }));
-  const input = screen.getByLabelText('Price for Blue / 10X20X150');
-  expect(input).toHaveValue('');
-  expect(screen.getByLabelText('Stock for Blue / 10X20X150')).toHaveValue(0);
   for (const price of ['', '19x', '1.888']) {
-    fireEvent.change(input, { target: { value: price } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Product' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Blue / 10X20X150');
+    fill('Website price in pounds for PANEL-B100', price);
+    click('Save Product');
+    expect(screen.getByRole('alert')).toHaveTextContent('Blue / 10X20X100');
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false);
   }
-  fireEvent.change(input, { target: { value: '190' } });
-  const saved = await save();
-  expect(saved.variants[3]).toMatchObject({ attributes: { Colour: 'Blue', Size: '10X20X150' }, price: '£190.00', stock: 0 });
+  fill('Website price in pounds for PANEL-B100', '59.95');
+  expect((await save()).variants[1].price).toBe('£59.95');
 });
 
-it('adds only new values without filling intentional gaps or overwriting original rows', async () => {
+it('renames options by identity and adds only new intersections to a sparse range', async () => {
   await openEditor(true);
-  openMatrix();
-  fireEvent.click(screen.getByRole('button', { name: 'Add values' }));
-  fireEvent.change(screen.getByLabelText('Colour values'), { target: { value: 'Red, Green, Green' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Add 2 combinations' }));
-  expect(screen.getByLabelText('Price for Red / 10X20X100')).toHaveValue('100.00');
-  expect(screen.getByLabelText('Price for Green / 10X20X100')).toHaveValue('');
-  expect(screen.getByLabelText('Price for Green / 10X20X150')).toHaveValue('');
-  expect(screen.queryByLabelText('Price for Blue / 10X20X150')).toBeNull();
+  expand();
+  click('Edit options');
+  fill('Attribute name', 'Surface');
+  fill('Option 2', 'Marine');
+  fill('Options', 'Sand');
+  click('Save changes');
+  const saved = await save();
+  expect(saved.variant_options).toEqual(['Surface', 'Size']);
+  expect(saved.variants).toHaveLength(5);
+  expect(saved.variants).toContainEqual(expect.objectContaining({
+    item_id: 'b', attributes: { Surface: 'Marine', Size: '10X20X100' }, stock: 4,
+  }));
+  expect(saved.variants.filter((row: {item_id?: string}) => !row.item_id).map((row: { stock: number }) => row.stock)).toEqual([0, 0]);
 });
 
-it('keeps the existing sizes and inventory when starting a colour matrix from a simple product', async () => {
-  await openEditor(true, {
-    variant_mode: 'legacy', variant_options: null,
-    variants: [
-      { item_id: 'a', sku: 'PANEL-A', option: 'Size', value: '10X20X100', stock: 3, price: '£100.00' },
-      { item_id: 'b', sku: 'PANEL-B', option: 'Size', value: '10X20X150', stock: 8, price: '£110.00' },
-    ],
-  });
-  fireEvent.change(screen.getByLabelText('Physical stock for PANEL-A'), { target: { value: '6' } });
-  fireEvent.click(screen.getByRole('radio', { name: /Combination matrix/ }));
-  fireEvent.change(screen.getByLabelText('Colour for existing sizes'), { target: { value: 'Red' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Create colour matrix' }));
-  expect(screen.getByLabelText('Stock for Red / 10X20X100')).toHaveValue(6);
-  expect(screen.getByLabelText('Price for Red / 10X20X150')).toHaveValue('110.00');
-  fireEvent.click(screen.getByRole('button', { name: 'Add values' }));
-  fireEvent.change(screen.getByLabelText('Colour values'), { target: { value: 'Blue' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Add 2 combinations' }));
-  fireEvent.change(screen.getByLabelText('Price for Blue / 10X20X100'), { target: { value: '120' } });
-  fireEvent.change(screen.getByLabelText('Price for Blue / 10X20X150'), { target: { value: '190' } });
+const simple = {
+  variant_mode: 'legacy', variant_options: [],
+  variants: [{ item_id: 'a', sku: 'ORIGINAL', option: 'Size', value: 'Panel A', price: '89.00',
+    stock: 7, safety_stock: 1, shipping_length_cm: 20, shipping_width_cm: 30, shipping_height_cm: 5, shipping_weight_kg: 2 }],
+};
+
+it('can save an attribute without choices, leaving existing sizes and SKUs untouched', async () => {
+  await openEditor(true, simple);
+  expand();
+  add('Pattern');
   const saved = await save();
-  expect(saved.variants).toMatchObject([
-    { item_id: 'a', attributes: { Colour: 'Red', Size: '10X20X100' }, price: '£100.00', stock: 6 },
-    { item_id: 'b', attributes: { Colour: 'Red', Size: '10X20X150' }, price: '£110.00', stock: 8 },
-    { attributes: { Colour: 'Blue', Size: '10X20X100' }, price: '£120.00', stock: 0 },
-    { attributes: { Colour: 'Blue', Size: '10X20X150' }, price: '£190.00', stock: 0 },
-  ]);
-  expect(saved.variants[2]).not.toHaveProperty('item_id');
+  expect(saved.variant_mode).toBe('legacy');
+  expect(saved.variant_table_columns.pending_attributes).toEqual(['Pattern']);
+  expect(saved.variants[0]).toMatchObject({ item_id: 'a', value: 'Panel A', stock: 7, safety_stock: 1 });
+});
+
+it('creates multiple custom attributes with independent stock, shipping and dimensions from a pending name', async () => {
+  await openEditor(true, { ...simple, variant_table_columns: { pending_attributes: ['Pattern'] } });
+  expand();
+  click('Edit options');
+  fill('Options', 'Solid, Speckled');
+  click('Save changes');
+  fireEvent.change(screen.getAllByLabelText('Weight (kg)')[1], { target: { value: '3.2' } });
+  fireEvent.change(screen.getAllByLabelText('Length (cm)')[1], { target: { value: '25' } });
+  add('Grade', 'A, B');
+  const saved = await save();
+  expect(saved.variant_options).toEqual(['Size', 'Pattern', 'Grade']);
+  expect(saved.variants).toHaveLength(4);
+  expect(saved.variants[0]).toMatchObject({ item_id: 'a', attributes: { Size: 'Panel A', Pattern: 'Solid', Grade: 'A' },
+    stock: 7, safety_stock: 1, shipping_length_cm: 20, shipping_weight_kg: 2 });
+  expect(saved.variants[2]).toMatchObject({ attributes: { Pattern: 'Speckled', Grade: 'A' }, shipping_weight_kg: 3.2, shipping_length_cm: 25 });
+  for (const row of saved.variants.slice(1)) {
+    expect(row.item_id).toBeUndefined();
+    expect(row.client_key).toBeUndefined();
+    expect(row).toMatchObject({ stock: 0, safety_stock: 0, price: '£89.00' });
+  }
+});
+
+it('does not save unfinished or duplicate attribute edits and can return to size-only', async () => {
+  await openEditor(true, simple);
+  expand();
+  add('Pattern', 'Stripe, stripe');
+  expect(screen.getByRole('alert')).toHaveTextContent('different value');
+  click('Save Product');
+  expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false);
+  fill('Options', 'Stripe, Dot');
+  click('Save attribute');
+  click('Edit options');
+  click('Remove attribute');
+  click('Confirm removal');
+  const saved = await save();
+  expect(saved.variant_mode).toBe('legacy');
+  expect(saved.variants).toHaveLength(1);
+  expect(saved.variants[0]).toMatchObject({ item_id: 'a', stock: 7, value: 'Panel A' });
 });

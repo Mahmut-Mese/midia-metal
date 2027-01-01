@@ -14,7 +14,7 @@ const fetchMock = vi.mocked(apiFetch);
 const writes = () => fetchMock.mock.calls.filter(([, request]) => request?.method && request.method !== 'GET');
 const button = (name: string) => screen.getByRole('button', { name });
 const active = () => screen.getByRole('checkbox', { name: 'Active' });
-const amazon = () => screen.getByRole('checkbox', { name: /^(Offer FILTER on )?Amazon UK$/ });
+const amazon = () => screen.getByRole('checkbox', { name: 'Amazon UK for all sizes' });
 const notice = () => within(screen.getByRole('region', { name: 'Sales channels' })).getByRole('status');
 const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
@@ -58,9 +58,12 @@ async function open(existing?: object) {
   if (!existing) {
     change('Name', 'Filter');
     change('Product Code (SKU)', 'FILTER');
+    fireEvent.click(screen.getByRole('button', { name: 'Add size' }));
+    change('Length (cm)', '30');
+    change('Width (cm)', '20');
+    change('Height (cm)', '10');
     change('Website price in pounds for new size', '15.00');
-    const row = screen.getByLabelText('New size label').closest('tr')!;
-    fireEvent.click(within(row).getByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save size' }));
   }
 }
 
@@ -188,7 +191,9 @@ it('reopens a private clone with independent prices and stock limits through pub
   };
   await open(existing);
   fireEvent.click(button('Clone'));
-  change('Size label for Row 2', '150');
+  const size = () => within(screen.getByRole('group', { name: 'Shipping for Row 2' }));
+  for (const dimension of ['Length (cm)', 'Width (cm)', 'Height (cm)'])
+    fireEvent.change(size().getByLabelText(dimension), { target: { value: '15' } });
   change('Website price in pounds for Row 2', '700');
   const fields = await submit('Save draft', 'PUT');
   expect(fields.channel_changes).toEqual(expect.arrayContaining([
@@ -196,27 +201,31 @@ it('reopens a private clone with independent prices and stock limits through pub
     { variant_index: 1, channel: 'ebay-uk', price_override_pence: 68000, selected: true },
   ]));
   expect(fields.preparation_changes).toEqual([
-    { variant_index: 1, brand: 'Example', amazon_category: '1234', amazon_allocated: null, ebay_allocated: 1 },
+    { variant_index: 1, brand: 'Example', amazon_category: '1234', amazon_allocated: null, ebay_allocated: 0 },
   ]);
   expect(fields.variants[1]).not.toHaveProperty('item_id');
   expect(JSON.stringify(fields)).not.toContain('new:');
   cleanup();
 
   await open({ ...existing, edit_draft: { token, inventory_version: 4, fields } });
-  expect(screen.getByLabelText('Size label for Row 2')).toHaveValue('150');
-  expect(screen.getByLabelText('Offer Row 2 on Amazon UK')).toBeChecked();
+  expect(size().getByLabelText('Length (cm)')).toHaveValue(15);
+  const picker = screen.getByLabelText('Product or size') as HTMLSelectElement;
+  change('Product or size', picker.options[1].value);
+  fireEvent.click(screen.getByText('Marketplace prices and stock'));
+  expect(screen.getByLabelText('Offer Row 2 on Amazon UK')).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByLabelText('Offer Row 2 on Amazon UK')).toBeEnabled();
   expect(screen.getByLabelText('Amazon UK price in pounds for Row 2')).toHaveValue('700.00');
   expect(screen.getByLabelText('eBay UK price in pounds for Row 2')).toHaveValue('680.00');
   change('Physical stock for Row 2', '4');
   expect(screen.getByLabelText('Amazon UK stock for Row 2')).toHaveValue(4);
-  expect(screen.getByLabelText('eBay UK stock for Row 2')).toHaveValue(1);
+  expect(screen.getByLabelText('eBay UK stock for Row 2')).toHaveValue(0);
+  change('Product or size', item_id);
   expect(screen.getByLabelText('Amazon UK stock for FILTER')).toHaveValue(1);
   const final = await submit('Publish', 'PUT');
   expect(final).toMatchObject({
     publication_action: 'publish', draft_token: token,
     channel_changes: fields.channel_changes, preparation_changes: fields.preparation_changes,
   });
-  expect(final.variants[1]).toMatchObject({ value: '150', stock: 4 });
+  expect(final.variants[1]).toMatchObject({ value: expect.stringContaining('150'), shipping_length_cm: 15, stock: 4 });
   expect(JSON.stringify(final)).not.toContain('new:');
 });

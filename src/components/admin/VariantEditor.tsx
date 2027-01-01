@@ -1,13 +1,14 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Copy, Package, Trash2 } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ChevronDown, Copy, Plus, Trash2, Undo2 } from "lucide-react";
 import { buildVariantValueFromDimensions, normalizeShippingNumber, normalizeVariantStock, stripCurrencyForAdmin } from "@/lib/adminProductUtils";
-import { DIMENSION_FIELD_LABELS, DIMENSION_UNITS, dimensionColumnLabel, getDimensionUnit, type DimensionUnit } from "@/lib/dimensions";
-import { marketplaces, type Stock } from "@/lib/channelPreparation";
+import { DIMENSION_FIELD_LABELS, DIMENSION_UNITS, fromCentimetres, getDimensionUnit, type DimensionUnit } from "@/lib/dimensions";
+import { formatVariantDimensionValue } from "@/lib/variants";
+import type { Stock } from "@/lib/channelPreparation";
 import type { SizeFacts } from "@/lib/channelDefaults";
 import type { VariantTableColumn } from "@/types/product";
+import type { ChannelProduct } from "./ProductChannels";
 import DimensionInput from "./DimensionInput";
-import { draftFor, type ChannelProduct } from "./ProductChannels";
-import { BulkChannelEdits, GoogleCells, InitialOffers, MarketHeading, OfferCells, offerRows, StockWarnings, type ChannelState } from "./VariantChannels";
+import "./variant-editor.css";
 
 type Shipping = {
     shipping_weight_kg?: string | number | null;
@@ -17,275 +18,285 @@ type Shipping = {
     shipping_class?: string;
     ships_separately?: boolean;
 };
-type Variant = SizeFacts & Stock & Shipping & { sku?: string; price?: string };
+type Variant = SizeFacts & Stock & Shipping & {
+    sku?: string;
+    price?: string;
+    dimension_unit?: DimensionUnit;
+    size_group?: string;
+};
 type Entry = { variant: Variant; index: number };
 type Props = {
     product: ChannelProduct & Shipping;
-    channelState: ChannelState;
-    matrix?: ReactNode;
-    matrixOpen: boolean;
-    onToggleMatrix: () => void;
     onTracking: (tracking: boolean) => void;
     unit: DimensionUnit;
     onUnit: (unit: DimensionUnit) => void;
     entries: Entry[];
-    groups?: { key: string; label: string; items: Entry[] }[];
     options: string[];
-    collapsed: Record<string, boolean>;
-    onCollapse: (key: string) => void;
     columns: VariantTableColumn[];
     draft: Variant;
     onField: (index: number | null, field: string, value: unknown) => void;
     onClone: (index: number) => void;
     onRemove: (index: number) => void;
-    onAdd: () => void;
+    onAdd: () => boolean;
+    onCancelAdd: () => void;
+    onUndo?: () => void;
+    combinationCount?: number;
 };
 
-const input = "rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:border-[#eb5c10] focus:ring-1 focus:ring-[#eb5c10] disabled:bg-gray-100";
-const packageInput = input + " w-full min-w-0 text-right tabular-nums";
-const numeric = input + " w-full min-w-[4.75rem] text-right tabular-nums";
-const cell = "min-w-0 px-1.5 py-2 text-xs text-slate-600 before:mb-1 before:block before:content-[attr(data-label)] lg:before:hidden";
-const heading = "px-2 py-2 text-left text-xs font-medium text-slate-600 lg:max-xl:px-1";
-const shippingKeys = ["shipping_length_cm", "shipping_width_cm", "shipping_height_cm"] as const;
+const dimensions = ["shipping_length_cm", "shipping_width_cm", "shipping_height_cm"] as const;
+const secondary = "rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50";
+const primary = "inline-flex items-center justify-center gap-2 rounded-md bg-[#10275c] px-4 py-2 text-sm font-semibold text-white hover:bg-[#193975] disabled:opacity-50";
 
-// Commit on blur so changing a group name doesn't move the row mid-keystroke.
-function Attribute({ value, name, commit }: { value: string; name: string; commit: (value: string) => void }) {
-    const [draft, setDraft] = useState(value);
-    useEffect(() => { setDraft(value); }, [value]);
-    return <input type="text" value={draft} aria-label={name} placeholder={name} size={1} className={input + " w-full lg:min-w-[4.5rem] xl:min-w-[6.5rem]"}
-        onChange={event => setDraft(event.target.value)}
-        onBlur={() => { if (draft !== value) commit(draft); }}
-        onKeyDown={event => {
-            if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); }
-        }} />;
+function SizeIcon() {
+    return <svg aria-hidden="true" className="variant-size-icon" viewBox="0 0 86 68" fill="none" stroke="#345687" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="m9 24 26-15 40 13-26 16z" fill="#e8f1ff" />
+        <path d="m9 24 40 14v22L10 45z" fill="#d9e8ff" />
+        <path d="m49 38 26-16-1 22-25 16z" fill="#bed6f5" />
+        <path d="m15 23.5 20.5-11.3 33.5 10-20.5 12.3z" fill="#fff" />
+        <path d="m15 23.5 20.5-11.3 33.5 10-9 5.4L35.5 20l-12 6.5z" fill="#ccdff6" />
+        <path d="M35.5 12.2V20" />
+        <ellipse cx="42" cy="26" rx="4.2" ry="1.8" fill="#8babd5" />
+        <path stroke="#6283ac" strokeWidth="1.2" d="m10 17 22-13m-23 11 2 4M31 2l2 4m7-2 35 11m-34-13-1.5 4M76 13l-1.5 4M81 23v21M79 23h4m-4 21h4" />
+    </svg>;
 }
 
-export default function VariantEditor({ product, channelState, matrix, matrixOpen, onToggleMatrix, onTracking, unit, onUnit, entries, groups, options,
-    collapsed, onCollapse, columns, draft, onField, onClone, onRemove, onAdd }: Props) {
-    const focusClone = useRef<number | null>(null);
-    const offers = offerRows(product, entries, channelState.edits);
-    const rows = Array.from(offers.values());
-    const markets = !rows.length ? [] : marketplaces.map(market => ({
-        market, count: rows.filter(({ item }) => draftFor(channelState.changes, item, `${market}-uk`).selected).length,
-    }));
+function rowLabel(row: Variant, options: string[], fallback: string) {
+    const generated = buildVariantValueFromDimensions("Size", row.shipping_length_cm, row.shipping_width_cm, row.shipping_height_cm);
+    // Older sizes may have a meaningful customer-facing label unrelated to the parcel.
+    const values = row.attributes
+        ? options.map(option => ({ option, value: row.attributes[option]?.trim() }))
+        : [{ option: row.option, value: row.value?.trim() }];
+    return values.filter(({ option, value }) => value && !(option?.toLowerCase() === "size" && generated &&
+        formatVariantDimensionValue({ ...row, value }, "mm") === generated))
+        .map(({ value }) => value).join(" · ") || fallback;
+}
+
+function measurements(row: Variant, unit: DimensionUnit) {
+    const values = dimensions.map(key => fromCentimetres(row[key], unit));
+    const size = values.every(value => value !== null) ? values.join(" × ") + " " + unit : "";
+    const weight = row.shipping_weight_kg ? row.shipping_weight_kg + " kg" : "";
+    return [size, weight].filter(Boolean).join(" · ") || "Size & weight";
+}
+
+function VariantRow({ editor, variant, index, saveDraft, discardDraft, cloneRow }: {
+    editor: Props;
+    variant: Variant;
+    index: number | null;
+    saveDraft?: () => void;
+    discardDraft?: () => void;
+    cloneRow?: () => void;
+}) {
+    const { product, entries, onField, onRemove, options, columns, combinationCount = 1 } = editor;
+    const [expanded, setExpanded] = useState(true);
+    const [confirm, setConfirm] = useState(false);
+    const panelId = useId();
+    const cancelRef = useRef<HTMLButtonElement>(null);
+    const deleteRef = useRef<HTMLButtonElement>(null);
+    const adding = index === null;
+    const single = !adding && Boolean(product.item_id && !product.variants?.length);
+    const hasSize = variant.attributes
+        ? options.some(option => option.toLowerCase() === "size")
+        : variant.option?.toLowerCase() === "size";
+    const multiple = adding && combinationCount > 1;
+    const showStock = (product.track_stock ?? true) && !multiple;
+    const sku = variant.sku || (variant.item_id && product.channel_items?.find(item => item.item_id === variant.item_id)?.sku)
+        || (single && product.product_code);
+    const name = adding ? "new size" : sku || (!variant.client_key && variant.value) || `Row ${index + 1}`;
+    const label = adding ? "New size" : rowLabel(variant, options, entries.length > 1 ? `Size ${index + 1}` : "Product size");
+    const unit = single ? editor.unit : variant.dimension_unit ?? editor.unit;
+    const summary = measurements(variant, unit);
     const custom = columns.filter(column => column.key.startsWith("custom:"));
-    const shipping = columns.filter(column => column.key === "shipping_weight_kg" ||
-        column.key === "ships_separately" || column.key in DIMENSION_FIELD_LABELS);
-    const attributes = groups ? options.filter(name => name.toLowerCase() !== "tab") : [];
-    const identitySpan = 1 + attributes.length + custom.length;
-    const marketSpan = markets.reduce((n, { count }) => n + (count ? 3 : 1), markets.length ? 2 : 0);
-    const totalSpan = identitySpan + 2 + marketSpan + 1;
-    const hasFreight = product.shipping_class === "freight" || entries.some(({ variant }) => variant.shipping_class === "freight");
+    const update = (field: string, value: unknown) => {
+        setConfirm(false);
+        onField(index, field, value);
+    };
 
-    function shippingFields(variant: Variant, name: string, adding: boolean, update: (field: string, value: unknown) => void) {
-        return <div role="group" aria-label={"Shipping for " + name}
-            className="grid grid-cols-2 items-center gap-x-3 gap-y-2 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-600 sm:flex sm:flex-wrap lg:sticky lg:left-3 lg:max-w-[calc(100cqw-1.5rem)]">
-            <span className="col-span-2 flex items-center gap-1.5 font-medium text-[#10275c]">
-                <Package aria-hidden className="h-4 w-4" /> Shipping
-            </span>
-            {shipping.map(column => {
-                const field = column.key;
-                if (field === "ships_separately") return <label key={field}
-                    className="col-span-2 flex cursor-pointer items-center gap-2 whitespace-nowrap py-1 font-medium">
-                    <input type="checkbox" aria-label={`Own parcel for ${name}`} className="h-4 w-4 rounded accent-[#10275c]"
-                        checked={Boolean(variant.ships_separately)} onChange={event => update(field, event.target.checked)} />
-                    Own parcel
-                </label>;
-                const dimension = shippingKeys.find(key => key === field);
-                return <label key={field} className="min-w-0 sm:flex-1 lg:flex lg:items-center lg:gap-2">
-                    <span className="mb-1 block shrink-0 font-medium lg:mb-0">{dimensionColumnLabel(field, column.label, unit)}</span>
-                    {dimension ?
-                        <DimensionInput valueCm={variant[dimension]} fallbackCm={product[dimension]} unit={unit}
-                            label={DIMENSION_FIELD_LABELS[dimension]} className={packageInput}
-                            onChangeCm={value => update(dimension, adding ? String(value ?? "") : value)} />
-                        : <input type="number" min={0.01} step="0.001" aria-label="Weight (kg)" className={packageInput}
+    useEffect(() => {
+        if (confirm) cancelRef.current?.focus();
+    }, [confirm]);
+
+    return <section className="variant-card" aria-label={label} data-variant-index={adding ? "draft" : index}>
+        <div className="variant-card-title">
+            <SizeIcon />
+            <h4>{label}</h4>
+            {!adding && <span className="variant-sku">{sku ? <>SKU <code>{sku}</code></> : "SKU assigned on save"}</span>}
+            {!single && !adding && hasSize && <button type="button" className="variant-copy" aria-label="Clone" onClick={cloneRow}>
+                <Copy aria-hidden size={15} /><span>Duplicate</span>
+            </button>}
+            <button type="button" className="variant-size" aria-expanded={expanded} aria-controls={panelId}
+                onClick={() => { setConfirm(false); setExpanded(!expanded); }}>
+                {summary !== "Size & weight" && <span className="sr-only">Size &amp; weight </span>}
+                {summary}<ChevronDown className={expanded ? "rotate-180" : ""} size={17} aria-hidden />
+            </button>
+        </div>
+        <div id={panelId} hidden={!expanded}
+            onInvalidCapture={event => {
+                if (!expanded) {
+                    setExpanded(true);
+                    const input = event.target as HTMLInputElement;
+                    requestAnimationFrame(() => input.focus());
+                }
+            }}
+            onKeyDown={event => {
+                if (adding && event.key === "Enter" && event.target instanceof HTMLInputElement) {
+                    event.preventDefault();
+                    saveDraft();
+                }
+            }}>
+            <div className="variant-scroll">
+                <div role="group" aria-label={"Shipping for " + name} className="variant-fields" data-stock={showStock ? "yes" : "no"}>
+                    {dimensions.map(field => <label key={field}>
+                        {DIMENSION_FIELD_LABELS[field]}
+                        <DimensionInput valueCm={variant[field]} fallbackCm={product[field]} unit={unit}
+                            label={DIMENSION_FIELD_LABELS[field]}
+                            onChangeCm={value => update(field, adding ? String(value ?? "") : value)} />
+                    </label>)}
+                    <label>Unit
+                        <select aria-label="Measurement unit" value={unit} onChange={event => {
+                            const next = getDimensionUnit(event.target.value);
+                            if (single) editor.onUnit(next);
+                            else update("dimension_unit", next);
+                        }}>
+                            {DIMENSION_UNITS.map(value => <option key={value} value={value}>{value}</option>)}
+                        </select>
+                    </label>
+                    <label>Weight <span className="font-normal text-slate-600">(kg)</span>
+                        <input type="number" min={0.01} step="0.001" aria-label="Weight (kg)"
                             value={variant.shipping_weight_kg ?? ""} placeholder={String(product.shipping_weight_kg ?? "")}
-                            onChange={event => update(field, adding ? event.target.value : normalizeShippingNumber(event.target.value))} />}
-                </label>;
-            })}
-        </div>;
-    }
-
-    function row(variant: Variant, index: number | null) {
-        const adding = index === null;
-        const key = variant.item_id || variant.client_key;
-        const offer = key ? offers.get(key) : undefined;
-        const single = !adding && !groups && !product.variants?.length && Boolean(product.item_id);
-        const sku = offer?.item.sku || variant.sku || (single && product.product_code) || (variant.client_key && `Row ${index + 1}`);
-        const name = adding ? "new size" : sku || variant.value || `row ${index + 1}`;
-        const update = (field: string, value: unknown) => onField(index, field, value);
-        const generated = !groups && adding && buildVariantValueFromDimensions("Size", variant.shipping_length_cm,
-            variant.shipping_width_cm, variant.shipping_height_cm);
-        const size = single ? "Standard" : String(variant.value || "").replace(/^Size\s*:\s*/i, "");
-        const duplicate = variant.client_key && entries.some(({ variant: other, index: otherIndex }) => otherIndex !== index &&
-            (groups ? options.every(option => other.attributes?.[option]?.trim() === variant.attributes?.[option]?.trim())
-                : other.option === variant.option && other.value?.trim() === variant.value?.trim()));
-        return <Fragment key={key || (adding ? "draft" : index)}>
-            <tr ref={variant.client_key ? node => {
-                if (!node || index === null || focusClone.current !== index) return;
-                focusClone.current = null;
-                const field = node.querySelector<HTMLInputElement>("input");
-                field?.focus();
-                field?.select();
-            } : undefined} className="grid grid-cols-2 items-start border-t border-slate-200 px-1 pt-1 align-top lg:table-row lg:max-xl:[&>td]:px-1">
-                <th scope="row" className="col-span-2 col-start-1 row-start-1 px-1.5 py-2 pr-24 text-left font-medium text-[#10275c] [overflow-wrap:anywhere] lg:min-w-24 lg:max-w-[15rem] xl:min-w-[9.5rem] lg:px-1.5 xl:px-3">
-                    {adding ? (!groups && !generated
-                        ? <input type="text" aria-label="New size label" placeholder="Size label (optional)" value={variant.value ?? ""}
-                            onChange={event => update("value", event.target.value)} className={input + " w-full min-w-[9rem]"} />
-                        : generated || "New combination") : <>
-                        {!groups && (variant.client_key ?
-                            <input type="text" aria-label={`Size label for Row ${index + 1}`} required value={variant.value ?? ""}
-                                onChange={event => update("value", event.target.value)} className={input + " w-full min-w-[9rem]"} />
-                            : <span className="block">{size}</span>)}
-                        <span className="block break-words font-mono text-xs font-normal text-slate-600 [overflow-wrap:anywhere]">
-                            {sku || (groups ? `Row ${index + 1}` : "New size")}
+                            onChange={event => update("shipping_weight_kg", adding ? event.target.value : normalizeShippingNumber(event.target.value))} />
+                    </label>
+                    <label>Price
+                        <span className="variant-price">
+                            <span aria-hidden>£</span>
+                            <input type="text" inputMode="decimal" aria-label={`Website price in pounds for ${name}`}
+                                value={stripCurrencyForAdmin(variant.price)} disabled={Boolean(product.price_on_request)} required={single && !product.price_on_request}
+                                onChange={event => update("price", event.target.value)} placeholder={stripCurrencyForAdmin(product.price) || "0.00"} />
                         </span>
-                        {duplicate && <span className="block text-xs font-normal text-amber-800">
-                            {groups ? "Change an option before saving." : "Change the size label before saving."}
-                        </span>}
-                    </>}
-                    {offer && <StockWarnings row={offer} edit={channelState.edits[offer.item.item_id] ?? {}} />}
-                    {variant.shipping_class === "freight" &&
-                        <span className="block text-xs font-normal text-amber-800">Saved freight rule</span>}
-                </th>
-                {attributes.map(option => {
-                    const value = variant.attributes?.[option] ?? "";
-                    const commit = (value: string) => update("attributes", { ...variant.attributes, [option]: value });
-                    return <td key={option} data-label={option} className={cell}>{adding ?
-                        <input type="text" aria-label={option} placeholder={option} value={value} size={1} className={input + " w-full lg:min-w-[4.5rem] xl:min-w-[6.5rem]"}
-                            onChange={event => commit(event.target.value)} />
-                        : <Attribute name={option} value={value} commit={commit} />}</td>;
-                })}
+                    </label>
+                    {showStock && <label>Stock
+                        <input id={adding ? undefined : `variant-stock-${index}`} type="number" min={0} step={1}
+                            aria-label={`Physical stock for ${name}`} value={variant.stock ?? ""}
+                            onChange={event => update("stock", adding ? event.target.value : normalizeVariantStock(event.target.value))}
+                            placeholder={adding ? "0" : undefined} />
+                    </label>}
+                    <label className="variant-parcel">Ship separately
+                        <span><input type="checkbox" aria-label={`Own parcel for ${name}`}
+                            checked={Boolean(variant.ships_separately)} onChange={event => update("ships_separately", event.target.checked)} /></span>
+                    </label>
+                    {!single && <button type="button" ref={deleteRef} className="variant-trash"
+                        aria-label={adding ? "Discard new size" : "Delete " + name}
+                        onClick={adding ? discardDraft : () => setConfirm(true)}>
+                        <Trash2 aria-hidden size={17} /><span>{adding ? "Discard" : "Delete"}</span>
+                    </button>}
+                </div>
+            </div>
+            {custom.length > 0 && <div className="variant-custom">
                 {custom.map(column => {
                     const key = column.key.slice("custom:".length);
-                    return <td key={column.key} data-label={column.label} className={cell}>
-                        <input type="text" aria-label={column.label + " for " + name} placeholder="Value" className={input + " w-full lg:w-24"}
-                            value={variant.custom_fields?.[key] ?? ""}
+                    return <label key={column.key}>{column.label}
+                        <input type="text" aria-label={column.label + " for " + name} value={variant.custom_fields?.[key] ?? ""}
                             onChange={event => update("custom_fields", { ...variant.custom_fields, [key]: event.target.value })} />
-                    </td>;
+                    </label>;
                 })}
-                <td data-label="Website price (£)" className={cell + " border-gray-200 lg:w-28 lg:border-l"}>
-                    <input type="text" inputMode="decimal" aria-label={`Website price in pounds for ${name}`} className={numeric}
-                        value={stripCurrencyForAdmin(variant.price)} disabled={Boolean(product.price_on_request)} required={single && !product.price_on_request}
-                        onChange={event => update("price", event.target.value)} placeholder={single ? "£0.00" : product.price || "£0.00"} />
-                </td>
-                <td data-label="Physical stock" className={cell + " lg:w-24"}>
-                    <input id={adding ? undefined : `variant-stock-${index}`} type="number" min={0} step={1}
-                        aria-label={`Physical stock for ${name}`} className={numeric + " lg:max-xl:min-w-[4rem]"} value={variant.stock ?? ""}
-                        onChange={event => update("stock", adding ? event.target.value : normalizeVariantStock(event.target.value))}
-                        placeholder={adding && product.track_stock ? "0" : undefined} />
-                    {offer && product.track_stock && !offer.counted && <span className="mt-1 block text-amber-800">Enter count</span>}
-                    {offer && offer.available != null && <span className={"mt-1 block text-right text-xs " +
-                        (offer.available < 0 ? "text-red-700" : "text-slate-600")}>{offer.available} available</span>}
-                </td>
-                {marketSpan > 0 && adding ? <td colSpan={marketSpan} className="col-span-2 px-3 py-3 text-xs text-gray-600 lg:border-l">
-                    Clone a row to copy its channel settings.
-                </td> : <>
-                    {markets.map(({ market, count }) =>
-                        <OfferCells key={market} market={market} expanded={count > 0} row={offer} state={channelState} />)}
-                    {marketSpan > 0 && <GoogleCells row={offer} state={channelState} />}
-                </>}
-                <td className="col-start-2 row-start-1 justify-self-end px-1.5 py-2 text-right lg:w-24">
-                    {adding ? <button type="button" onClick={onAdd}
-                        className="rounded-md bg-orange px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-orange-hover">Add</button>
-                        : !single && <div className="flex justify-end gap-1">
-                            <button type="button" title="Clone" aria-label="Clone" onClick={() => {
-                                focusClone.current = index + 1;
-                                onClone(index);
-                            }}
-                                className="rounded-md p-2 text-slate-600 hover:bg-slate-100"><Copy className="h-4 w-4" /></button>
-                            <button type="button" title="Remove" aria-label="Remove" onClick={() => onRemove(index)}
-                                className="rounded-md p-2 text-red-600 hover:bg-red-50"><Trash2 className="h-4 w-4" /></button>
-                        </div>}
-                </td>
-            </tr>
-            <tr className="block lg:table-row">
-                <td colSpan={totalSpan} className="block px-2 pb-3 lg:table-cell lg:px-3">
-                    {shippingFields(variant, name, adding, update)}
-                </td>
-            </tr>
-        </Fragment>;
+            </div>}
+            {variant.shipping_class === "freight" && <p className="mx-4 mb-3 text-xs text-amber-800">Saved freight rule applies.</p>}
+            {confirm && <div role="group" aria-label="Confirm deletion" className="mx-3 mb-3 flex flex-wrap items-center gap-2 rounded-md bg-orange-50 p-3 text-sm text-amber-950">
+                <p className="mr-auto min-w-0 [overflow-wrap:anywhere]">Delete <strong>{label}</strong>{sku && ` (${sku})`}?
+                    {Number(variant.stock) > 0 && ` This row has ${variant.stock} ${Number(variant.stock) === 1 ? "unit" : "units"} of stock.`}</p>
+                <button type="button" ref={cancelRef} className={secondary}
+                    onClick={() => { setConfirm(false); deleteRef.current?.focus(); }}>Cancel</button>
+                <button type="button" className="rounded-md bg-red-700 px-3 py-2 text-sm font-semibold text-white hover:bg-red-800"
+                    onClick={() => { setConfirm(false); onRemove(index); }}>Delete</button>
+            </div>}
+            {adding && <>
+                {multiple && <p className="mx-4 mb-3 text-xs text-slate-600">Creates {combinationCount} combinations. Edit each row separately after saving the size.</p>}
+                <div className="flex justify-end gap-2 border-t border-slate-200 px-4 py-3">
+                    <button type="button" className={secondary} onClick={discardDraft}>Cancel</button>
+                    <button type="button" className={primary} onClick={saveDraft}>Save size</button>
+                </div>
+            </>}
+        </div>
+    </section>;
+}
+
+export default function VariantEditor(props: Props) {
+    const { product, entries, draft, options, onTracking, onAdd, onCancelAdd, onUndo } = props;
+    const [adding, setAdding] = useState(false);
+    const editor = useRef<HTMLElement>(null);
+    const addButton = useRef<HTMLButtonElement>(null);
+    const focusIndex = useRef<string | number | null>(null);
+    const groups = new Map<string, Entry[]>();
+    entries.forEach(entry => {
+        const group = entry.variant.size_group || "";
+        if (!groups.has(group)) groups.set(group, []);
+        groups.get(group).push(entry);
+    });
+    const combinations = options.some(name => !["size", "tab"].includes(name.toLowerCase()));
+    const count = entries.length;
+
+    useEffect(() => {
+        if (focusIndex.current == null) return;
+        const row = editor.current?.querySelector<HTMLElement>(`[data-variant-index="${focusIndex.current}"]`);
+        focusIndex.current = null;
+        const field = row?.querySelector<HTMLInputElement>("input");
+        field?.focus();
+        field?.select();
+    }, [adding, entries]);
+
+    function discardDraft() {
+        setAdding(false);
+        onCancelAdd();
+        requestAnimationFrame(() => addButton.current?.focus());
     }
 
-    return <section id="product-variants" aria-labelledby="variant-editor-heading" tabIndex={-1}
-        className="mt-5 min-w-0 scroll-mt-20 rounded-lg border border-gray-200 bg-white text-gray-800 focus:outline-none">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-gray-200 px-3 py-3">
-            <h3 id="variant-editor-heading" className="mr-auto text-base font-semibold text-[#10275c]">Prices, stock and shipping</h3>
-            <label className="flex items-center gap-2 text-sm font-medium text-slate-600">
-                Measurement unit
-                <select id="product-dimension-unit" value={unit} onChange={event => onUnit(getDimensionUnit(event.target.value))}
-                    className={input} aria-describedby="product-dimension-unit-help">
-                    {DIMENSION_UNITS.map(unit => <option key={unit} value={unit}>{unit}</option>)}
-                </select>
-            </label>
-            {!product.price_on_request && <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-[#10275c]">
-                <input type="checkbox" id="track-product-stock" checked={Boolean(product.track_stock)} className="h-4 w-4 rounded accent-[#10275c]"
-                    onChange={event => onTracking(event.target.checked)} /> Track Stock
-            </label>}
-        </div>
-        <div className="space-y-2 px-3 py-3 text-xs leading-5 text-slate-600">
-            {!product.price_on_request && <>
-                {!entries.length && !groups && <p>Enter a price and click <strong>Add</strong>. Leave the size blank for a single standard product.</p>}
-                {rows.length > 0 && <>
-                    <p>Channel prices follow the website unless you enter a different price. <strong>All</strong> uses available stock. Set a channel’s stock to 0 to pause sales there.</p>
-                    {!product.track_stock && <p className="text-amber-800">Turn on Track Stock and enter a count to set marketplace limits.</p>}
-                </>}
-            </>}
-            <p id="product-dimension-unit-help">Changing units converts all dimensions. Tick <strong>Own parcel</strong> to pack a unit separately.</p>
-            {hasFreight && <p className="text-amber-800">Existing freight rules still apply to {product.shipping_class === "freight" ? "this product" : "the marked sizes"}.</p>}
-            {!product.id && <InitialOffers product={product} state={channelState} />}
-            {rows.length > 0 && <BulkChannelEdits rows={rows} state={channelState} />}
-            {matrix && <div className="rounded-md border border-gray-200">
-                <button type="button" aria-expanded={matrixOpen} aria-controls="variant-price-matrix" onClick={onToggleMatrix}
-                    className="flex w-full items-center gap-1.5 rounded-md bg-gray-50 px-3 py-2 text-left text-sm font-medium text-[#10275c]">
-                    {matrixOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                    Price matrix
+    function saveDraft() {
+        const invalid = editor.current?.querySelector<HTMLInputElement>('[data-variant-index="draft"] :invalid');
+        if (invalid) {
+            invalid.reportValidity();
+            return;
+        }
+        if (onAdd()) {
+            focusIndex.current = entries.length;
+            setAdding(false);
+        }
+    }
+
+    return <section id="product-variants" ref={editor} aria-labelledby="variant-editor-heading" tabIndex={-1}
+        className="variant-editor min-w-0 space-y-3 text-gray-800 focus:outline-none">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-baseline gap-2">
+                <h3 id="variant-editor-heading" className="text-lg font-bold text-[#10275c]">Sizes &amp; variants</h3>
+                {count > 1 && <span aria-live="polite" className="text-xs text-slate-600">{count} {combinations ? "combinations" : "sizes"}</span>}
+            </div>
+            <div className="flex flex-wrap items-center gap-4">
+                {onUndo && <button type="button" className="flex items-center gap-1 text-sm text-[#10275c]" onClick={onUndo}>
+                    <Undo2 size={16} aria-hidden /> Undo
+                </button>}
+                {!product.price_on_request && <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+                    <input type="checkbox" id="track-product-stock" checked={product.track_stock ?? true} className="h-4 w-4 rounded accent-[#10275c]"
+                        onChange={event => onTracking(event.target.checked)} /> Track Stock
+                </label>}
+                <button ref={addButton} type="button" className={primary} disabled={adding} aria-expanded={adding}
+                    onClick={() => { focusIndex.current = "draft"; setAdding(true); }}>
+                    <Plus size={17} aria-hidden /> Add size
                 </button>
-                <fieldset id="variant-price-matrix" className="min-w-0" hidden={!matrixOpen} disabled={!matrixOpen}>{matrix}</fieldset>
-            </div>}
+            </div>
         </div>
-        {(!groups || options.length > 0 || entries.length > 0) && <div className="overflow-x-auto rounded-b-lg border-t border-gray-200 [container-type:inline-size]">
-            <table className="block w-full text-sm lg:table" aria-label="Prices, stock and shipping by size">
-                <thead className="sr-only border-b border-gray-200 bg-gray-50 lg:not-sr-only">
-                    <tr>
-                        <th scope="col" className={heading + " pl-3"} rowSpan={2}>{groups ? "SKU" : "Size / SKU"}</th>
-                        {attributes.map(option => <th key={option} scope="col" className={heading} rowSpan={2}>{option}</th>)}
-                        {custom.map(column => <th key={column.key} scope="col" className={heading} rowSpan={2}>{column.label}</th>)}
-                        <th scope="colgroup" colSpan={2} className="border-l border-gray-200 bg-slate-100 py-2 font-semibold text-[#10275c]">Website</th>
-                        {markets.map(({ market, count }) =>
-                            <MarketHeading key={market} market={market} count={count} total={entries.length} />)}
-                        {marketSpan > 0 && <th scope="colgroup" colSpan={2} className="border-l bg-slate-100 px-2 py-2 font-semibold text-[#10275c]">Google</th>}
-                        <th scope="col" className={heading + " text-right"} rowSpan={2}>Actions</th>
-                    </tr>
-                    <tr>
-                        <th scope="col" className={heading + " border-l"}>Price (£)</th>
-                        <th scope="col" className={heading}>Stock</th>
-                        {markets.map(({ market, count }) => <Fragment key={market}>
-                            <th scope="col" className={heading + " border-l text-center"}>Use</th>
-                            {count > 0 && <>
-                                <th scope="col" className={heading}>Price (£) <span className="block font-normal">(optional)</span></th>
-                                <th scope="col" className={heading}>Stock</th>
-                            </>}
-                        </Fragment>)}
-                        {marketSpan > 0 && <>
-                            <th scope="col" className={heading + " border-l text-center"}>Shopping</th>
-                            <th scope="col" className={heading + " text-center"}>Ads</th>
-                        </>}
-                    </tr>
-                </thead>
-                {groups ? groups.map(group => <tbody key={group.key} className="block lg:table-row-group">
-                    <tr className="block lg:table-row"><th colSpan={totalSpan} scope="rowgroup" className="block bg-slate-100 lg:table-cell">
-                        <button type="button" onClick={() => onCollapse(group.key)} aria-expanded={!collapsed[group.key]}
-                            className="flex w-full items-center gap-2 px-3 py-2 text-left font-medium">
-                            {collapsed[group.key] ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                            <span className="min-w-0 text-left [overflow-wrap:anywhere]">{group.label}</span>
-                            <span className="shrink-0 text-xs text-gray-500">{group.items.length} row{group.items.length === 1 ? "" : "s"}</span>
-                        </button>
-                    </th></tr>
-                    {!collapsed[group.key] && group.items.map(entry => row(entry.variant, entry.index))}
-                </tbody>) : <tbody className="block lg:table-row-group">{entries.map(entry => row(entry.variant, entry.index))}</tbody>}
-                <tfoot className="block border-t-2 border-gray-200 bg-orange-50/40 lg:table-footer-group">{row(draft, null)}</tfoot>
-            </table>
-        </div>}
+        {adding && <VariantRow key="draft" editor={props} variant={draft} index={null} saveDraft={saveDraft} discardDraft={discardDraft} />}
+        {Array.from(groups, ([group, items], groupIndex) => {
+            const rows = items.map(({ index, variant }) => <VariantRow key={variant.item_id || variant.client_key || index}
+                editor={props} variant={variant} index={index}
+                cloneRow={() => { focusIndex.current = index + 1; props.onClone(index); }} />);
+            if (!combinations || groups.size === 1) return <div key={group} className="min-w-0 space-y-3">{rows}</div>;
+            return <details key={group} open className="group min-w-0 space-y-3"
+                onInvalidCapture={event => { event.currentTarget.open = true; }}>
+                <summary className="flex cursor-pointer list-none items-center gap-2 py-2 text-sm text-[#10275c] [&::-webkit-details-marker]:hidden">
+                    <strong>Size {groupIndex + 1}</strong>
+                    <span className="text-xs text-slate-600">{items.length} {items.length === 1 ? "combination" : "combinations"}</span>
+                    <ChevronDown aria-hidden size={17} className="ml-auto group-open:rotate-180" />
+                </summary>
+                {rows}
+            </details>;
+        })}
     </section>;
 }

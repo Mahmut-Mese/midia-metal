@@ -30,9 +30,9 @@ it.each(['default', 'selection_table'])('preserves the saved combination structu
   });
   render(<AdminProducts />);
   fireEvent.click(await screen.findByRole('button', { name: 'Edit QA matrix' }));
-  expect(screen.getByRole('radio', { name: /Combination matrix/ })).toBeChecked();
-  expect(screen.getAllByDisplayValue('Brushed').length).toBeGreaterThan(0);
-  expect(screen.getAllByDisplayValue('Polished').length).toBeGreaterThan(0);
+  expect(screen.queryByRole('radio', { name: /Combination matrix/ })).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Brushed' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Polished' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Save Product' }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(true));
   const [, options] = fetchMock.mock.calls.find(([, request]) => request?.method === 'PUT')!;

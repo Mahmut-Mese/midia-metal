@@ -202,19 +202,6 @@ export const mapVariantsForStorage = (variants: any[] = [], productPrice: string
             };
         });
 
-export const createEmptyCombinationVariant = (optionNames: string[] = []) => ({
-    attributes: Object.fromEntries(optionNames.map((optionName) => [optionName, ""])),
-    price: "",
-    stock: "",
-    shipping_weight_kg: "",
-    shipping_length_cm: "",
-    shipping_width_cm: "",
-    shipping_height_cm: "",
-    shipping_class: "",
-    ships_separately: false,
-    custom_fields: {},
-});
-
 export const mapCombinationVariantsToAdmin = (
     variants: any[] = [],
     productPrice: string,
@@ -304,19 +291,23 @@ export const buildCustomColumnKey = (label: string, existingKeys: string[]) => {
 
 export const isCustomColumnKey = (key: string) => key.startsWith("custom:");
 
-export const cloneVariantTableColumns = (columns: VariantTableColumns): VariantTableColumns => ({
+// Pending attributes are private editor state and never appear on the storefront.
+type AdminVariantTableColumns = VariantTableColumns & { pending_attributes?: string[] };
+
+export const cloneVariantTableColumns = (columns: AdminVariantTableColumns): AdminVariantTableColumns => ({
+    ...(columns.pending_attributes?.length ? { pending_attributes: normalizeVariantOptionList(columns.pending_attributes) } : {}),
     ...(columns.dimension_unit === undefined ? {} : { dimension_unit: getDimensionUnit(columns.dimension_unit) }),
     size: columns.size.map((column) => ({ ...column })),
     general: columns.general.map((column) => ({ ...column })),
     combination: (columns.combination || []).map((column) => ({ ...column })),
 });
 
-export const normalizeVariantTableColumns = (value: unknown): VariantTableColumns => {
+export const normalizeVariantTableColumns = (value: unknown): AdminVariantTableColumns => {
     if (!value || typeof value !== "object") {
         return cloneVariantTableColumns(DEFAULT_VARIANT_TABLE_COLUMNS);
     }
 
-    const provided = value as Partial<VariantTableColumns>;
+    const provided = value as Partial<AdminVariantTableColumns>;
 
     const normalizeSectionColumns = (
         section: VariantTableSection,
@@ -357,6 +348,7 @@ export const normalizeVariantTableColumns = (value: unknown): VariantTableColumn
     };
 
     return {
+        ...(provided.pending_attributes?.length ? { pending_attributes: normalizeVariantOptionList(provided.pending_attributes) } : {}),
         ...(provided.dimension_unit === undefined ? {} : { dimension_unit: getDimensionUnit(provided.dimension_unit) }),
         size: normalizeSectionColumns("size", DEFAULT_VARIANT_TABLE_COLUMNS.size, provided.size),
         general: normalizeSectionColumns("general", DEFAULT_VARIANT_TABLE_COLUMNS.general, provided.general),

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Inventory\CatalogInventory;
 use App\Models\AdminUser;
 use App\Models\Product;
 use App\Models\SiteSetting;
@@ -186,6 +187,111 @@ class ProductDimensionUnitTest extends TestCase
     public static function variantModes(): array
     {
         return ['legacy' => ['legacy'], 'combination' => ['combination']];
+    }
+
+    #[DataProvider('variantModes')]
+    public function test_editor_metadata_survives_save_reopen_and_duplicate_without_changing_inventory_or_public_fields(string $mode): void
+    {
+        $payload = $this->payload($mode);
+        $payload['variant_table_columns']['pending_attributes'] = ['Tone', 'Texture'];
+        $payload['variants'][0] += ['dimension_unit' => 'mm', 'size_group' => 'size-1'];
+        $created = $this->postJson('/api/admin/products', $payload)->assertCreated()
+            ->assertJsonPath('variant_table_columns.pending_attributes', ['Tone', 'Texture'])
+            ->assertJsonPath('variants.0.dimension_unit', 'mm')
+            ->assertJsonPath('variants.0.size_group', 'size-1');
+        $id = $created->json('id');
+        $item = Product::findOrFail($id)->catalogItems()->sole();
+        $payload['inventory_version'] = $created->json('inventory_version');
+        $payload['variants'][0]['item_id'] = $item->id;
+        $payload['variants'][0]['dimension_unit'] = 'm';
+        $payload['variants'][0]['size_group'] = 'size-2';
+        $payload['variant_table_columns']['pending_attributes'] = ['Texture'];
+        $this->putJson('/api/admin/products/'.$id, $payload)->assertOk();
+
+        $this->getJson('/api/admin/products/'.$id)->assertOk()
+            ->assertJsonPath('variant_table_columns.pending_attributes', ['Texture'])
+            ->assertJsonPath('variants.0.item_id', $item->id)
+            ->assertJsonPath('variants.0.dimension_unit', 'm')
+            ->assertJsonPath('variants.0.size_group', 'size-2');
+        $this->assertSame($item->selection, $item->fresh()->selection);
+        $this->getJson('/api/v1/products/'.$id)->assertOk()
+            ->assertJsonMissingPath('variant_table_columns.pending_attributes')
+            ->assertJsonMissingPath('variants.0.dimension_unit')
+            ->assertJsonMissingPath('variants.0.size_group')
+            ->assertJsonPath('variants.0.shipping_width_cm', 25.13);
+        $this->postJson('/api/admin/products/'.$id.'/duplicate')->assertCreated()
+            ->assertJsonPath('variant_table_columns.pending_attributes', ['Texture'])
+            ->assertJsonPath('variants.0.dimension_unit', 'm')
+            ->assertJsonPath('variants.0.size_group', 'size-2');
+    }
+
+    public function test_expanding_one_stock_item_into_combinations_keeps_its_identity_and_independent_dimensions(): void
+    {
+        $product = Product::factory()->tracked(7)->create(['product_code' => 'TEST-DIM']);
+        app(CatalogInventory::class)->initialise($product->id, true);
+        $url = '/api/admin/products/'.$product->id;
+        $original = $this->getJson($url)->assertOk();
+        $payload = $this->payload('combination');
+        $payload['inventory_version'] = $original->json('inventory_version');
+        $payload['variant_options'] = ['Size', 'Finish'];
+        $row = $payload['variants'][0];
+        $row['size_group'] = 'size-1';
+        $payload['variants'] = [
+            [
+                'item_id' => $original->json('item_id'), 'safety_stock' => 1,
+                'attributes' => ['Size' => '100 cm', 'Finish' => 'Brushed'], 'dimension_unit' => 'cm',
+            ] + $row,
+            [
+                'attributes' => ['Size' => '950 mm', 'Finish' => 'Polished'], 'dimension_unit' => 'mm',
+                'shipping_length_cm' => 95, 'shipping_weight_kg' => 1.25, 'stock' => 0,
+            ] + $row,
+        ];
+        $this->putJson($url, $payload)->assertOk();
+        $saved = $this->getJson($url)->assertOk()
+            ->assertJsonPath('variants.0.item_id', $original->json('item_id'))
+            ->assertJsonPath('variants.0.sku', $original->json('sku'))
+            ->assertJsonPath('variants.0.safety_stock', 1)
+            ->assertJsonPath('variants.0.stock', 7)
+            ->assertJsonPath('variants.0.shipping_length_cm', 100)
+            ->assertJsonPath('variants.0.shipping_weight_kg', 1.5)
+            ->assertJsonPath('variants.0.dimension_unit', 'cm')
+            ->assertJsonPath('variants.0.size_group', 'size-1')
+            ->assertJsonPath('variants.1.stock', 0)
+            ->assertJsonPath('variants.1.shipping_length_cm', 95)
+            ->assertJsonPath('variants.1.shipping_weight_kg', 1.25)
+            ->assertJsonPath('variants.1.dimension_unit', 'mm')
+            ->assertJsonPath('variants.1.size_group', 'size-1');
+        $this->assertNotSame($saved->json('variants.0.item_id'), $saved->json('variants.1.item_id'));
+        $this->assertNotSame($saved->json('variants.0.sku'), $saved->json('variants.1.sku'));
+        $this->assertEquals($payload['variants'][0]['attributes'], $product->catalogItems()->findOrFail($original->json('item_id'))->selection);
+    }
+
+    public function test_editor_metadata_survives_reopening_a_quote_without_inventory_items(): void
+    {
+        $payload = $this->payload();
+        $payload['price_on_request'] = true;
+        $payload['track_stock'] = false;
+        $payload['variant_table_columns']['pending_attributes'] = ['Texture'];
+        $payload['variants'][0] += ['dimension_unit' => 'mm', 'size_group' => 'size-1'];
+        $created = $this->postJson('/api/admin/products', $payload)->assertCreated();
+        $this->getJson('/api/admin/products/'.$created->json('id'))->assertOk()
+            ->assertJsonMissingPath('variants.0.item_id')
+            ->assertJsonPath('variant_table_columns.pending_attributes', ['Texture'])
+            ->assertJsonPath('variants.0.dimension_unit', 'mm')
+            ->assertJsonPath('variants.0.size_group', 'size-1');
+    }
+
+    public function test_invalid_editor_metadata_is_rejected(): void
+    {
+        $payload = $this->payload();
+        $payload['variant_table_columns']['pending_attributes'] = ['Tone', 'tone', ['invalid']];
+        $payload['variants'][0] += ['dimension_unit' => 'yards', 'size_group' => str_repeat('x', 65)];
+        $this->postJson('/api/admin/products', $payload)->assertUnprocessable()
+            ->assertJsonValidationErrors([
+                'variant_table_columns.pending_attributes.0', 'variant_table_columns.pending_attributes.2',
+                'variants.0.dimension_unit', 'variants.0.size_group',
+            ]);
+        $this->assertDatabaseCount('products', 0);
     }
 
     #[DataProvider('invalidDimensions')]

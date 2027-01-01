@@ -28,6 +28,7 @@ class CatalogInventory
     public function adminPayload(Product $product, ?array $prepared = null): array
     {
         $payload = $product->toArray();
+        $payload['variant_table_columns'] = $product->variant_table_columns;
         $payload['inventory_version'] = (int) $product->inventory_version;
         if (! $product->inventory_version && ! $product->price_on_request) {
             try {
@@ -58,6 +59,8 @@ class CatalogInventory
             if ($item = $items->get($variant['item_id'] ?? '')) {
                 $variant['stock'] = $item->on_hand ?? ($variant['stock'] ?? null);
                 $payload['variants'][$index] = $attributes($variant, $item);
+            } elseif (is_array($variant)) {
+                $payload['variants'][$index] = Arr::except($variant, ['item_id']);
             }
         }
 

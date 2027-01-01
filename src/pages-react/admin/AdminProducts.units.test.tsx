@@ -49,7 +49,9 @@ const unitSelect = () => screen.getByRole('combobox', { name: 'Measurement unit'
 const changeUnit = (unit: Unit) => fireEvent.change(unitSelect(), { target: { value: unit } });
 const dimensionInputs = (axis: Axis, unit: Unit) => screen.getAllByRole('spinbutton', { name: `${axis} (${unit})` });
 const existingDimension = (axis: Axis, unit: Unit) => dimensionInputs(axis, unit)[0];
-const draftDimension = (axis: Axis, unit: Unit) => dimensionInputs(axis, unit).at(-1)!;
+const stagedSize = () => within(screen.getByRole('group', { name: 'Shipping for new size' }));
+const changeDraftUnit = (unit: Unit) => fireEvent.change(stagedSize().getByLabelText('Measurement unit'), { target: { value: unit } });
+const draftDimension = (axis: Axis, unit: Unit) => stagedSize().getByRole('spinbutton', { name: `${axis} (${unit})` });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -77,14 +79,14 @@ async function mountProducts(fixtures = [product()]) {
 
 async function editProduct(name: string) {
   fireEvent.click(await screen.findByRole('button', { name: `Edit ${name}` }));
-  await screen.findByRole('combobox', { name: 'Measurement unit' });
+  await screen.findByRole('heading', { name: 'Sizes & variants' });
 }
 
 async function saveProduct() {
   const previousCount = saves().length;
   fireEvent.click(screen.getByRole('button', { name: 'Save Product' }));
   await waitFor(() => expect(saves()).toHaveLength(previousCount + 1));
-  await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Measurement unit' })).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole('heading', { name: 'Sizes & variants' })).not.toBeInTheDocument());
   return savedProduct();
 }
 
@@ -98,6 +100,7 @@ describe('inventory in the existing product editor', () => {
     expect(code).toHaveValue('');
     expect(screen.queryByText('Inventory & SKUs')).toBeNull();
     expect(screen.queryByText('Stock details')).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'Track Stock' })).toBeChecked();
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: '2000 mm sink with right-hand drainer' } });
     expect(await screen.findByText('SINK-2000-RH')).toBeInTheDocument();
     expect(code).toHaveValue('');
@@ -125,17 +128,16 @@ describe('inventory in the existing product editor', () => {
       sku: 'MM-ORIGINAL', item_id: 'item-one', safety_stock: 1, held_stock: 2, allocated_stock: 1, available_stock: 3,
     });
     await mountProducts([fixture]);
-    const summary = screen.getByText('Stock details');
-    expect(summary.closest('details')).not.toHaveAttribute('open');
-    fireEvent.click(summary);
-    expect(screen.getByText('Available 3')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/^Safety stock for/), { target: { value: '2' } });
-    expect(screen.getByText('Available 2')).toBeInTheDocument();
+    expect(screen.queryByText('Stock details')).toBeNull();
+    expect(screen.queryByLabelText(/^Safety stock for/)).toBeNull();
+    const stock = screen.getByLabelText('Physical stock for MM-ORIGINAL');
+    expect(stock).toHaveValue(7);
+    fireEvent.change(stock, { target: { value: '9' } });
     expect(screen.queryByLabelText(/^SKU for/)).toBeNull();
     const saved = await saveProduct();
     expect(saved.inventory_version).toBe(5);
     expect(saved.variants[0]).not.toHaveProperty('sku');
-    expect(saved.variants[0]).toMatchObject({ item_id: 'item-one', stock: 7, safety_stock: '2' });
+    expect(saved.variants[0]).toMatchObject({ item_id: 'item-one', stock: 9, safety_stock: 1 });
     const search = screen.getByPlaceholderText('Search products or SKUs...');
     fireEvent.change(search, { target: { value: 'no-such-sku' } });
     expect(screen.queryByRole('button', { name: 'Edit ' + fixture.name })).toBeNull();
@@ -143,45 +145,61 @@ describe('inventory in the existing product editor', () => {
     expect(screen.getByRole('button', { name: 'Edit ' + fixture.name })).toBeInTheDocument();
   });
 
-  it('copies counts and shipping, then requires a unique label for a cloned size without reusing its identity', async () => {
+  it('copies shipping and derives a unique label for a cloned size without reusing its identity or inventory', async () => {
     const fixture = product();
     Object.assign(fixture.variants[0], { sku: 'MM-SIZE', item_id: 'item-one', safety_stock: 1, held_stock: 2 });
     await mountProducts([fixture]);
-    fireEvent.click(screen.getByText('Stock details'));
+    expect(screen.getByRole('heading', { name: 'Product size' })).toBeVisible();
+    expect(screen.queryByText(sizeValue)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Clone' }));
+    expect(screen.getByText('SKU assigned on save')).toBeVisible();
     expect(screen.queryByLabelText(/^SKU for/)).toBeNull();
-    expect(screen.getByText('Reserved 0')).toBeInTheDocument();
-    expect(screen.getByText('Available 6')).toBeInTheDocument();
-    const label = screen.getByLabelText('Size label for Row 2');
-    expect(label).toHaveValue(sizeValue);
+    expect(screen.queryByLabelText(/Size label/)).toBeNull();
+    const length = within(screen.getByRole('group', { name: 'Shipping for Row 2' })).getByLabelText('Length (cm)');
+    expect(length).toHaveValue(100);
+    expect(length).toHaveFocus();
     fireEvent.click(screen.getByRole('button', { name: 'Save Product' }));
     expect(saves()).toHaveLength(0);
-    fireEvent.change(label, { target: { value: 'Large' } });
+    fireEvent.change(length, { target: { value: '125' } });
     const saved = await saveProduct();
     expect(saved.variants[0]).toMatchObject({ item_id: 'item-one', value: sizeValue, stock: 7 });
     const clone = saved.variants[1];
     expect(clone).toMatchObject({
-      option: 'Size', value: 'Large', stock: 7, safety_stock: 1,
-      shipping_weight_kg: 2.75, shipping_length_cm: 100, ships_separately: true,
+      option: 'Size', value: 'Size : H 500 x W 1250 x D 200mm (19.69" x 49.21" x 7.87")', stock: 0,
+      shipping_weight_kg: 2.75, shipping_length_cm: 125, ships_separately: true,
     });
+    expect(Number(clone.safety_stock ?? 0)).toBe(0);
     for (const key of ['sku', 'item_id', 'client_key', 'held_stock', 'allocated_stock']) expect(clone).not.toHaveProperty(key);
     expect(clone.custom_fields).not.toHaveProperty('part_number');
   });
 
-  it('keeps longer combination lists compact and edits the selected item only', async () => {
+  it('collapses individual combinations and edits dimensions, weight, unit and stock only for the selected item', async () => {
     const fixture = product('combination');
     fixture.variants = [1, 2, 3, 4].map(n => ({
       ...fixture.variants[0], attributes: { Finish: 'Finish ' + n }, item_id: 'item-' + n, sku: 'MM-' + n,
     }));
     await mountProducts([fixture]);
-    fireEvent.click(screen.getByText('Stock details'));
-    fireEvent.change(screen.getByLabelText('Inventory item'), { target: { value: 'item-3' } });
     expect(screen.queryByLabelText(/^SKU for/)).toBeNull();
-    fireEvent.change(screen.getByLabelText('Safety stock for Finish 3'), { target: { value: '4' } });
-    expect(screen.getByText('Available 3')).toBeInTheDocument();
-    const saved: { variants: Array<{ item_id: string; safety_stock?: number | string }> } = await saveProduct();
+    const third = screen.getByRole('group', { name: 'Shipping for MM-3' });
+    expect(screen.queryByRole('button', { name: 'Clone' })).toBeNull();
+    fireEvent.change(within(third).getByLabelText('Physical stock for MM-3'), { target: { value: '4' } });
+    fireEvent.change(within(third).getByLabelText('Measurement unit'), { target: { value: 'mm' } });
+    fireEvent.change(within(third).getByLabelText('Width (mm)'), { target: { value: '650' } });
+    fireEvent.change(within(third).getByLabelText('Weight (kg)'), { target: { value: '3.25' } });
+    const toggle = screen.getByRole('button', { name: /1000 × 650 × 200 mm · 3.25 kg/ });
+    fireEvent.click(toggle);
+    expect(third).not.toBeVisible();
+    expect(screen.getByLabelText('Physical stock for MM-2')).toBeVisible();
+    fireEvent.click(toggle);
+    expect(third).toBeVisible();
+    const saved: { variants: Array<{ item_id: string; stock: number; shipping_width_cm: number; shipping_weight_kg: number }> } = await saveProduct();
     expect(saved.variants.map(row => row.item_id)).toEqual(['item-1', 'item-2', 'item-3', 'item-4']);
-    expect(saved.variants.map(row => Number(row.safety_stock || 0))).toEqual([0, 0, 4, 0]);
+    expect(saved.variants.map(row => row.stock)).toEqual([7, 7, 4, 7]);
+    expect(saved.variants.map(row => row.shipping_width_cm)).toEqual([50, 50, 65, 50]);
+    expect(saved.variants.map(row => row.shipping_weight_kg)).toEqual([2.75, 2.75, 3.25, 2.75]);
+    await editProduct(fixture.name);
+    expect(screen.getAllByRole('combobox', { name: 'Measurement unit' }).map(row => (row as HTMLSelectElement).value))
+      .toEqual(['cm', 'cm', 'mm', 'cm']);
   });
 });
 
@@ -228,50 +246,58 @@ describe('product measurement units', () => {
     const saved = await saveProduct();
     expect(saved).toEqual({
       ...baseline,
-      variant_table_columns: { ...baseline.variant_table_columns, dimension_unit: 'm' },
+      variants: [{ ...baseline.variants[0], dimension_unit: 'm' }],
     });
-    expect(saved.variants).toEqual(baseline.variants);
     expect(saved.variant_table_columns.size.find((column: { key: string }) => column.key === 'shipping_length_cm').label).toBe('Overall length (cm)');
   });
 
   it.each<Mode>(['legacy', 'combination'])('adds a new %s row with price, stock and parcel details together, saving canonical centimetres', async mode => {
     const fixture = product(mode);
     await mountProducts([fixture]);
-    changeUnit('m');
+    expect(screen.queryByRole('group', { name: 'Shipping for new size' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add size' }));
+    changeDraftUnit('m');
     for (const [axis, value] of [['Length', '1.25'], ['Width', '0.5'], ['Height', '0.2']] as const) {
       fireEvent.change(draftDimension(axis, 'm'), { target: { value } });
     }
-    const table = within(screen.getByRole('table', { name: 'Prices, stock and shipping by size' }));
-    const shipping = within(table.getByRole('group', { name: 'Shipping for new size' }));
-    const price = table.getByLabelText('Website price in pounds for new size');
-    const count = table.getByLabelText('Physical stock for new size');
+    const shipping = stagedSize();
+    const price = shipping.getByLabelText('Website price in pounds for new size');
+    const count = shipping.getByLabelText('Physical stock for new size');
     const weight = shipping.getByRole('spinbutton', { name: 'Weight (kg)' });
     const parcel = shipping.getByRole('checkbox', { name: 'Own parcel for new size' });
-    const draftRow = within(price.closest('tr')!);
     for (const input of [price, count, weight, parcel]) expect(input).toBeVisible();
-    if (mode === 'combination') fireEvent.change(draftRow.getByPlaceholderText('Finish'), { target: { value: 'Polished' } });
     fireEvent.change(price, { target: { value: '31.50' } });
     fireEvent.change(count, { target: { value: '3' } });
     fireEvent.change(weight, { target: { value: '4.75' } });
     fireEvent.click(parcel);
 
-    changeUnit('mm');
+    changeDraftUnit('mm');
     expect(draftDimension('Length', 'mm')).toHaveValue(1250);
     expect(draftDimension('Width', 'mm')).toHaveValue(500);
     expect(draftDimension('Height', 'mm')).toHaveValue(200);
-    changeUnit('cm');
+    changeDraftUnit('cm');
     expect(draftDimension('Length', 'cm')).toHaveValue(125);
     expect(price).toHaveValue('31.50');
     expect(count).toHaveValue(3);
     expect(weight).toHaveValue(4.75);
     expect(parcel).toBeChecked();
-    fireEvent.click(draftRow.getByRole('button', { name: 'Add' }));
-    changeUnit('m');
-    expect(dimensionInputs('Length', 'm')[1]).toHaveValue(1.25);
-    expect(draftDimension('Length', 'm')).toHaveValue(null);
+    changeDraftUnit('m');
+    fireEvent.click(screen.getByRole('button', { name: 'Save size' }));
+    expect(screen.queryByRole('group', { name: 'Shipping for new size' })).toBeNull();
+    expect(existingDimension('Length', 'cm')).toHaveValue(100);
+    const addedLength = existingDimension('Length', 'm');
+    expect(addedLength).toHaveValue(1.25);
+    if (mode === 'combination') {
+      const secondGroup = screen.getByText('Size 2');
+      fireEvent.click(secondGroup);
+      expect(addedLength).not.toBeVisible();
+      expect(existingDimension('Length', 'cm')).toBeVisible();
+      fireEvent.click(secondGroup);
+      expect(addedLength).toBeVisible();
+    }
 
     const saved = await saveProduct();
-    expect(saved.variant_table_columns.dimension_unit).toBe('m');
+    expect(saved.variants[1].dimension_unit).toBe('m');
     expect(saved.variants).toHaveLength(2);
     expect(saved.variants[0]).toMatchObject({ shipping_length_cm: 100, shipping_width_cm: 50, shipping_height_cm: 20, stock: 7, custom_fields: { part_number: 'KEEP-100' } });
     if (mode === 'legacy') expect(saved.variants[0].value).toBe(sizeValue);
@@ -280,7 +306,9 @@ describe('product measurement units', () => {
       stock: 3, shipping_weight_kg: 4.75, ships_separately: true,
     });
     expect(Number(String(saved.variants[1].price).replace('£', ''))).toBe(31.5);
-    if (mode === 'combination') expect(saved.variants[1].attributes).toEqual({ Finish: 'Polished' });
+    if (mode === 'combination') expect(saved.variants[1].attributes).toEqual({
+      Finish: 'Brushed', Size: 'Size : H 500 x W 1250 x D 200mm (19.69" x 49.21" x 7.87")',
+    });
     else expect(saved.variants[1].value).toBe('Size : H 500 x W 1250 x D 200mm (19.69" x 49.21" x 7.87")');
   });
 
@@ -315,8 +343,11 @@ describe('product measurement units', () => {
     changeUnit('m');
     expect(existingDimension('Length', 'm')).toHaveValue(null);
     expect(existingDimension('Length', 'm')).toHaveAttribute('placeholder', '1');
+    fireEvent.click(screen.getByRole('button', { name: 'Add size' }));
+    changeDraftUnit('m');
     expect(draftDimension('Length', 'm')).toHaveValue(null);
     expect(draftDimension('Length', 'm')).toHaveAttribute('placeholder', '1');
+    fireEvent.click(screen.getByRole('button', { name: 'Discard new size' }));
     fireEvent.change(existingDimension('Length', 'm'), { target: { value: '1' } });
     fireEvent.change(existingDimension('Length', 'm'), { target: { value: '' } });
     changeUnit('mm');

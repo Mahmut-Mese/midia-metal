@@ -1,85 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { channelNames, destinations, money, type Destination } from "@/lib/adminChannels";
-import { allocation, availableUnits, hundredths, inputValue, marketplaces, preparationChanges, sharesStock, type Edit, type PreparationEdits, type PreparedItem, type Stock } from "@/lib/channelPreparation";
-import { channelDefaults, type ProductFacts, type SizeFacts } from "@/lib/channelDefaults";
+import { channelNames, destinations, type Destination } from "@/lib/adminChannels";
+import { allocation, availableUnits, hundredths, inputValue, marketplaces, preparationChanges, sharesStock, type Edit, type PreparationEdits } from "@/lib/channelPreparation";
+import { channelDefaults } from "@/lib/channelDefaults";
 import ChannelPreparation from "./ChannelPreparation";
-import type { QuantityPriceTierDraft } from "./QuantityPricingEditor";
+import { channelItems, draftFor, updateChannel, type Change, type Changes, type ChannelItem, type ChannelProduct } from "@/lib/channelSelection";
+import { InitialOffers, MarketplaceOffers } from "./VariantChannels";
 
-type Draft = { channel: Destination; price_override_pence: number | null };
-export type ChannelItem = PreparedItem & {
-    size: string; website_price_pence: number;
-    issues: string[]; drafts: Draft[];
-};
-export type ChannelProduct = Stock & Omit<ProductFacts, "variants" | "channel_items"> & {
-    id?: number; item_id?: string; sku?: string; product_code?: string; active?: boolean; price_on_request?: boolean;
-    channel_items?: ChannelItem[]; price?: string;
-    inventory_review?: string; inventory_version?: number;
-    track_stock?: boolean; stock_quantity?: Stock["stock"];
-    variants?: (Stock & SizeFacts & { price?: string })[]; quantity_price_tiers?: QuantityPriceTierDraft[];
-};
-// A new product has a single set of destinations until the server assigns size IDs.
-type Change = { item_id?: string; channel: Destination; selected: boolean; price: string };
-export type Changes = Record<string, Change>;
-
-export function draftFor(changes: Changes, row: ChannelItem | undefined, channel: Destination): Change {
-    const saved = row?.drafts.find(entry => entry.channel === channel);
-    return changes[(row?.item_id ?? "") + channel] ?? {
-        item_id: row?.item_id, channel, selected: Boolean(saved),
-        price: saved?.price_override_pence ? (saved.price_override_pence / 100).toFixed(2) : "",
-    };
-}
-
-export function websitePrice(product: ChannelProduct, variantPrice?: string, item?: ChannelItem) {
-    const tier = product.quantity_price_tiers?.find(row => Number(row.min_quantity) === 1);
-    const amount = Number(String(tier?.price ?? (variantPrice || product.price || "")).replace(/[£,]/g, ""));
-    return Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) : item?.website_price_pence;
-}
-
-// Removing a dedicated allocation releases the plan. Shared limits reset to All.
-export function updateChannel(changes: Changes, edits: PreparationEdits, items: (ChannelItem | undefined)[],
-    channel: Destination, patch: Partial<Pick<Change, "price" | "selected">>) {
-    const next = { ...changes };
-    let prepared = edits;
-    for (const item of items) {
-        const current = draftFor(changes, item, channel);
-        if (patch.selected === current.selected && patch.price === undefined) continue;
-        next[(current.item_id ?? "") + channel] = { ...current, ...patch };
-        if (item && patch.selected === false && (channel === "amazon-uk" || channel === "ebay-uk")) {
-            const market = channel === "amazon-uk" ? "amazon" : "ebay";
-            const edit = edits[item.item_id] ?? {};
-            const shared = sharesStock(item, market);
-            if (shared || allocation(item, edit, market) !== 0) {
-                if (prepared === edits) prepared = { ...edits };
-                prepared[item.item_id] = { ...edit, [`${market}_allocated`]: shared ? "all" : "0" };
-            }
-        }
-    }
-    return { changes: next, edits: prepared };
-}
-
-export function ChannelPrice({ name, price, override, onChange, sku, perSize }: {
-    name: string; price?: number | null; override: string; onChange: (price: string) => void; sku?: string; perSize?: boolean;
-}) {
-    const [clearing, setClearing] = useState(false);
-    return <div className="text-right text-xs text-gray-600">
-        <label className="flex flex-wrap items-center justify-end gap-2">
-            {!sku && "Price (£) (optional)"}
-            <input type="text" inputMode="decimal" aria-label={name + " price in pounds" + (sku ? " for " + sku : "")}
-                className={(sku ? "w-full min-w-[5rem] py-1.5" : "w-24 py-1") + " rounded-md border border-gray-300 bg-white px-2 text-right text-sm text-gray-900"}
-                placeholder={perSize ? "Per size" : "Website"}
-                value={override || (!clearing && price ? (price / 100).toFixed(2) : "")}
-                onBlur={() => setClearing(false)}
-                onChange={event => {
-                    setClearing(!event.target.value);
-                    onChange(event.target.value);
-                }} />
-        </label>
-        {override ? <button type="button" className="mt-1 text-indigo-700 underline underline-offset-2"
-            aria-label={`Use website price for ${name}${sku ? " · " + sku : ""}`} onClick={() => onChange("")}>
-            {sku ? "Reset" : <>Use website price{price ? " · " + money(price) : ""}</>}
-        </button> : <span className="mt-1 block">{sku ? "Website" : "Uses website price"}{perSize && " per size"}</span>}
-    </div>;
-}
+export type { Changes, ChannelItem, ChannelProduct } from "@/lib/channelSelection";
 
 function selectedChannels(changes: Changes, row?: ChannelItem) {
     return destinations.filter(channel => draftFor(changes, row, channel).selected);
@@ -143,7 +70,7 @@ export function createdDraftSummary(product: ChannelProduct) {
 type Props = {
     product: ChannelProduct; focusItem?: string; changes: Changes; onChange?: (changes: Changes) => void;
     preparationEdits?: PreparationEdits; onPrepare?: (edits: PreparationEdits) => void;
-    publication?: boolean; ebayReady?: boolean; onEditSizes?: () => void;
+    publication?: boolean; ebayReady?: boolean;
 };
 
 // Show the next action from the current form. The server checks every requirement again on Publish.
@@ -207,8 +134,6 @@ function ChannelOverview({ product, changes, onChange, preparationEdits = {}, on
             issues.set(detail, (issues.get(detail) ?? new Set<string>()).add(channelNames[channel]));
         }
         const count = creating && selected.length ? total : selected.length;
-        const status = blocked ? "Unavailable" : !count ? "Not selected" : reasons.size ? "Needs review"
-            : !product.active ? "Inactive" : !publication ? "Draft" : googleLabel(channel) ? "QA only" : "Checks on publish";
         const market = channel === "amazon-uk" ? "amazon" : channel === "ebay-uk" ? "ebay" : null;
         const editable = rows.filter(({ item, edit }) => !market || !item ||
             (!item.approved?.includes(market) && inputValue(item, edit, `${market}_match`) !== "external"));
@@ -219,30 +144,25 @@ function ChannelOverview({ product, changes, onChange, preparationEdits = {}, on
             if (next.edits !== preparationEdits) onPrepare?.(next.edits);
             onChange?.(next.changes);
         }
-        return { channel, count, status, warning: reasons.size > 0, toggle,
+        return { channel, count, toggle,
             disabled: !onChange || !editable.length, protectedRows: editable.length < rows.length };
     });
     const selected = (channel: Destination) => overview.some(row => row.channel === channel && row.count);
     return <div role="status" id="product-channels-help" className="space-y-2 text-xs leading-5 text-slate-600">
         <ul aria-label="Channel selection by size" className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-gray-200 bg-gray-200 lg:grid-cols-4">
-            {overview.map(({ channel, count, status, warning, toggle, disabled }) =>
+            {overview.map(({ channel, count, toggle, disabled }) =>
                 <li key={channel} className="bg-white">
-                    <label className={`flex h-full items-start gap-2 px-2 py-2 sm:px-3 ${disabled ? "cursor-default" : "cursor-pointer hover:bg-sky-50"}`}>
-                        <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 rounded accent-[#10275c]"
-                            aria-label={`${channelNames[channel]} for all sizes`} aria-describedby={`sizes-${channel}`}
+                    <label className={`flex h-full items-center gap-2 px-2 py-2.5 sm:px-3 ${disabled ? "cursor-default" : "cursor-pointer hover:bg-sky-50"}`}>
+                        <input type="checkbox" className="h-4 w-4 shrink-0 rounded accent-[#10275c]"
+                            aria-label={`${channelNames[channel]} for all sizes`}
                             checked={count === total} disabled={disabled} onChange={toggle}
                             ref={node => { if (node) node.indeterminate = count > 0 && count < total; }} />
-                        <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1">
-                            <strong className="col-span-2 font-semibold text-[#10275c] sm:col-span-1">{channelNames[channel]}</strong>
-                            <span id={`sizes-${channel}`} className="col-start-2 row-start-2 tabular-nums sm:row-start-1"
-                                aria-label={`${count} of ${total} sizes selected`}>{count}/{total}</span>
-                            <span className={"row-start-2 sm:col-span-2 " + (warning ? "font-medium text-amber-800" : count ? "text-sky-800" : "")}>{status}</span>
-                        </span>
+                        <span className="font-semibold text-[#10275c]">{channelNames[channel]}</span>
                     </label>
                 </li>)}
         </ul>
         {overview.some(row => row.protectedRows) && <p>Approved listings and seller portal listings stay unchanged when you select or clear all sizes.</p>}
-        {unsaved && <p>Save new rows marked “Save first” to include them in channel selection.</p>}
+        {unsaved && <p>Save and reopen this product to include the new sizes in channel selection.</p>}
         {blocked ? <p className="text-amber-900">{blocked}</p> : <>
             {publication ? <p>Save draft keeps your changes private. {product.active
                 ? "Publish shows this product on the QA website."
@@ -263,12 +183,13 @@ function ChannelOverview({ product, changes, onChange, preparationEdits = {}, on
     </div>;
 }
 
-export default function ProductChannels({ product, focusItem, changes, onChange, preparationEdits = {}, onPrepare, publication = false, ebayReady, onEditSizes }: Props) {
+export default function ProductChannels({ product, focusItem, changes, onChange, preparationEdits = {}, onPrepare, publication = false, ebayReady }: Props) {
     const creating = !product.id;
-    // Match the price table by inventory ID, including unsaved copies and collapsed groups.
-    const keys = product.variants?.length ? new Set(product.variants.map(row => row.item_id || row.client_key)) : null;
-    const items = creating ? [] : (product.channel_items ?? []).filter(item =>
-        keys ? keys.has(item.item_id) : !product.item_id || item.item_id === product.item_id);
+    const items = creating ? [] : channelItems(product);
+    // The saved channel item keeps its identity as the admin edits dimensions or renames options.
+    const sizes = new Map(product.variants?.map(row => [
+        row.item_id || row.client_key, Object.values(row.attributes ?? {}).join(" · ") || row.value,
+    ]));
     const [selection, setSelection] = useState(focusItem);
     const item = items.find(row => row.item_id === selection) ?? items[0];
     const picker = useRef<HTMLSelectElement>(null);
@@ -283,51 +204,42 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
         return () => cancelAnimationFrame(frame);
     }, [focusItem]);
 
-    const website = creating ? "Unsaved" : !product.active ? "Inactive" : product.price_on_request ? "Enquiry" : "Active";
     const blocked = product.price_on_request
         ? publication ? "Set a fixed price to choose channels." : "Set a fixed price to choose channels. Enquiry products stay on the website."
-        : !creating && (product.inventory_review || !item) ? "Review the options and save each sellable size before choosing channels." : "";
+        : !creating && (product.inventory_review || product.inventory_version === 0 || !item) ? "Review the options and save each sellable size before choosing channels." : "";
     const edit = preparationEdits[item?.item_id] ?? {};
     const prepare = (patch: Edit) => onPrepare?.({ ...preparationEdits, [item.item_id]: { ...edit, ...patch } });
     const selected = blocked ? [] : selectedChannels(changes, item);
     const details = item && channelDefaults(product, item, selected, edit);
-    const needsReview = creating ? 0 : selected.filter(channel => (item.readiness?.[channel] ?? item.issues).length).length;
     const selectedMarkets = marketplaces.filter(market => selected.includes(`${market}-uk`));
 
     return (
         <section ref={section} aria-labelledby="product-channels-title"
             className="col-span-2 min-w-0 scroll-mt-24 space-y-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-3 sm:px-4">
-            <div className="flex flex-wrap items-center gap-2">
-                <h3 id="product-channels-title" className="text-sm font-semibold text-[#10275c]">Sales channels</h3>
-                <span className={"rounded-full px-2 py-0.5 text-xs font-medium " + (website === "Active" ?
-                    "bg-green-100 text-green-800" : "bg-gray-200 text-gray-700")}>Website · {website}</span>
-                <span className="text-xs text-slate-600">Select all sizes or edit individual rows below.</span>
-                {onEditSizes && <button type="button" onClick={onEditSizes}
-                    className="text-xs font-medium text-indigo-700 underline underline-offset-2 sm:ml-auto">
-                    Edit prices, stock and shipping
-                </button>}
-            </div>
+            <h3 id="product-channels-title" className="text-sm font-semibold text-[#10275c]">Sales channels</h3>
             <ChannelOverview product={product} items={items} changes={changes} blocked={blocked} publication={publication}
                 ebayReady={ebayReady} preparationEdits={preparationEdits} onChange={onChange} onPrepare={onPrepare} />
+            {creating && !blocked && onChange && selectedMarkets.length > 0 &&
+                <InitialOffers product={product} changes={changes} onChange={onChange} />}
             {!blocked && !creating &&
                 <label className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-gray-700">
                     Product or size
                     <select ref={picker} value={item.item_id} onChange={event => setSelection(event.target.value)}
                         className="min-w-0 max-w-full flex-auto rounded-md border border-gray-300 bg-white p-2 text-sm font-normal">
                         {items.map(row => <option key={row.item_id} value={row.item_id}>
-                            {row.sku}{row.size && " · " + row.size}
+                            {[row.sku, sizes.get(row.item_id) || row.size].filter(Boolean).join(" · ")}
                         </option>)}
                     </select>
                 </label>}
             {!creating && !blocked && onPrepare && item.preparation && <ChannelPreparation key={item.item_id}
                 item={item} edit={details.edit} suggestions={details.suggestions} update={prepare} selected={selectedMarkets}
                 productName={product.name ?? ""} google={selected.some(googleLabel)} />}
+            {!creating && !blocked && onChange && onPrepare &&
+                <MarketplaceOffers product={product} items={items} item={item}
+                    state={{ changes, edits: preparationEdits, onChange, onPrepare }} />}
             {!creating && selected.length > 0 && !item.item_id.startsWith("new:") &&
                 <details className="rounded-md border border-gray-200 bg-white px-3 py-2 text-xs leading-5 text-gray-700">
-                    <summary className="cursor-pointer font-semibold text-[#10275c]">Readiness · Last saved
-                        <span className="ml-2 font-normal">{needsReview
-                            ? `${needsReview} of ${selected.length} to review` : "Local checks passed"}</span>
-                    </summary>
+                    <summary className="cursor-pointer font-semibold text-[#10275c]">Readiness · Last saved</summary>
                     {selected.map(channel => {
                         const issues = item.readiness?.[channel] ?? item.issues;
                         return <div key={channel} className="mt-2">
