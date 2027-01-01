@@ -50,7 +50,7 @@ async function open(tracking = true, linked = false, override = {}) {
     fireEvent.click(await screen.findByRole("button", { name: "Edit Filters" }));
 }
 async function save() {
-    fireEvent.click(screen.getByRole("button", { name: "Save Product" }));
+    fireEvent.click(screen.getByText("Save Product", { selector: "button" }));
     const request = () => fetchMock.mock.calls.find(([, options]) => options?.method === "PUT");
     await waitFor(() => expect(request()).toBeDefined());
     return JSON.parse(request()[1].body as string);
@@ -66,23 +66,24 @@ function pick(sku: string) {
     const picker = screen.getByLabelText("Product or size") as HTMLSelectElement;
     const option = Array.from(picker.options).find(entry => entry.text.startsWith(sku));
     expect(option).toBeDefined();
-    change("Product or size", option!.value);
+    if (picker.value !== option!.value) fireEvent.change(picker, { target: { value: option!.value } });
+    return picker;
 }
 
 function toggle(sku: string, channel: string) {
-    pick(sku);
-    if ((screen.getByLabelText("Product or size") as HTMLSelectElement).options.length === 1) {
+    const picker = pick(sku);
+    if (picker.options.length === 1) {
         fireEvent.click(screen.getByLabelText(channel + " for all sizes"));
         if (screen.queryByText("Marketplace prices and stock")) showOffers();
     } else {
         showOffers();
-        fireEvent.click(screen.getByRole("button", { name: `Offer ${sku} on ${channel}` }));
+        fireEvent.click(screen.getByLabelText(`Offer ${sku} on ${channel}`, { selector: "button" }));
     }
 }
 
 function remove(sku: string) {
-    fireEvent.click(screen.getByRole("button", { name: "Delete " + sku }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByLabelText("Delete " + sku, { selector: "button" }));
+    fireEvent.click(within(screen.getByLabelText("Confirm deletion")).getByRole("button", { name: "Delete" }));
 }
 
 function changeDimensions(sku: string) {
@@ -101,10 +102,12 @@ it("browses Amazon categories for one size and keeps Google automatic", async ()
     pick("FILTER-A");
     fireEvent.click(screen.getByText(/Marketplace details and listing matches/));
     expect(screen.getByText(/Google automatically assigns a category/)).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: /Amazon UK category/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Kitchen extraction & filters" }));
-    fireEvent.click(screen.getByRole("button", { name: /Cooker hood filters/ }));
-    expect(screen.getByRole("button", { name: /Amazon UK category Cooker hood filters/ })).toBeVisible();
+    const details = within(screen.getByText("Marketplace details and listing matches").closest("details")!);
+    fireEvent.click(details.getByRole("button", { name: /Amazon UK category/ }));
+    const chooser = within(screen.getByRole("dialog", { name: "Choose an Amazon UK category" }));
+    fireEvent.click(chooser.getByRole("button", { name: "Kitchen extraction & filters" }));
+    fireEvent.click(chooser.getByRole("button", { name: /Cooker hood filters/ }));
+    expect(details.getByRole("button", { name: /Amazon UK category Cooker hood filters/ })).toBeVisible();
     const saved = await save();
     expect(saved.channel_changes).toEqual([
         { item_id: "first", channel: "google-shopping", selected: true },
@@ -369,7 +372,8 @@ it("applies a percentage to each selected size's current website price without c
     expect(screen.getByLabelText(amazonA)).toHaveValue("120.00");
     pick("FILTER-B");
     change("Increase on website price (%)", "10");
-    const apply = screen.getByRole("button", { name: "Apply increase" });
+    const bulk = within(screen.getByText("Bulk edits by marketplace").closest("details")!);
+    const apply = bulk.getByRole("button", { name: "Apply increase" });
     fireEvent.click(apply);
     fireEvent.click(apply);
     expect(screen.getByLabelText(amazonB)).toHaveValue("122.22");
@@ -379,11 +383,11 @@ it("applies a percentage to each selected size's current website price without c
     expect(screen.getByLabelText(ebayB)).toHaveValue("119.90");
     pick("FILTER-A");
     change("Amazon UK stock for FILTER-A", "2");
-    fireEvent.click(screen.getByRole("button", { name: "Use all available stock" }));
+    fireEvent.click(bulk.getByRole("button", { name: "Use all available stock" }));
     expect(screen.getByLabelText("Amazon UK stock for FILTER-A")).toHaveValue(7);
     pick("FILTER-B");
     expect(screen.getByLabelText("eBay UK stock for FILTER-B")).toHaveValue(4);
-    fireEvent.click(screen.getByRole("button", { name: "Use website prices" }));
+    fireEvent.click(bulk.getByRole("button", { name: "Use website prices" }));
     expect(screen.getByLabelText(amazonB)).toHaveValue("111.11");
     pick("FILTER-A");
     expect(screen.getByLabelText(amazonA)).toHaveValue("120.00");
