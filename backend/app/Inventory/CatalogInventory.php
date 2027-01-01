@@ -68,10 +68,10 @@ class CatalogInventory
     }
 
     /** Called after normalisation, before the editable projection is persisted. */
-    public function save(Product $product, array $fields, ?int $actor): Product
+    public function save(Product $product, array $fields, ?int $actor, bool $allowInitialOffers = false): Product
     {
         try {
-            return DB::transaction(function () use ($product, $fields, $actor) {
+            return DB::transaction(function () use ($product, $fields, $actor, $allowInitialOffers) {
                 if ($product->exists) {
                     $product = Product::lockForUpdate()->findOrFail($product->id);
                     if (isset($fields['inventory_version']) && (int) $fields['inventory_version'] !== (int) $product->inventory_version) {
@@ -84,15 +84,20 @@ class CatalogInventory
                 }
                 $changes = $fields['channel_changes'] ?? [];
                 $preparation = $fields['preparation_changes'] ?? [];
-                if (($changes || $preparation) && (! $product->inventory_version || ! isset($fields['inventory_version']))) {
-                    throw ValidationException::withMessages(['channel_changes' => 'Save and reopen a product with complete stock items before selecting channels.']);
+                $offers = [...$changes, ...$preparation];
+                if ($offers && $product->exists && ! isset($fields['inventory_version'])) {
+                    throw ValidationException::withMessages(['inventory_version' => 'Reopen the product to load its current inventory.']);
+                }
+                if ($offers && ! $product->inventory_version && (! $allowInitialOffers || array_column($offers, 'item_id'))) {
+                    throw ValidationException::withMessages(['channel_changes' => 'Choose a new size for each offer until inventory IDs are assigned.']);
                 }
                 $previouslyTracked = $product->track_stock;
                 $product->fill(Arr::except($fields, [...self::INPUTS, 'inventory_version', 'initial_channels', 'channel_changes', 'preparation_changes']));
                 if ($product->isDirty('product_code') && ! $this->codes->available($product->product_code, $product->id, true)) {
                     throw ValidationException::withMessages(['product_code' => 'This code belongs to another product or a reserved SKU. Choose a different code.']);
                 }
-                if ($product->exists && ! $previouslyTracked && ! $product->track_stock && ! $product->inventory_version && ! $product->price_on_request) {
+                if (! $offers && $product->exists && ! $previouslyTracked && ! $product->track_stock
+                    && ! $product->inventory_version && ! $product->price_on_request) {
                     // Products awaiting option review may still have their code edited.
                     // Never turn ambiguous rows into separately stocked items.
                     $options = static fn ($rows) => array_map(fn ($row) => Arr::only($row, ['attributes', 'option', 'value']), $rows ?: []);

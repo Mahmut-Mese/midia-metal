@@ -32,7 +32,7 @@ const product = {
 
 afterEach(cleanup);
 
-async function open(existing?: object) {
+async function open(existing?: object, beforeFirstSize?: () => void) {
   vi.clearAllMocks();
   fetchMock.mockReset().mockImplementation(async (url, request) => {
     if (url === '/v1/settings' || url === '/admin/product-category-list') return [];
@@ -58,6 +58,7 @@ async function open(existing?: object) {
   if (!existing) {
     change('Name', 'Filter');
     change('Product Code (SKU)', 'FILTER');
+    beforeFirstSize?.();
     fireEvent.click(screen.getByRole('button', { name: 'Add size' }));
     change('Length (cm)', '30');
     change('Width (cm)', '20');
@@ -87,13 +88,19 @@ it.each([['Save draft', 'draft'], ['Publish', 'publish']])('sends only the expli
   expect(button('Save draft')).toBeEnabled();
   expect(button('Publish')).toBeEnabled();
   fireEvent.click(amazon());
-  change('Amazon UK price in pounds', '19.95');
+  fireEvent.click(screen.getByText('Marketplace prices and stock'));
+  change('Amazon UK price in pounds for Row 1', '19.95');
+  fireEvent.click(screen.getByText('Marketplace details and listing matches'));
+  change('Brand', 'Filter Co');
   expect(notice()).toHaveTextContent('QA website');
   const body = await submit(label, 'POST');
   expect(body).toMatchObject({
     publication_action: action, active: true,
-    initial_channels: [{ channel: 'amazon-uk', price_override_pence: 1995 }],
+    channel_changes: [{ variant_index: 0, channel: 'amazon-uk', selected: true, price_override_pence: 1995 }],
+    preparation_changes: [{ variant_index: 0, brand: 'Filter Co' }],
   });
+  expect(body).not.toHaveProperty('initial_channels');
+  expect(JSON.stringify(body)).not.toContain('new:');
   expect(body).not.toHaveProperty('draft_token');
   if (action === 'publish') {
     expect(toast.success).toHaveBeenCalledWith('Published on the QA website', expect.objectContaining({
@@ -102,6 +109,24 @@ it.each([['Save draft', 'draft'], ['Publish', 'publish']])('sends only the expli
   } else {
     expect(toast.success).toHaveBeenCalledWith('Draft saved', expect.anything());
   }
+});
+
+it('preserves channel choices made before adding the first size in a new QA draft', async () => {
+  await open(undefined, () => {
+    fireEvent.click(amazon());
+    change('Amazon UK price in pounds', '18.50');
+    fireEvent.click(screen.getByLabelText('Google Shopping for all sizes'));
+  });
+  expect(amazon()).toBeChecked();
+  expect(screen.getByLabelText('Google Shopping for all sizes')).toBeChecked();
+  expect(screen.getByLabelText('Amazon UK price in pounds for Row 1')).toHaveValue('18.50');
+  const body = await submit('Save draft', 'POST');
+  expect(body.channel_changes).toHaveLength(2);
+  expect(body.channel_changes).toEqual(expect.arrayContaining([
+    { variant_index: 0, channel: 'amazon-uk', selected: true, price_override_pence: 1850 },
+    { variant_index: 0, channel: 'google-shopping', selected: true },
+  ]));
+  expect(body).not.toHaveProperty('initial_channels');
 });
 
 it('allows an inactive product to be drafted without letting Publish submit it', async () => {
@@ -176,6 +201,93 @@ it('restores unpublished edits and submits their token, price and preparation on
   const body = await submit('Publish', 'PUT');
   expect(body).toMatchObject({ ...fields, publication_action: 'publish', active: true, draft_token: token, inventory_version: 4 });
   expect(body).not.toHaveProperty('edit_draft');
+});
+
+it('allows channels on an unenrolled legacy size as soon as the admin corrects duplicates', async () => {
+  const row = { option: 'Size', value: 'Small', price: '£15.00', stock: null };
+  await open({
+    ...product, item_id: undefined, inventory_version: 0, channel_items: [], variant_mode: 'legacy',
+    inventory_review: 'Rows 1 and 2 have identical options.', track_stock: false,
+    variants: [row, row],
+  });
+  expect(amazon()).toBeDisabled();
+  fireEvent.click(button('Confirm one item and keep one row'));
+  expect(amazon()).toBeEnabled();
+  fireEvent.click(amazon());
+  fireEvent.click(screen.getByText('Marketplace details and listing matches'));
+  change('Brand', 'Custom Filters');
+  const body = await submit('Save draft', 'PUT');
+  expect(body.variants).toHaveLength(1);
+  expect(body.channel_changes).toEqual([
+    { variant_index: 0, channel: 'amazon-uk', selected: true, price_override_pence: null },
+  ]);
+  expect(body.preparation_changes).toEqual([{ variant_index: 0, brand: 'Custom Filters' }]);
+  expect(body).not.toHaveProperty('inventory_review');
+});
+
+it('restores channel choices and marketplace fields by draft row before the first inventory IDs are assigned', async () => {
+  const existing = {
+    ...product, item_id: undefined, inventory_version: 0, channel_items: [], variant_mode: 'combination',
+    inventory_review: 'Rows 1 and 2 have identical options.',
+    variants: [{ attributes: {}, price: '£15.00' }, { attributes: {}, price: '£15.00' }],
+  };
+  const draft = {
+    variant_options: ['Size', 'Surface'],
+    variants: ['Matt', 'Gloss'].map(Surface => ({ attributes: { Size: 'Small', Surface }, price: '£15.00', stock: 6 })),
+  };
+  const pickSecond = () => {
+    const picker = screen.getByLabelText('Product or size') as HTMLSelectElement;
+    expect(picker.options[1].text).toContain('Gloss');
+    change('Product or size', picker.options[1].value);
+  };
+  await open({ ...existing, edit_draft: { token, inventory_version: 0, fields: draft } });
+  expect(amazon()).toBeEnabled();
+  fireEvent.click(amazon());
+  pickSecond();
+  fireEvent.click(screen.getByText('Marketplace prices and stock'));
+  change('Amazon UK price in pounds for Row 2', '22.50');
+  change('Amazon UK stock for Row 2', '3');
+  fireEvent.click(screen.getByText('Marketplace details and listing matches'));
+  change('Brand', 'Custom Filters');
+  change('Manufacturer', 'Filter Works');
+  change('Amazon UK listing decision', 'new');
+  const body = await submit('Save draft', 'PUT');
+  expect(body).toMatchObject({
+    publication_action: 'draft', draft_token: token, inventory_version: 0,
+    channel_changes: [
+      { variant_index: 0, channel: 'amazon-uk', selected: true, price_override_pence: null },
+      { variant_index: 1, channel: 'amazon-uk', selected: true, price_override_pence: 2250 },
+    ],
+    preparation_changes: [{
+      variant_index: 1, brand: 'Custom Filters', manufacturer: 'Filter Works', amazon_match: 'new', amazon_allocated: 3,
+    }],
+  });
+  expect(body).not.toHaveProperty('initial_channels');
+  expect(body).not.toHaveProperty('inventory_review');
+  expect(JSON.stringify(body)).not.toContain('new:');
+  expect(toast.success).toHaveBeenCalledWith('Draft saved', expect.anything());
+  cleanup();
+
+  const fields = { ...body };
+  delete fields.publication_action;
+  delete fields.draft_token;
+  const nextToken = '825a7824-137c-45ef-917a-fe045f94ae5c';
+  await open({ ...existing, edit_draft: { token: nextToken, inventory_version: 0, fields } });
+  expect(amazon()).toBeChecked();
+  expect(screen.getByLabelText('Amazon UK price in pounds for Row 1')).toHaveValue('15.00');
+  expect(screen.getByLabelText('Brand')).not.toHaveValue('Custom Filters');
+  pickSecond();
+  expect(screen.getByLabelText('Amazon UK price in pounds for Row 2')).toHaveValue('22.50');
+  expect(screen.getByLabelText('Amazon UK stock for Row 2')).toHaveValue(3);
+  expect(screen.getByLabelText('Amazon UK listing decision')).toHaveValue('new');
+  expect(screen.getByLabelText('Brand')).toHaveValue('Custom Filters');
+  expect(screen.getByLabelText('Manufacturer')).toHaveValue('Filter Works');
+  const published = await submit('Publish', 'PUT');
+  expect(published).toMatchObject({
+    publication_action: 'publish', draft_token: nextToken, inventory_version: 0,
+    channel_changes: fields.channel_changes, preparation_changes: fields.preparation_changes,
+  });
+  expect(JSON.stringify(published)).not.toContain('new:');
 });
 
 it('reopens a private clone with independent prices and stock limits through publication', async () => {

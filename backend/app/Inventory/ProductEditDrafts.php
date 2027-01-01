@@ -3,9 +3,11 @@
 namespace App\Inventory;
 
 use App\Channels\AmazonSandbox;
+use App\Channels\ChannelDrafts;
 use App\Models\Product;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 /** Drafting changes to a visible product must never change inventory or the storefront. */
@@ -50,11 +52,16 @@ final class ProductEditDrafts
             }
 
             if ($action === 'draft') {
-                if (! $product->exists || ! $product->active) {
+                // An approved offer can still trigger stock sync while its product is hidden.
+                $published = $product->exists && ($product->active || $product->catalogItems()
+                    ->whereHas('channelDrafts', fn ($query) => $query->whereNotNull('approved_at'))->exists());
+                if (! $published) {
                     // Hidden products can receive real size IDs without appearing on the site.
                     $fields['active'] = false;
-                    $product = $this->inventory->save($product, $fields, $actor);
+                    $product = $this->inventory->save($product, $fields, $actor, allowInitialOffers: true);
                     $fields = [];
+                } else {
+                    $this->assertPrivateTargets($product, $fields);
                 }
                 DB::table('product_edit_drafts')->updateOrInsert(['product_id' => $product->id], [
                     'fields' => json_encode($fields, JSON_THROW_ON_ERROR),
@@ -65,13 +72,42 @@ final class ProductEditDrafts
                 return $product;
             }
 
-            $saved = $this->inventory->save($product, $fields, $actor);
+            // Publish and Make inactive both commit the editor's local settings.
+            // Only ProductController's explicit publish path may submit an offer.
+            $saved = $this->inventory->save($product, $fields, $actor, allowInitialOffers: in_array($action, ['publish', 'deactivate'], true));
             if ($token !== null) {
                 DB::table('product_edit_drafts')->where('product_id', $saved->id)->delete();
             }
 
             return $saved;
         }, 3);
+    }
+
+    /** Validate references without enrolling unpublished sizes or changing the live inventory. */
+    private function assertPrivateTargets(Product $product, array $fields): void
+    {
+        $changes = $fields['channel_changes'] ?? [];
+        ChannelDrafts::assertSelections($changes);
+        $offers = [...$changes, ...($fields['preparation_changes'] ?? [])];
+        $rows = $fields['variants'] ?? [$fields];
+        $ids = array_filter(array_column($rows, 'item_id'));
+        $targets = array_column($offers, 'item_id');
+        $indices = array_unique(array_column($offers, 'variant_index'));
+        if (! $ids && ! $targets && (! $indices || ! $product->inventory_version)) {
+            return;
+        }
+
+        $existing = $product->catalogItems()->get(['id', 'selection'])->keyBy('id');
+        if (array_diff($targets, $ids) || array_diff($ids, $existing->keys()->all())) {
+            throw ValidationException::withMessages(['item_id' => 'Choose an existing size of this product or add a new size.']);
+        }
+        foreach ($indices as $index) {
+            $row = $rows[$index];
+            $selection = $row['attributes'] ?? [$row['option'] => $row['value']];
+            if ($existing->contains(fn ($item) => $item->selection == $selection)) {
+                throw ValidationException::withMessages(['item_id' => 'This size already has an inventory item. Reopen the product to keep its SKU.']);
+            }
+        }
     }
 
     public function discard(Product $product, string $token): void

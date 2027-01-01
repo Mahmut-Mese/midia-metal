@@ -6,11 +6,13 @@ use App\Channels\AmazonSandbox;
 use App\Channels\ChannelApproval;
 use App\Channels\ChannelConnections;
 use App\Models\AdminUser;
+use App\Models\Product;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
@@ -19,6 +21,8 @@ final class AmazonSandboxSubmissionTest extends TestCase
     use RefreshDatabase;
 
     private const PRODUCTS = '/api/admin/products';
+
+    private const MATCHES = '/api/admin/product-listing-matches?';
 
     private const AMAZON = '/api/admin/sales-channels/amazon-uk';
 
@@ -181,6 +185,222 @@ final class AmazonSandboxSubmissionTest extends TestCase
         ]);
         $this->assertDatabaseHas('catalog_items', ['id' => $new['item_id'], 'on_hand' => 4, 'amazon_allocated' => 0]);
         $this->assertDatabaseHas('channel_item_profiles', ['item_id' => $new['item_id'], 'brand' => 'Example', 'amazon_match' => 'unreviewed']);
+        $this->assertDatabaseEmpty('product_edit_drafts');
+        Http::assertNothingSent();
+    }
+
+    private function unpublishedOffers(): array
+    {
+        $fields = $this->product();
+        $fields['variant_mode'] = 'combination';
+        $fields['variant_options'] = ['Size', 'Finish'];
+        foreach ($fields['variants'] as $index => &$row) {
+            $row['attributes'] = ['Size' => $row['value'], 'Finish' => $index === 0 ? 'Red' : 'Blue'];
+            unset($row['option'], $row['value']);
+        }
+        unset($row);
+        $fields['channel_changes'] = [
+            ['variant_index' => 1, 'channel' => 'amazon-uk', 'selected' => true, 'price_override_pence' => 2199],
+            ['variant_index' => 0, 'channel' => 'google-shopping', 'selected' => true],
+        ];
+        $fields['preparation_changes'] = [[
+            'variant_index' => 1, 'brand' => 'Example', 'manufacturer' => 'Example Works', 'gtin' => '036000291452',
+            'amazon_category' => '1350624031', 'amazon_match' => 'new', 'amazon_allocated' => 3,
+        ]];
+
+        return $fields;
+    }
+
+    public function test_draft_matches_use_the_future_sku_and_barcode_without_enrolling_or_contacting_a_marketplace(): void
+    {
+        Http::fake();
+        $this->actingAs(AdminUser::factory()->create(['job_role' => AdminUser::ADMIN]), 'sanctum');
+        $gtin = '036000291452';
+        DB::table('channel_candidate_offers')->insert([
+            ['channel' => 'amazon-uk', 'listing_id' => 'A1', 'title' => 'Filter', 'sku' => 'BF-RED-495-MM', 'gtin' => $gtin],
+            ['channel' => 'ebay-uk', 'listing_id' => 'E2', 'title' => 'Another filter', 'sku' => 'OTHER', 'gtin' => $gtin],
+            ['channel' => 'amazon-uk', 'listing_id' => 'A3', 'title' => 'Single size', 'sku' => 'BF', 'gtin' => null],
+        ]);
+        $product = $this->unpublishedOffers();
+        $query = ['code' => 'bf', 'selection' => json_encode($product['variants'][0]['attributes']), 'multiple' => 1];
+        $response = $this->getJson(self::MATCHES.http_build_query($query + ['gtin' => $gtin]))
+            ->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+            ->assertJsonCount(1, 'matches.amazon-uk')->assertJsonPath('matches.amazon-uk.0.listing_id', 'A1')
+            ->assertJsonPath('matches.ebay-uk.0.listing_id', 'E2')->assertJsonPath('matches.ebay-uk.0.sku_mismatch', true)
+            ->assertJsonPath('matches.ebay-uk.0.conflict', true)->assertDontSee($gtin);
+        $this->getJson(self::MATCHES.http_build_query($query + ['gtin' => '0360']))->assertOk()
+            ->assertJsonMissingPath('matches.amazon-uk.0.conflict')->assertJsonCount(0, 'matches.ebay-uk');
+        $this->getJson(self::MATCHES.http_build_query(['multiple' => 0] + $query))->assertOk()
+            ->assertJsonPath('sku', 'BF')->assertJsonPath('matches.amazon-uk.0.listing_id', 'A3');
+        $this->assertDatabaseEmpty('products');
+        $this->assertDatabaseEmpty('catalog_items');
+        $this->assertDatabaseEmpty('inventory_skus');
+        $this->assertDatabaseEmpty('product_edit_drafts');
+        $this->assertDatabaseEmpty('channel_listings');
+
+        unset($product['channel_changes'], $product['preparation_changes']);
+        $this->postJson(self::PRODUCTS, ['publication_action' => 'draft'] + $product)
+            ->assertCreated()->assertJsonPath('variants.0.sku', $response->json('sku'));
+        Http::assertNothingSent();
+    }
+
+    public function test_draft_lookup_accepts_only_complete_options_and_is_unavailable_outside_qa(): void
+    {
+        Http::fake();
+        $query = ['code' => 'BF', 'selection' => '{}', 'multiple' => 0];
+        foreach ([['code' => '??'], ['multiple' => 1], ['selection' => '[]'], ['selection' => '{'],
+            ['selection' => '{"Size":" "}'], ['selection' => '{"Size":["a"]}']] as $invalid) {
+            $this->getJson(self::MATCHES.http_build_query($invalid + $query))->assertUnprocessable();
+        }
+        $this->actingAs(AdminUser::factory()->create(['job_role' => null]), 'sanctum');
+        $this->getJson(self::MATCHES.http_build_query($query))->assertForbidden();
+        $this->actingAs(AdminUser::factory()->create(), 'sanctum');
+        $this->app['env'] = 'testing';
+        $this->getJson(self::MATCHES.http_build_query($query))->assertNotFound();
+        Http::assertNothingSent();
+    }
+
+    public function test_corrected_draft_without_skus_can_prepare_offers_and_only_publish_submits_them(): void
+    {
+        Http::fake([self::TOKEN => Http::response(['access_token' => 'private-token']), self::LISTINGS.'*' => Http::response(self::ACK)]);
+        $product = Product::factory()->combination([], [
+            ['attributes' => [], 'price' => '£16.00'], ['attributes' => [], 'price' => '£16.00'],
+        ])->create(['product_code' => 'BF']);
+        $url = self::PRODUCTS.'/'.$product->id;
+        $this->getJson($url)->assertOk()->assertJsonPath('publication_enabled', true)
+            ->assertJsonPath('inventory_version', 0)->assertJsonStructure(['inventory_review']);
+        $change = ['publication_action' => 'draft', 'inventory_version' => 0] + $this->unpublishedOffers();
+        // Start with a corrected, untracked private draft, as in the existing editor.
+        $firstDraft = $this->putJson($url, [
+            'track_stock' => false, 'variants' => [['stock' => null] + $change['variants'][0]],
+            'channel_changes' => [['variant_index' => 0, 'channel' => 'ebay-uk', 'selected' => true]],
+            'preparation_changes' => [['variant_index' => 0, 'ebay_category' => '123456', 'ebay_match' => 'new']],
+        ] + $change)->assertOk()->assertJsonPath('edit_draft.fields.channel_changes.0.channel', 'ebay-uk')
+            ->assertJsonPath('edit_draft.fields.preparation_changes.0.ebay_category', '123456')->json('edit_draft');
+        $change['draft_token'] = $firstDraft['token'];
+        $this->putJson($url, $change)->assertOk()->assertJsonPath('inventory_version', 0)
+            ->assertJsonMissingPath('publication')->assertJsonCount(0, 'channel_items');
+        $draft = $this->getJson($url)->assertOk()->json('edit_draft');
+        $this->assertEquals($change['channel_changes'], $draft['fields']['channel_changes']);
+        $this->assertEquals($change['preparation_changes'], $draft['fields']['preparation_changes']);
+        $this->getJson('/api/v1/products/'.$product->id)->assertOk()->assertJsonPath('name', $product->name)
+            ->assertJsonPath('variants.0.attributes', [])->assertJsonMissingPath('edit_draft');
+        $this->assertDatabaseEmpty('catalog_items');
+        $this->assertDatabaseEmpty('channel_listings');
+        $this->assertDatabaseEmpty('channel_item_profiles');
+        Http::assertNothingSent();
+
+        $published = $this->putJson($url, ['publication_action' => 'publish', 'draft_token' => $draft['token']] + $draft['fields'])
+            ->assertOk()->assertJsonPath('publication.website', true)->assertJsonCount(1, 'publication.amazon')
+            ->assertJsonPath('publication.amazon.0.status', 'accepted')->assertJsonMissingPath('inventory_review')->json();
+        [$first, $second] = $published['variants'];
+        $this->assertSame($second['sku'], $published['publication']['amazon'][0]['sku']);
+        $this->assertDatabaseCount('channel_listings', 2);
+        $this->assertDatabaseHas('channel_listings', ['item_id' => $first['item_id'], 'channel' => 'google-shopping']);
+        $this->assertDatabaseHas('channel_listings', [
+            'item_id' => $second['item_id'], 'channel' => 'amazon-uk', 'price_override_pence' => 2199, 'planned_units' => 3,
+        ]);
+        $this->assertDatabaseHas('channel_item_profiles', [
+            'item_id' => $second['item_id'], 'brand' => 'Example', 'amazon_category' => '1350624031', 'amazon_match' => 'new',
+        ]);
+        $this->assertDatabaseEmpty('product_edit_drafts');
+        Http::assertSentCount(2);
+        Http::assertSent(fn ($request) => $request->method() === 'PUT'
+            && $request->url() === self::LISTINGS.rawurlencode($second['sku']).'?marketplaceIds=A1F83G8C2ARO7P'
+            && $request['attributes']['purchasable_offer'][0]['our_price'][0]['schedule'][0]['value_with_tax'] === 21.99);
+    }
+
+    public function test_first_hidden_draft_keeps_per_variant_settings_without_activating_listings(): void
+    {
+        Http::fake();
+        $saved = $this->postJson(self::PRODUCTS, ['publication_action' => 'draft'] + $this->unpublishedOffers())
+            ->assertCreated()->assertJsonPath('active', false)->assertJsonMissingPath('publication')->json();
+        $reopened = $this->getJson(self::PRODUCTS.'/'.$saved['id'])->assertOk()->json();
+        $items = collect($reopened['channel_items'])->keyBy('item_id');
+        [$first, $second] = $reopened['variants'];
+        $this->assertSame(['google-shopping'], array_column($items[$first['item_id']]['drafts'], 'channel'));
+        $this->assertSame(['amazon-uk' => 2199], array_column($items[$second['item_id']]['drafts'], 'price_override_pence', 'channel'));
+        $this->assertSame('Example', $items[$second['item_id']]['preparation']['brand']);
+        $this->assertSame(3, $items[$second['item_id']]['stock_limits']['amazon']);
+        $this->assertFalse(DB::table('channel_listings')->whereNotNull('approved_at')->exists());
+        $this->assertDatabaseMissing('channel_events', ['action' => 'sandbox_accepted']);
+        Http::assertNothingSent();
+    }
+
+    public function test_deactivating_an_untracked_product_preserves_its_first_offers_without_submitting_them(): void
+    {
+        Http::fake();
+        $product = Product::factory()->create(['product_code' => 'BF']);
+        $saved = $this->putJson(self::PRODUCTS.'/'.$product->id, [
+            'publication_action' => 'deactivate', 'active' => false, 'inventory_version' => 0, 'track_stock' => false,
+            'preparation_changes' => [[
+                'variant_index' => 1, 'brand' => 'Example', 'amazon_match' => 'unreviewed', 'amazon_allocated' => null,
+            ]],
+        ] + $this->unpublishedOffers())->assertOk()->assertJsonPath('active', false)->assertJsonMissingPath('publication')->json();
+        $id = $saved['variants'][1]['item_id'];
+        $this->assertDatabaseHas('catalog_items', ['id' => $id, 'on_hand' => null]);
+        $this->assertDatabaseHas('channel_listings', [
+            'item_id' => $id, 'channel' => 'amazon-uk', 'price_override_pence' => 2199, 'approved_at' => null,
+        ]);
+        $this->assertDatabaseHas('channel_item_profiles', ['item_id' => $id, 'brand' => 'Example', 'amazon_match' => 'unreviewed']);
+        $this->assertDatabaseEmpty('stock_sync_events');
+        Http::assertNothingSent();
+    }
+
+    public function test_hidden_product_with_a_previously_approved_listing_keeps_its_stock_until_publish(): void
+    {
+        Http::fake();
+        $saved = $this->postJson(self::PRODUCTS, ['publication_action' => 'draft'] + $this->unpublishedOffers())
+            ->assertCreated()->assertJsonPath('active', false)->json();
+        $id = $saved['variants'][1]['item_id'];
+        DB::table('channel_listings')->where('item_id', $id)->update([
+            'approved_at' => now(), 'approved_account' => ChannelApproval::account('amazon-uk'),
+            'remote_listing_id' => 'A1', 'shared_stock' => true, 'sync_state' => 'synced',
+        ]);
+        $saved['variants'][1]['stock'] = 2;
+        $this->putJson(self::PRODUCTS.'/'.$saved['id'], [
+            'name' => 'Draft name', 'publication_action' => 'draft', 'draft_token' => $saved['edit_draft']['token'],
+        ] + $saved)->assertOk()->assertJsonPath('inventory_version', $saved['inventory_version'])
+            ->assertJsonPath('edit_draft.fields.variants.1.stock', 2)->assertJsonPath('variants.1.stock', 5);
+        $this->assertDatabaseHas('products', ['id' => $saved['id'], 'active' => false, 'name' => $saved['name']]);
+        $this->assertDatabaseHas('catalog_items', ['id' => $id, 'on_hand' => 5]);
+        $this->assertDatabaseEmpty('stock_sync_events');
+        Http::assertNothingSent();
+    }
+
+    public function test_invalid_offer_targets_or_stale_versions_cannot_be_saved_in_a_private_draft(): void
+    {
+        Http::fake();
+        $product = Product::factory()->create(['product_code' => 'BF']);
+        $url = self::PRODUCTS.'/'.$product->id;
+        $fields = ['publication_action' => 'draft', 'inventory_version' => 0] + $this->unpublishedOffers();
+        $offer = $fields['channel_changes'][0];
+        $new = ['product_code' => 'NEW'] + $this->unpublishedOffers();
+        $this->postJson(self::PRODUCTS, $new)->assertUnprocessable();
+        array_unshift($new['variants'], []);
+        $this->postJson(self::PRODUCTS, ['publication_action' => 'draft'] + $new)->assertUnprocessable();
+        $this->putJson($url, ['inventory_version' => 1] + $fields)->assertConflict();
+        $this->putJson($url, ['inventory_version' => null] + $fields)->assertUnprocessable();
+        $this->putJson($url, ['channel_changes' => [$offer, $offer]] + $fields)->assertUnprocessable();
+        $this->putJson($url, ['channel_changes' => [['channel' => 'google-shopping'] + $offer]] + $fields)->assertUnprocessable();
+        foreach (['channel_changes', 'preparation_changes'] as $key) {
+            $invalid = $fields;
+            $invalid[$key][0]['variant_index'] = 2;
+            $this->putJson($url, $invalid)->assertUnprocessable();
+            unset($invalid[$key][0]['variant_index']);
+            $invalid[$key][0]['item_id'] = (string) Str::uuid();
+            $this->putJson($url, $invalid)->assertUnprocessable();
+        }
+        $this->assertDatabaseEmpty('product_edit_drafts');
+        $this->assertDatabaseEmpty('catalog_items');
+        $this->assertDatabaseEmpty('channel_listings');
+
+        $enrolled = $this->postJson(self::PRODUCTS, ['product_code' => 'OTHER'] + $this->product())->assertCreated()->json();
+        $enrolled['publication_action'] = 'draft';
+        $enrolled['channel_changes'] = [$offer];
+        $this->putJson(self::PRODUCTS.'/'.$enrolled['id'], $enrolled)->assertUnprocessable();
+        unset($enrolled['variants'][1]['item_id'], $enrolled['variants'][1]['sku']);
+        $this->putJson(self::PRODUCTS.'/'.$enrolled['id'], $enrolled)->assertUnprocessable();
         $this->assertDatabaseEmpty('product_edit_drafts');
         Http::assertNothingSent();
     }

@@ -90,9 +90,7 @@ class ProductController extends Controller
             $validated['variant_mode'],
             $validated['variant_options'] ?? null,
         );
-        if (! empty($validated['initial_channels']) && count($validated['variants'] ?? []) !== count($request->input('variants'))) {
-            throw ValidationException::withMessages(['variants' => 'Complete each option or remove empty rows before creating channel drafts.']);
-        }
+        $this->assertChannelTargets($request, $validated);
         $validated = $this->syncProductFieldsFromVariants($validated);
         $this->assertValidCombinationSetup(
             $validated['variant_mode'],
@@ -177,23 +175,7 @@ class ProductController extends Controller
             $validated['variant_mode'],
             $validated['variant_options'] ?? null,
         );
-        // Never allow normalization to shift a channel edit onto another size,
-        // even in a private draft that won't reach inventory until publication.
-        $indices = array_column([...($validated['channel_changes'] ?? []), ...($validated['preparation_changes'] ?? [])], 'variant_index');
-        if ($indices) {
-            $rows = $request->input('variants') ?? [];
-            if (! array_is_list($rows) || count($rows) !== count($validated['variants'] ?? [])) {
-                throw ValidationException::withMessages(['variants' => 'Complete each option or remove empty rows before choosing sales channels.']);
-            }
-            if (! $product->inventory_version || ! isset($validated['inventory_version']) || ($validated['price_on_request'] ?? $product->price_on_request)) {
-                throw ValidationException::withMessages(['variants' => 'Reopen a fixed-price product with inventory before choosing sales channels.']);
-            }
-            foreach ($indices as $index) {
-                if (! isset($rows[$index]) || isset($rows[$index]['item_id'])) {
-                    throw ValidationException::withMessages(['variants' => 'Only new sizes can use a row number for sales channels. Reopen this product.']);
-                }
-            }
-        }
+        $this->assertChannelTargets($request, $validated, $product);
         $validated = $this->syncProductFieldsFromVariants($validated, $product);
         $this->assertValidCombinationSetup(
             $validated['variant_mode'],
@@ -251,6 +233,35 @@ class ProductController extends Controller
         }
 
         return $validated;
+    }
+
+    private function assertChannelTargets(SaveProductRequest $request, array $fields, ?Product $product = null): void
+    {
+        $changes = $fields['channel_changes'] ?? [];
+        $offers = [...$changes, ...($fields['preparation_changes'] ?? [])];
+        if (! empty($fields['initial_channels']) && $changes) {
+            throw ValidationException::withMessages(['initial_channels' => 'Choose channels either for all sizes or individually.']);
+        }
+
+        // Never allow normalization to shift a channel edit onto another size,
+        // even in a private draft that won't reach inventory until publication.
+        $indices = array_column($offers, 'variant_index');
+        if (! $indices && empty($fields['initial_channels'])) {
+            return;
+        }
+        $rows = $request->input('variants') ?? [];
+        if (! array_is_list($rows) || count($rows) !== count($fields['variants'] ?? [])
+            || ($fields['variant_mode'] === 'combination' && empty($fields['variant_options']))) {
+            throw ValidationException::withMessages(['variants' => 'Complete each option or remove empty rows before choosing sales channels.']);
+        }
+        if (($product && ! isset($fields['inventory_version'])) || ($fields['price_on_request'] ?? $product?->price_on_request)) {
+            throw ValidationException::withMessages(['variants' => 'Choose sales channels for a fixed-price product with up-to-date inventory.']);
+        }
+        foreach ($indices as $index) {
+            if (! isset($rows[$index]) || isset($rows[$index]['item_id'])) {
+                throw ValidationException::withMessages(['variants' => 'Only new sizes can use a row number for sales channels. Reopen this product.']);
+            }
+        }
     }
 
     private function normalizeVariants(

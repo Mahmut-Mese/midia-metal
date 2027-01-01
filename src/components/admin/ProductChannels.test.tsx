@@ -1,9 +1,10 @@
+import * as api from "@/lib/api";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import ProductChannels, { channelChanges, createdDraftSummary, initialChannels, ProductDraftSummary, type Changes } from "./ProductChannels";
 import { inheritOffers, offerChangesForSave, withPendingOffers } from "@/lib/variantOffers";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const item = {
     item_id: "first", sku: "BF-495X495X47", size: "495 × 495 × 47 mm", website_price_pence: 1700, issues: [],
@@ -207,10 +208,34 @@ it("explains how new and inactive products can be prepared for publication", () 
     const changes = { "amazon-uk": { channel: "amazon-uk" as const, selected: true, price: "" } };
     const { rerender } = render(<ProductChannels publication product={{ active: true }} changes={changes} />);
     const notice = screen.getByRole("status");
-    expect(notice).toHaveTextContent("Save a draft and reopen it");
+    expect(notice).toHaveTextContent("Add a size to configure its marketplace details");
     rerender(<ProductChannels publication product={{ active: false }} changes={changes} />);
     expect(notice).toHaveTextContent("Turn on Active");
     expect(notice).not.toHaveTextContent("Publish shows");
+});
+
+it("reviews local listing matches for a prospective SKU before saving or publishing", async () => {
+    const read = vi.spyOn(api, "apiFetch").mockResolvedValue({
+        matches: { "amazon-uk": [{ listing_id: "A123", sku: "BF-S", title: "Small filter" }] },
+    });
+    const row = { client_key: "new:1", attributes: { Size: "S" }, price: "8" };
+    const product = withPendingOffers({
+        id: 88, product_code: "BF", inventory_version: 0,
+        variants: [row, { ...row, client_key: "new:2", attributes: { Size: "L" } }],
+    }, true);
+    const changes: Changes = {
+        "new:1amazon-uk": { item_id: "new:1", channel: "amazon-uk", selected: true, price: "" },
+    };
+    const onPrepare = vi.fn();
+    render(<ProductChannels publication product={product} changes={changes} onPrepare={onPrepare} />);
+    expect(read).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Marketplace details and listing matches"));
+    expect(await screen.findByRole("option", { name: /Link A123/ })).toBeEnabled();
+    expect(read.mock.calls[0][0]).toBe("/admin/product-listing-matches?code=BF&selection=%7B%22Size%22%3A%22S%22%7D&multiple=1");
+    expect(screen.getByRole("option", { name: "Prepare a new listing" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Amazon UK listing decision"), { target: { value: "link:A123" } });
+    expect(onPrepare).toHaveBeenCalledWith({ "new:1": { amazon_match: "link", amazon_listing_id: "A123" } });
+    expect(read).toHaveBeenCalledTimes(1);
 });
 
 it("uses suggested categories until an admin explicitly clears them", () => {

@@ -47,25 +47,38 @@ class ChannelDrafts
         }
     }
 
+    /** Check draft settings both before and after new rows receive inventory IDs. */
+    public static function assertSelections(array $changes): void
+    {
+        $seen = [];
+        foreach ($changes as $change) {
+            $item = $change['item_id'] ?? $change['variant_index'];
+            $channel = $change['channel'];
+            if (isset($seen[$item][$channel])) {
+                throw ValidationException::withMessages(['channel_changes' => 'Select each destination once for each size.']);
+            }
+            $seen[$item][$channel] = true;
+            if (isset($change['price_override_pence']) && (! in_array($channel, self::MARKETPLACES, true) || ! $change['selected'])) {
+                throw ValidationException::withMessages(['channel_changes' => 'Only selected Amazon or eBay drafts can have a separate price.']);
+            }
+        }
+    }
+
     /** Called with the parent and inventory locked, after reconciling item identities. */
     public function save(Product $product, array $changes, ?int $actor): void
     {
         if (! $changes) {
             return;
         }
+        self::assertSelections($changes);
         $items = $product->catalogItems()->pluck('id')->flip();
-        $seen = [];
         foreach ($changes as $change) {
             $item = $change['item_id'];
             $channel = $change['channel'];
-            if (! isset($items[$item]) || isset($seen[$item][$channel])) {
+            if (! isset($items[$item])) {
                 throw ValidationException::withMessages(['channel_changes' => 'Select each destination once for an existing size of this product.']);
             }
-            $seen[$item][$channel] = true;
             $price = $change['price_override_pence'] ?? null;
-            if ($price !== null && (! in_array($channel, self::MARKETPLACES, true) || ! $change['selected'])) {
-                throw ValidationException::withMessages(['channel_changes' => 'Only selected Amazon or eBay drafts can have a separate price.']);
-            }
             $key = ['item_id' => $item, 'channel' => $channel];
             $query = DB::table('channel_listings')->where($key);
             $old = $query->lockForUpdate()->first();

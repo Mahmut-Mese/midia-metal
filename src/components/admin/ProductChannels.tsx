@@ -70,13 +70,13 @@ export function createdDraftSummary(product: ChannelProduct) {
 type Props = {
     product: ChannelProduct; focusItem?: string; changes: Changes; onChange?: (changes: Changes) => void;
     preparationEdits?: PreparationEdits; onPrepare?: (edits: PreparationEdits) => void;
-    publication?: boolean; ebayReady?: boolean; publishToAssign?: boolean; editingDraft?: boolean;
+    publication?: boolean; ebayReady?: boolean; editingDraft?: boolean;
 };
 
 // Show the next action from the current form. The server checks every requirement again on Publish.
 function nextAction(product: ChannelProduct, item: ChannelItem | undefined, edit: Edit, channel: Destination) {
     const market = channel === "amazon-uk" ? "amazon" : channel === "ebay-uk" ? "ebay" : null;
-    if (!item) return "Save a draft and reopen it to review each size.";
+    if (!item) return "Add a size to configure its marketplace details.";
     const value = (key: keyof Edit) => inputValue(item, edit, key).trim();
     const decision = market && value(`${market}_match`);
     if (decision === "external") return "This listing is managed outside Midia.";
@@ -106,7 +106,7 @@ function nextAction(product: ChannelProduct, item: ChannelItem | undefined, edit
 
 function ChannelOverview({ product, changes, onChange, preparationEdits = {}, onPrepare, publication, ebayReady, items, blocked }:
     Props & { items: ChannelItem[]; blocked: string }) {
-    const creating = !product.id;
+    const creating = !product.id && !items.length;
     const total = creating || blocked ? Math.max(product.variants?.length ?? 0, 1) : items.length;
     const unsaved = !creating && !blocked && (product.variants?.length ?? 0) > items.length;
     const sizes: (ChannelItem | undefined)[] = blocked ? [] : creating ? [undefined] : items;
@@ -183,9 +183,9 @@ function ChannelOverview({ product, changes, onChange, preparationEdits = {}, on
     </div>;
 }
 
-export default function ProductChannels({ product, focusItem, changes, onChange, preparationEdits = {}, onPrepare, publication = false, ebayReady, publishToAssign, editingDraft }: Props) {
-    const creating = !product.id;
-    const items = creating ? [] : channelItems(product);
+export default function ProductChannels({ product, focusItem, changes, onChange, preparationEdits = {}, onPrepare, publication = false, ebayReady, editingDraft }: Props) {
+    const items = channelItems(product);
+    const creating = !product.id && !items.length;
     // The saved channel item keeps its identity as the admin edits dimensions or renames options.
     const sizes = new Map(product.variants?.map(row => [
         row.item_id || row.client_key, Object.values(row.attributes ?? {}).join(" · ") || row.value,
@@ -204,14 +204,11 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
         return () => cancelAnimationFrame(frame);
     }, [focusItem]);
 
-    const pending = publishToAssign
-        ? "Publish this product to assign SKUs and enable sales channels."
-        : publication ? "Save a draft to assign SKUs and enable sales channels."
-            : "Save this product to assign SKUs and enable sales channels.";
     const blocked = product.price_on_request
         ? publication ? "Set a fixed price to choose channels." : "Set a fixed price to choose channels. Enquiry products stay on the website."
         : !creating && product.inventory_review ? "Review the options in Sizes & variants before choosing channels."
-        : !creating && (product.inventory_version === 0 || !item) ? pending : "";
+        : !creating && !publication && (product.inventory_version === 0 || !item) ? "Save this product to assign SKUs and enable sales channels."
+        : !creating && !item ? "Add a size to configure sales channels." : "";
     const edit = preparationEdits[item?.item_id] ?? {};
     const prepare = (patch: Edit) => onPrepare?.({ ...preparationEdits, [item.item_id]: { ...edit, ...patch } });
     const selected = blocked ? [] : selectedChannels(changes, item);
@@ -238,6 +235,7 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
                 </label>}
             {!creating && !blocked && onPrepare && item.preparation && <ChannelPreparation key={item.item_id}
                 item={item} edit={details.edit} suggestions={details.suggestions} update={prepare} selected={selectedMarkets}
+                pendingProduct={publication && item.item_id.startsWith("new:") ? product : undefined}
                 productName={product.name ?? ""} google={selected.some(googleLabel)} />}
             {!creating && !blocked && onChange && onPrepare &&
                 <MarketplaceOffers product={product} items={items} item={item}

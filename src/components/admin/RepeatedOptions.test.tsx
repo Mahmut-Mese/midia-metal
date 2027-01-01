@@ -71,32 +71,45 @@ async function openDraft(colors: string[]) {
     return within(screen.getByRole("dialog", { name: "Edit Product" }));
 }
 
-it("shows only the pending SKU step on a corrected draft of a published product with duplicate rows", async () => {
+it("allows marketplace setup on corrected draft rows while the published product still has duplicates", async () => {
     const editor = await openDraft(["red"]);
     expect(screen.getByText("Unpublished changes")).toBeInTheDocument();
     expect(screen.queryByText("Review options")).toBeNull();
     expect(screen.queryByTitle(publishedReview)).toBeNull();
-    expect(editor.getByText("SKU assigned on publish")).toBeVisible();
     expect(editor.queryByText(/identical options|Review the options and save each sellable size/)).toBeNull();
-    expect(editor.getByText(publishNotice)).toBeVisible();
-    expect(editor.getByRole("checkbox", { name: "Amazon UK for all sizes" })).toBeDisabled();
+    expect(editor.queryByText(publishNotice)).toBeNull();
+    const amazon = () => editor.getByRole("checkbox", { name: "Amazon UK for all sizes" });
+    expect(amazon()).toBeEnabled();
+    fireEvent.click(amazon());
+    expect(amazon()).toBeChecked();
+    fireEvent.click(editor.getByText("Marketplace details and listing matches"));
+    expect(editor.getByLabelText("Amazon UK listing decision")).toBeEnabled();
+    expect(editor.getByLabelText("Brand")).toBeEnabled();
+    // A stock count is needed to sell, but should not prevent preparing a listing.
+    fireEvent.click(editor.getByRole("checkbox", { name: "Track Stock" }));
+    expect(editor.getByText(/Enter a stock count for every size/)).toBeVisible();
+    expect(amazon()).toBeEnabled();
+    expect(amazon()).toBeChecked();
 });
 
 it("reviews the current draft row numbers again after deletion, undo and dimension edits", async () => {
     const editor = await openDraft(["red", "blue", "blue"]);
     const duplicate = /Rows 2 and 3 have identical options/;
+    const amazon = () => editor.getByRole("checkbox", { name: "Amazon UK for all sizes" });
     expect(screen.queryByTitle(publishedReview)).toBeNull();
     expect(editor.queryByText(publishedReview)).toBeNull();
     expect(editor.getByText(duplicate)).toBeVisible();
+    expect(amazon()).toBeDisabled();
     expect(editor.queryByText(publishNotice)).toBeNull();
     fireEvent.click(editor.getByRole("button", { name: "Delete Row 3" }));
     fireEvent.click(editor.getByRole("button", { name: "Delete" }));
     expect(editor.queryByText(duplicate)).toBeNull();
-    expect(editor.getByText(publishNotice)).toBeVisible();
+    expect(amazon()).toBeEnabled();
     fireEvent.click(editor.getByRole("button", { name: "Undo" }));
     expect(editor.getByText(duplicate)).toBeVisible();
+    expect(amazon()).toBeDisabled();
     fireEvent.change(editor.getAllByLabelText("Length (cm)")[2], { target: { value: "5" } });
     expect(editor.queryByText(/identical options/)).toBeNull();
-    expect(editor.getByText(publishNotice)).toBeVisible();
+    expect(amazon()).toBeEnabled();
     expect(vi.mocked(apiFetch).mock.calls.some(([, request]) => request?.method === "PUT")).toBe(false);
 });

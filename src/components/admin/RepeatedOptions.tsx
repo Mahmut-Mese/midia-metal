@@ -8,7 +8,7 @@ type ReviewProduct = {
 
 // The API review is for the published rows. An active product can have a
 // completely different private draft while still awaiting inventory IDs.
-export function currentInventoryReview(product: ReviewProduct | null): string {
+export function currentInventoryReview(product: ReviewProduct | null, includeStock = true): string {
     if (!product || product.price_on_request || (product.inventory_version !== 0 && !product.inventory_review)) return "";
     const rows = product.variants ?? [];
     const combined = product.variant_mode === "combination";
@@ -28,7 +28,7 @@ export function currentInventoryReview(product: ReviewProduct | null): string {
         seen.set(key, i + 1);
     }
     if (combined && !options.length) return "Add a size or define options for this combination.";
-    if (product.track_stock && rows.some(row => row.stock == null || row.stock === "" || !Number.isInteger(Number(row.stock)) || Number(row.stock) < 0))
+    if (includeStock && product.track_stock && rows.some(row => row.stock == null || row.stock === "" || !Number.isInteger(Number(row.stock)) || Number(row.stock) < 0))
         return "Enter a stock count for every size. Use 0 for sold out.";
     return "";
 }

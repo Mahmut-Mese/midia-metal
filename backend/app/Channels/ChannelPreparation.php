@@ -90,6 +90,16 @@ class ChannelPreparation
         return $profiles;
     }
 
+    /** Look up imported offers before the draft row has an inventory ID. Saving rechecks the match. */
+    public function previewMatches(string $sku, ?string $gtin): array
+    {
+        if ($gtin !== null && ! self::validGtin($gtin)) {
+            $gtin = null;
+        }
+
+        return $this->candidates([$sku], [$gtin])($sku, $gtin);
+    }
+
     /** Batched exact matches only. A SKU and a GTIN can point to the same offer. */
     private function candidates(array $skus, array $gtins, bool $lock = false): \Closure
     {

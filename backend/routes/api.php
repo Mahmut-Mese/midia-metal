@@ -154,6 +154,7 @@ Route::prefix('admin')->middleware(SecureAdminTransport::class)->group(function 
         Route::post('/sales-channels/{view}/listing', [Admin\SalesChannelController::class, 'listing'])
             ->middleware('throttle:12,1,channel-listing:');
         Route::get('/product-code-recommendation', [Admin\ProductController::class, 'recommendCode']);
+        Route::get('/product-listing-matches', Admin\ProductListingMatchesController::class);
         Route::post('/products/{product}/duplicate', [Admin\ProductController::class, 'duplicate']);
         Route::delete('/products/{product}/edit-draft', [Admin\ProductController::class, 'discardDraft']);
         Route::apiResource('/products', Admin\ProductController::class);

@@ -86,8 +86,9 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
 
     const [isEditing, setIsEditing] = useState(false);
     const [currentProduct, setCurrentProduct] = useState<any>(null);
-    const editorProduct = withPendingOffers(currentProduct);
+    const editorProduct = withPendingOffers(currentProduct, publication);
     const review = currentInventoryReview(currentProduct);
+    const channelReview = publication && review ? currentInventoryReview(currentProduct, false) : review;
     const publishToAssign = publication && wasActive;
     const staleDraft = Boolean(currentProduct?.edit_draft && currentProduct.edit_draft.inventory_version !== currentProduct.inventory_version);
     const originalRepeats = useRef(0);
@@ -231,6 +232,12 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
             const legacyVariants = mapVariantsToProductPrice(legacyVariantsSource, productPrice);
             const combinationVariants = mapCombinationVariantsToAdmin(product.variants || [], productPrice, combinationOptionNames);
 
+            const variants = variantMode === "combination" ? combinationVariants : legacyVariants;
+            if (product.publication_enabled ?? publication) {
+                for (const row of variants) {
+                    if (!row.item_id && !row.client_key) row.client_key = newVariantKey();
+                }
+            }
             return {
                 ...product,
                 track_stock: product.track_stock ?? true,
@@ -247,7 +254,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                 old_price: stripCurrencyForAdmin(product.old_price),
                 show_variant_in_title: Boolean(product.show_variant_in_title),
                 specifications: normalizeSpecifications(product.specifications),
-                variants: variantMode === "combination" ? combinationVariants : legacyVariants,
+                variants,
                 variant_table_columns: variantTableColumns,
                 variant_option: legacyOptionName,
             };
@@ -410,7 +417,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
             finalProduct.product_code = String(finalProduct.product_code ?? "").trim().toUpperCase();
             delete finalProduct.sku;
             delete finalProduct.channel_items;
-            if (!finalProduct.id && !finalProduct.price_on_request) {
+            if (!publication && !finalProduct.id && !finalProduct.price_on_request) {
                 const selected = initialChannels(draftChanges);
                 if (selected.length) finalProduct.initial_channels = selected;
             }
@@ -481,11 +488,13 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                 }
             }
 
-            if (finalProduct.initial_channels && finalProduct.variants.length !== currentProduct.variants.length) {
+            const preparingChannels = publication && !finalProduct.price_on_request &&
+                (Object.keys(draftChanges).length || Object.keys(preparationEdits).length);
+            if ((finalProduct.initial_channels || preparingChannels) && finalProduct.variants.length !== currentProduct.variants.length) {
                 toast.error("Complete each option or remove empty rows before creating channel drafts.");
                 return;
             }
-            if (finalProduct.id) {
+            if (finalProduct.id || preparingChannels) {
                 const { channels, preparation } = offerChangesForSave(
                     { ...editorProduct, specifications }, finalProduct.variants, draftChanges, preparationEdits);
                 if (preparation.length) finalProduct.preparation_changes = preparation;
@@ -842,9 +851,12 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
         const variants = next.rows.map(row => {
             if (row.item_id || row.client_key || range.rows.includes(row)) return row;
             const key = newVariantKey();
-            ({ changes, edits } = inheritOffers(editorProduct, key, changes, edits));
+            ({ changes, edits } = inheritOffers(editorProduct, key, changes, edits, publication));
             return { ...row, client_key: key };
         });
+        if (publication && variants.length && !range.rows.length) {
+            changes = Object.fromEntries(Object.entries(changes).filter(([, change]) => change.item_id));
+        }
         const combined = next.options.length > 0;
         setDraftChanges(changes);
         setPreparationEdits(edits);
@@ -919,7 +931,7 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
         const source = variants[index];
         const key = newVariantKey();
         const offer = editorProduct.channel_items?.find(item => item.item_id === (source.item_id || source.client_key));
-        if (offer && !currentProduct.price_on_request && !currentProduct.inventory_review) {
+        if (offer && !currentProduct.price_on_request && !channelReview) {
             const { changes, edits } = copyOffers(offer, key, draftChanges, preparationEdits);
             setDraftChanges(changes);
             setPreparationEdits(edits);
@@ -1101,8 +1113,8 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                     <ProductCodeField name={currentProduct.name || ""} productId={currentProduct.id}
                                         value={currentProduct.product_code || ""}
                                         onChange={product_code => setCurrentProduct({ ...currentProduct, product_code })} />
-                                    <ProductChannels product={{ ...editorProduct, specifications, inventory_review: review }}
-                                        publishToAssign={publishToAssign} editingDraft={Boolean(currentProduct.edit_draft)}
+                                    <ProductChannels product={{ ...editorProduct, specifications, inventory_review: channelReview }}
+                                        editingDraft={Boolean(currentProduct.edit_draft)}
                                         publication={publication} ebayReady={ebayReady} focusItem={focusItem ?? undefined}
                                         preparationEdits={preparationEdits} onPrepare={setPreparationEdits}
                                         changes={draftChanges} onChange={setDraftChanges} />
@@ -1123,7 +1135,10 @@ export default function AdminProducts({ route }: { route?: AdminRoute } = {}) {
                                                 type="checkbox"
                                                 checked={Boolean(currentProduct.price_on_request)}
                                                 onChange={(e) => {
-                                                    if (!currentProduct.id && e.target.checked) setDraftChanges({});
+                                                    if (!currentProduct.id && e.target.checked) {
+                                                        setDraftChanges({});
+                                                        setPreparationEdits({});
+                                                    }
                                                     setCurrentProduct({ ...currentProduct, price_on_request: e.target.checked });
                                                 }}
                                                 className="rounded border-gray-300 text-orange focus:ring-orange"

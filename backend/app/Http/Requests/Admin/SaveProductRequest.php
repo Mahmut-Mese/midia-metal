@@ -16,7 +16,7 @@ use Illuminate\Validation\Validator;
 /**
  * Shared validation for both store and update product operations.
  *
- * On update, existing sizes use permanent IDs. New sizes can reference their
+ * Existing sizes use permanent IDs. New sizes can reference their
  * position in this request until inventory assigns their IDs.
  */
 class SaveProductRequest extends FormRequest
@@ -73,6 +73,7 @@ class SaveProductRequest extends FormRequest
     public function rules(): array
     {
         $product = $this->route('product');
+        $perSizeChanges = $product || in_array($this->input('publication_action'), ['draft', 'publish'], true);
         $simple = $product instanceof Product && ! $product->variants && ! $product->price_on_request;
         $requireCount = $simple && ! $this->input('variants') && ! $this->boolean('price_on_request')
             && $this->boolean('track_stock', $product->track_stock);
@@ -121,14 +122,14 @@ class SaveProductRequest extends FormRequest
             'initial_channels.*' => 'required|array:channel,price_override_pence',
             'initial_channels.*.channel' => ['bail', 'required', 'string', 'distinct:strict', Rule::in(ChannelDrafts::DESTINATIONS)],
             'initial_channels.*.price_override_pence' => 'nullable|integer:strict|min:1|max:99999999',
-            'channel_changes' => $product ? 'sometimes|array|list|max:600' : 'prohibited',
+            'channel_changes' => $perSizeChanges ? 'sometimes|array|list|max:600' : 'prohibited',
             'channel_changes.*' => 'required|array:item_id,variant_index,channel,selected,price_override_pence',
             'channel_changes.*.item_id' => 'required_without:channel_changes.*.variant_index|uuid',
             'channel_changes.*.variant_index' => 'missing_with:channel_changes.*.item_id|integer:strict|min:0',
             'channel_changes.*.channel' => ['required', Rule::in(ChannelDrafts::DESTINATIONS)],
             'channel_changes.*.selected' => 'required|boolean',
             'channel_changes.*.price_override_pence' => 'nullable|integer|min:1|max:99999999',
-            'preparation_changes' => $product ? 'sometimes|array|list|max:600' : 'prohibited',
+            'preparation_changes' => $perSizeChanges ? 'sometimes|array|list|max:600' : 'prohibited',
             'preparation_changes.*' => 'required|array:item_id,variant_index,amazon_allocated,ebay_allocated,'.implode(',', ChannelPreparation::FIELDS),
             'preparation_changes.*.item_id' => 'required_without:preparation_changes.*.variant_index|uuid|distinct',
             'preparation_changes.*.variant_index' => 'missing_with:preparation_changes.*.item_id|integer:strict|min:0|distinct',
