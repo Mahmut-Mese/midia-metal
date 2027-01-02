@@ -82,7 +82,7 @@ it("allows marketplace setup on corrected draft rows while the published product
     expect(amazon()).toBeEnabled();
     fireEvent.click(amazon());
     expect(amazon()).toBeChecked();
-    fireEvent.click(editor.getByText("Marketplace details and listing matches"));
+    expect(editor.getByLabelText("Amazon UK listing decision")).toBeVisible();
     expect(editor.getByLabelText("Amazon UK listing decision")).toBeEnabled();
     expect(editor.getByLabelText("Brand")).toBeEnabled();
     // A stock count is needed to sell, but should not prevent preparing a listing.

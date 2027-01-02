@@ -57,7 +57,7 @@ it('selects channels before adding a size and creates the product and drafts in 
     expect(choice).not.toBeChecked();
   }
   fireEvent.click(amazon());
-  change('Amazon UK price in pounds', '19.95');
+  expect(channels().queryByLabelText('Amazon UK price in pounds')).toBeNull();
   fireEvent.click(channels().getByRole('checkbox', { name: /Google Ads/ }));
   expect(channels().getByRole('checkbox', { name: /Google Shopping/ })).not.toBeChecked();
   fireEvent.click(screen.getByRole('button', { name: 'Add size' }));
@@ -71,7 +71,7 @@ it('selects channels before adding a size and creates the product and drafts in 
 
   const body = await saveNewProduct();
   expect(body.initial_channels).toEqual([
-    { channel: 'amazon-uk', price_override_pence: 1995 },
+    { channel: 'amazon-uk', price_override_pence: null },
     { channel: 'google-ads' },
   ]);
   expect(body.variants).toHaveLength(1);
@@ -96,13 +96,12 @@ it('drops unsaved selections when the new product becomes an enquiry', async () 
   expect(body).not.toHaveProperty('initial_channels');
 });
 
-it('starts a fresh product with empty channel selections and prices after cancelling', () => {
+it('starts a fresh product with empty channel selections after cancelling', () => {
   fireEvent.click(amazon());
-  change('Amazon UK price in pounds', '19.95');
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   fireEvent.click(screen.getByRole('button', { name: 'Add Product' }));
   expect(amazon()).not.toBeChecked();
   fireEvent.click(amazon());
-  expect(screen.getByLabelText('Amazon UK price in pounds')).toHaveValue('');
+  expect(channels().queryByLabelText('Amazon UK price in pounds')).toBeNull();
   expect(writes()).toHaveLength(0);
 });

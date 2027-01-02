@@ -110,13 +110,6 @@ export default function ChannelPreparation({ item, expanded, productName, pendin
             });
         }
         return <div key={market} className="min-w-0 space-y-2">
-            {!removed && (market === "ebay"
-                ? <EbayCategoryField enabled={expanded} productName={productName} optional={decision === "external"}
-                    value={value("ebay_category")} suggestion={suggestions.ebay_category}
-                    onChange={ebay_category => update({ ebay_category })} />
-                : <AmazonCategoryField productName={productName} optional={decision === "external"}
-                    value={value("amazon_category")} suggestion={suggestions.amazon_category}
-                    onChange={amazon_category => update({ amazon_category })} />)}
             <label className="block">
                 {channelNames[channel]} listing decision
                 <select className={field} value={decision === "link" ? "link:" + id : decision}
@@ -150,6 +143,14 @@ export default function ChannelPreparation({ item, expanded, productName, pendin
     }
 
     return <div className="pb-1 text-xs leading-5 text-gray-700">
+        {selected.length > 0 && <div className={grid + " mb-3"}>
+            {selected.includes("amazon") && <AmazonCategoryField productName={productName} optional={value("amazon_match") === "external"}
+                value={value("amazon_category")} suggestion={suggestions.amazon_category}
+                onChange={amazon_category => update({ amazon_category })} />}
+            {selected.includes("ebay") && <EbayCategoryField enabled={expanded} productName={productName} optional={value("ebay_match") === "external"}
+                value={value("ebay_category")} suggestion={suggestions.ebay_category}
+                onChange={ebay_category => update({ ebay_category })} />}
+        </div>}
         <div className={grid}>
             {input("brand", "Brand", { optional: !active })}
             {input("manufacturer", "Manufacturer", { optional: !selected.length })}

@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { channelNames, destinations, type Destination } from "@/lib/adminChannels";
-import { allocation, availableUnits, hundredths, inputValue, marketplaces, preparationChanges, sharesStock, type Edit, type PreparationEdits } from "@/lib/channelPreparation";
+import { allocation, allocationTotal, availableUnits, hundredths, inputValue, marketplaces, preparationChanges, sharesStock, type Edit, type PreparationEdits } from "@/lib/channelPreparation";
 import { channelDefaults } from "@/lib/channelDefaults";
 import ChannelPreparation from "./ChannelPreparation";
 import { channelItems, draftFor, updateChannel, type Change, type Changes, type ChannelItem, type ChannelProduct } from "@/lib/channelSelection";
-import { InitialOffers, MarketplaceOffers } from "./VariantChannels";
 
 export type { Changes, ChannelItem, ChannelProduct } from "@/lib/channelSelection";
 
@@ -104,8 +103,8 @@ function nextAction(product: ChannelProduct, item: ChannelItem | undefined, edit
     return "";
 }
 
-function ChannelOverview({ product, changes, onChange, preparationEdits = {}, onPrepare, publication, ebayReady, items, blocked }:
-    Props & { items: ChannelItem[]; blocked: string }) {
+function ChannelOverview({ product, changes, onChange, preparationEdits = {}, onPrepare, publication, ebayReady, items, blocked, showDetails }:
+    Props & { items: ChannelItem[]; blocked: string; showDetails: (channel: Destination, changes: Changes) => void }) {
     const creating = !product.id && !items.length;
     const total = creating || blocked ? Math.max(product.variants?.length ?? 0, 1) : items.length;
     const unsaved = !creating && !blocked && (product.variants?.length ?? 0) > items.length;
@@ -141,6 +140,7 @@ function ChannelOverview({ product, changes, onChange, preparationEdits = {}, on
             // A partial selection fills the remaining editable rows. Locked rows stay unchanged.
             const select = editable.some(row => !row.channels.includes(channel));
             const next = updateChannel(changes, preparationEdits, editable.map(row => row.item), channel, { selected: select });
+            if (market && select) showDetails(channel, next.changes);
             if (next.edits !== preparationEdits) onPrepare?.(next.edits);
             onChange?.(next.changes);
         }
@@ -183,11 +183,33 @@ function ChannelOverview({ product, changes, onChange, preparationEdits = {}, on
     </div>;
 }
 
-function ItemDetails({ item, size, initialOpen, focused, children }: {
-    item: ChannelItem; size: string; initialOpen: boolean; focused: boolean;
+// Older listings can still have dedicated reservations. Keep their stock checks
+// when editing a physical count, without adding another set of stock inputs.
+function StockWarnings({ product, items, edits }: { product: ChannelProduct; items: ChannelItem[]; edits: PreparationEdits }) {
+    const variants = new Map(product.variants?.map(row => [row.item_id || row.client_key, row]));
+    return items.map(item => {
+        const edit = edits[item.item_id] ?? {};
+        const released = marketplaces.some(market => !sharesStock(item, market)
+            && Number(item.preparation?.[`${market}_allocated`]) > 0 && allocation(item, edit, market) === 0);
+        const row = variants.get(item.item_id) ?? { ...product, stock: product.stock_quantity };
+        const total = allocationTotal(item, edit);
+        const balance = product.track_stock && row.stock != null && row.stock !== "" && total != null
+            ? Number(row.stock) - Number(row.safety_stock || 0) - (row.held_stock ?? 0) - total : 0;
+        if (!released && total != null && balance >= 0) return null;
+        return <div key={item.item_id} className="text-xs">
+            {released && <p className="text-amber-800">Withdraw approved listings to release previously allocated units.</p>}
+            {total == null && <p role="alert" className="text-red-700">Enter whole, non-negative units.</p>}
+            {balance < 0 && <p role="alert" className="text-red-700">
+                {item.sku} · Short by {-balance} units. Check stock and allocations.
+            </p>}
+        </div>;
+    });
+}
+
+function ItemDetails({ item, size, open, setOpen, focused, children }: {
+    item: ChannelItem; size: string; open: boolean; setOpen: (open: boolean) => void; focused: boolean;
     children: React.ReactNode;
 }) {
-    const [open, setOpen] = useState(initialOpen);
     const heading = useRef<HTMLElement>(null);
     useEffect(() => {
         if (!focused) return undefined;
@@ -215,7 +237,19 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
         row.item_id || row.client_key, Object.values(row.attributes ?? {}).join(" · ") || row.value,
     ]));
     const sizeOf = (item: ChannelItem) => sizes.get(item.item_id) || item.size;
-    const [expanded, setExpanded] = useState(Boolean(focusItem));
+    const [expanded, setExpanded] = useState(true);
+    const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
+    const first = focusItem ?? items.find(item => draftFor(changes, item, "ebay-uk").selected)?.item_id ?? items[0]?.item_id;
+    const isOpen = (item: ChannelItem) => openRows[item.item_id] ?? item.item_id === first;
+    function setRowOpen(id: string, open: boolean) {
+        setOpenRows(rows => rows[id] === open ? rows : { ...rows, [id]: open });
+    }
+    function showDetails(channel: Destination, next: Changes) {
+        setExpanded(true);
+        if (items.length < 2) return;
+        const selected = items.filter(item => draftFor(next, item, channel).selected);
+        if (selected.length && !selected.some(isOpen)) setRowOpen(selected[0].item_id, true);
+    }
     const summary = useRef<HTMLElement>(null);
     const multiple = items.length > 1;
     useEffect(() => {
@@ -232,7 +266,7 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
     const saved = editingDraft || blocked ? [] : items.filter(item => !item.item_id.startsWith("new:"))
         .flatMap(item => selectedChannels(changes, item).map(channel => ({ item, channel })));
 
-    function preparation(item: ChannelItem, index: number) {
+    function preparation(item: ChannelItem) {
         const edit = preparationEdits[item.item_id] ?? {};
         const selected = selectedChannels(changes, item);
         const details = channelDefaults(product, item, selected, edit);
@@ -244,7 +278,7 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
         if (!multiple) return fields;
         const focused = item.item_id === focusItem;
         return <ItemDetails key={item.item_id} item={item} size={sizeOf(item)}
-            initialOpen={focusItem ? focused : index === 0} focused={focused}>{fields}</ItemDetails>;
+            open={isOpen(item)} setOpen={open => setRowOpen(item.item_id, open)} focused={focused}>{fields}</ItemDetails>;
     }
 
     return (
@@ -252,18 +286,16 @@ export default function ProductChannels({ product, focusItem, changes, onChange,
             className="col-span-2 min-w-0 scroll-mt-24 space-y-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-3 sm:px-4">
             <h3 id="product-channels-title" className="text-sm font-semibold text-[#10275c]">Sales channels</h3>
             <ChannelOverview product={product} items={items} changes={changes} blocked={blocked} publication={publication}
-                ebayReady={ebayReady} preparationEdits={preparationEdits} onChange={onChange} onPrepare={onPrepare} />
-            {creating && !blocked && onChange && marketplaces.some(market => changes[`${market}-uk`]?.selected) &&
-                <InitialOffers product={product} changes={changes} onChange={onChange} />}
+                ebayReady={ebayReady} preparationEdits={preparationEdits} onChange={onChange} onPrepare={onPrepare}
+                showDetails={showDetails} />
             {!blocked && onPrepare && items.some(item => item.preparation) &&
                 <details className="space-y-2 border-t border-gray-200 pb-1" open={expanded}
                     onToggle={event => setExpanded(event.currentTarget.open)}>
                     <summary ref={summary} className="cursor-pointer pt-2 text-sm font-medium text-[#10275c]">Marketplace details and listing matches</summary>
-                    {multiple ? items.map(preparation) : preparation(items[0], 0)}
+                    {multiple ? items.map(preparation) : preparation(items[0])}
                 </details>}
             {!creating && !blocked && onChange && onPrepare &&
-                <MarketplaceOffers product={product} items={items} sizeOf={sizeOf}
-                    state={{ changes, edits: preparationEdits, onChange, onPrepare }} />}
+                <StockWarnings product={product} items={items} edits={preparationEdits} />}
             {saved.length > 0 &&
                 <details className="rounded-md border border-gray-200 bg-white px-3 py-2 text-xs leading-5 text-gray-700">
                     <summary className="cursor-pointer font-semibold text-[#10275c]">Readiness · Last saved</summary>

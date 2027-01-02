@@ -15,7 +15,7 @@ const writes = () => fetchMock.mock.calls.filter(([, request]) => request?.metho
 const button = (name: string) => screen.getByText(name, { selector: 'button' });
 const active = () => screen.getByLabelText('Active', { selector: 'input' });
 const amazon = () => screen.getByLabelText('Amazon UK for all sizes');
-const notice = () => within(screen.getByRole('region', { name: 'Sales channels' })).getByRole('status');
+const notice = () => screen.getByRole('region', { name: 'Sales channels' });
 const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
 const item_id = '119aeebe-f77f-424d-82cf-ef155743ee7a';
@@ -92,15 +92,13 @@ it.each([['Save draft', 'draft'], ['Publish', 'publish']])('sends only the expli
   expect(button('Save draft')).toBeEnabled();
   expect(button('Publish')).toBeEnabled();
   fireEvent.click(amazon());
-  fireEvent.click(screen.getByText('Marketplace prices and stock'));
-  change('Amazon UK price in pounds for Row 1', '19.95');
-  fireEvent.click(screen.getByText('Marketplace details and listing matches'));
+  expect(screen.getByRole('button', { name: /Amazon UK category/ })).toBeVisible();
   change('Brand', 'Filter Co');
   expect(notice()).toHaveTextContent('QA website');
   const body = await submit(label, 'POST');
   expect(body).toMatchObject({
     publication_action: action, active: true,
-    channel_changes: [{ variant_index: 0, channel: 'amazon-uk', selected: true, price_override_pence: 1995 }],
+    channel_changes: [{ variant_index: 0, channel: 'amazon-uk', selected: true, price_override_pence: null }],
     preparation_changes: [{ variant_index: 0, brand: 'Filter Co' }],
   });
   expect(body).not.toHaveProperty('initial_channels');
@@ -118,16 +116,16 @@ it.each([['Save draft', 'draft'], ['Publish', 'publish']])('sends only the expli
 it('preserves channel choices made before adding the first size in a new QA draft', async () => {
   await open(undefined, () => {
     fireEvent.click(amazon());
-    change('Amazon UK price in pounds', '18.50');
+    expect(screen.queryByLabelText('Amazon UK price in pounds')).toBeNull();
     fireEvent.click(screen.getByLabelText('Google Shopping for all sizes'));
   });
   expect(amazon()).toBeChecked();
   expect(screen.getByLabelText('Google Shopping for all sizes')).toBeChecked();
-  expect(screen.getByLabelText('Amazon UK price in pounds for Row 1')).toHaveValue('18.50');
+  expect(screen.getByRole('button', { name: /Amazon UK category/ })).toBeVisible();
   const body = await submit('Save draft', 'POST');
   expect(body.channel_changes).toHaveLength(2);
   expect(body.channel_changes).toEqual(expect.arrayContaining([
-    { variant_index: 0, channel: 'amazon-uk', selected: true, price_override_pence: 1850 },
+    { variant_index: 0, channel: 'amazon-uk', selected: true, price_override_pence: null },
     { variant_index: 0, channel: 'google-shopping', selected: true },
   ]));
   expect(body).not.toHaveProperty('initial_channels');
@@ -144,10 +142,9 @@ it('applies eBay to every size and custom combination added after checking the c
   fireEvent.click(button('Save attribute'));
   expect(ebay()).toBeChecked();
   expect(screen.queryByLabelText('Product or size')).toBeNull();
-  fireEvent.click(screen.getByText('Marketplace prices and stock'));
-  const prices = screen.getAllByLabelText(/^eBay UK price in pounds for Row /);
-  expect(prices).toHaveLength(4);
-  for (const price of prices) expect(price).toBeVisible();
+  expect(screen.queryByText('Marketplace prices and stock')).toBeNull();
+  expect(screen.getAllByRole('group', { name: /^Marketplace details for Row / })).toHaveLength(4);
+  expect(screen.getByRole('button', { name: /eBay UK category/ })).toBeVisible();
   expect(screen.queryByLabelText(/^Offer .* on eBay UK$/)).toBeNull();
   const draft = await submit('Save draft', 'POST');
   expect(draft.variants).toHaveLength(4);
@@ -225,7 +222,7 @@ it('restores unpublished edits and submits their token, price and preparation on
   await open({ ...product, edit_draft: { token, inventory_version: 4, fields } });
   expect(screen.getByLabelText('Name')).toHaveValue('Updated filter');
   expect(amazon()).toBeChecked();
-  expect(screen.getByLabelText('Amazon UK price in pounds for FILTER')).toHaveValue('17.75');
+  expect(screen.queryByLabelText('Amazon UK price in pounds for FILTER')).toBeNull();
   expect(notice()).toHaveTextContent('Category missing');
   const body = await submit('Publish', 'PUT');
   expect(body).toMatchObject({ ...fields, publication_action: 'publish', active: true, draft_token: token, inventory_version: 4 });
@@ -243,7 +240,7 @@ it('allows channels on an unenrolled legacy size as soon as the admin corrects d
   fireEvent.click(button('Confirm one item and keep one row'));
   expect(amazon()).toBeEnabled();
   fireEvent.click(amazon());
-  fireEvent.click(screen.getByText('Marketplace details and listing matches'));
+  expect(screen.getByLabelText('Brand')).toBeVisible();
   change('Brand', 'Custom Filters');
   const body = await submit('Save draft', 'PUT');
   expect(body.variants).toHaveLength(1);
@@ -263,6 +260,11 @@ it('restores channel choices and marketplace fields by draft row before the firs
   const draft = {
     variant_options: ['Size', 'Surface'],
     variants: ['Matt', 'Gloss'].map(Surface => ({ attributes: { Size: 'Small', Surface }, price: '£15.00', stock: 6 })),
+    channel_changes: [
+      { variant_index: 0, channel: 'amazon-uk', selected: true, price_override_pence: null },
+      { variant_index: 1, channel: 'amazon-uk', selected: true, price_override_pence: 2250 },
+    ],
+    preparation_changes: [{ variant_index: 1, amazon_allocated: 3 }],
   };
   const secondDetails = async () => {
     const group = await screen.findByRole('group', { name: 'Marketplace details for Row 2' });
@@ -273,11 +275,8 @@ it('restores channel choices and marketplace fields by draft row before the firs
   };
   await open({ ...existing, edit_draft: { token, inventory_version: 0, fields: draft } });
   expect(amazon()).toBeEnabled();
-  fireEvent.click(amazon());
-  fireEvent.click(screen.getByText('Marketplace prices and stock'));
-  change('Amazon UK price in pounds for Row 2', '22.50');
-  change('Amazon UK stock for Row 2', '3');
-  fireEvent.click(screen.getByText('Marketplace details and listing matches'));
+  expect(amazon()).toBeChecked();
+  expect(screen.queryByText('Marketplace prices and stock')).toBeNull();
   const second = await secondDetails();
   for (const [label, value] of [['Brand', 'Custom Filters'], ['Manufacturer', 'Filter Works'], ['Amazon UK listing decision', 'new']])
     fireEvent.change(second.getByLabelText(label), { target: { value } });
@@ -304,13 +303,11 @@ it('restores channel choices and marketplace fields by draft row before the firs
   const nextToken = '825a7824-137c-45ef-917a-fe045f94ae5c';
   await open({ ...existing, edit_draft: { token: nextToken, inventory_version: 0, fields } });
   expect(amazon()).toBeChecked();
-  expect(screen.getByLabelText('Amazon UK price in pounds for Row 1')).toHaveValue('15.00');
-  fireEvent.click(screen.getByText('Marketplace details and listing matches'));
   const first = await screen.findByRole('group', { name: 'Marketplace details for Row 1' });
   expect(await within(first).findByLabelText('Brand')).not.toHaveValue('Custom Filters');
   const reopened = await secondDetails();
-  expect(screen.getByLabelText('Amazon UK price in pounds for Row 2')).toHaveValue('22.50');
-  expect(screen.getByLabelText('Amazon UK stock for Row 2')).toHaveValue(3);
+  expect(screen.queryByLabelText('Amazon UK price in pounds for Row 2')).toBeNull();
+  expect(screen.queryByLabelText('Amazon UK stock for Row 2')).toBeNull();
   expect(reopened.getByLabelText('Amazon UK listing decision')).toHaveValue('new');
   expect(reopened.getByLabelText('Brand')).toHaveValue('Custom Filters');
   expect(reopened.getByLabelText('Manufacturer')).toHaveValue('Filter Works');
@@ -322,7 +319,7 @@ it('restores channel choices and marketplace fields by draft row before the firs
   expect(JSON.stringify(published)).not.toContain('new:');
 });
 
-it('reopens a private clone with independent prices and stock limits through publication', async () => {
+it('uses the new size price and shared stock for a clone without inheriting hidden overrides', async () => {
   const source = { item_id, sku: 'FILTER', option: 'Size', value: '100', price: '£651.00', stock: 1 };
   const existing = {
     ...product, item_id: undefined, variants: [source],
@@ -342,10 +339,10 @@ it('reopens a private clone with independent prices and stock limits through pub
   const fields = await submit('Save draft', 'PUT');
   expect(fields.channel_changes).toEqual(expect.arrayContaining([
     { variant_index: 1, channel: 'amazon-uk', price_override_pence: null, selected: true },
-    { variant_index: 1, channel: 'ebay-uk', price_override_pence: 68000, selected: true },
+    { variant_index: 1, channel: 'ebay-uk', price_override_pence: null, selected: true },
   ]));
   expect(fields.preparation_changes).toEqual([
-    { variant_index: 1, brand: 'Example', amazon_category: '1234', amazon_allocated: null, ebay_allocated: 0 },
+    { variant_index: 1, brand: 'Example', amazon_category: '1234', amazon_allocated: null, ebay_allocated: null },
   ]);
   expect(fields.variants[1]).not.toHaveProperty('item_id');
   expect(JSON.stringify(fields)).not.toContain('new:');
@@ -353,16 +350,12 @@ it('reopens a private clone with independent prices and stock limits through pub
 
   await open({ ...existing, edit_draft: { token, inventory_version: 4, fields } });
   expect(size().getByLabelText('Length (cm)')).toHaveValue(15);
-  fireEvent.click(screen.getByText('Marketplace prices and stock'));
+  expect(screen.queryByText('Marketplace prices and stock')).toBeNull();
   expect(amazon()).toBeChecked();
   expect(amazon()).toBeEnabled();
   expect(screen.getByLabelText('eBay UK for all sizes')).toBeChecked();
-  expect(screen.getByLabelText('Amazon UK price in pounds for Row 2')).toHaveValue('700.00');
-  expect(screen.getByLabelText('eBay UK price in pounds for Row 2')).toHaveValue('680.00');
+  expect(screen.getByLabelText('Website price in pounds for Row 2')).toHaveValue('700.00');
   change('Physical stock for Row 2', '4');
-  expect(screen.getByLabelText('Amazon UK stock for Row 2')).toHaveValue(4);
-  expect(screen.getByLabelText('eBay UK stock for Row 2')).toHaveValue(0);
-  expect(screen.getByLabelText('Amazon UK stock for FILTER')).toHaveValue(1);
   const final = await submit('Publish', 'PUT');
   expect(final).toMatchObject({
     publication_action: 'publish', draft_token: token,

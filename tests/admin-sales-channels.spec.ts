@@ -32,13 +32,10 @@ test('a size link focuses its details, saves channel drafts for all options and 
   await expect(focusedSummary).toBeFocused();
   await expect(overview.getByLabel('Product or size')).toHaveCount(0);
   const variants = editor.locator('#product-variants');
-  const amazon = overview.getByLabel(`Amazon UK price in pounds for ${item.sku}`, { exact: true });
   const free = allSizes('Google Shopping');
   const paid = allSizes('Google Ads');
-  const offers = overview.getByText('Marketplace prices and stock', { exact: true });
   await allSizes('Amazon UK').check();
-  await offers.click();
-  await amazon.fill('22.80');
+  await expect(overview.getByText('Marketplace prices and stock', { exact: true })).toHaveCount(0);
   await expect(paid).not.toBeChecked();
   await free.check();
   await expect(paid).not.toBeChecked();
@@ -66,7 +63,6 @@ test('a size link focuses its details, saves channel drafts for all options and 
   await expect(category).toContainText('Cooker hood filters');
   await expect(free).toBeChecked();
   await expect(paid).toBeChecked();
-  await expect(amazon).toHaveValue('22.80');
   const saving = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/admin/products/' + product.id));
   await editor.getByRole('button', { name: 'Save Product', exact: true }).click();
   const response = await saving;
@@ -76,22 +72,19 @@ test('a size link focuses its details, saves channel drafts for all options and 
   const other = sizes.find(row => row.item_id !== item.item_id);
   expect(first.preparation.amazon_category).toBe('1350624031');
   expect(other.preparation.amazon_category).toBeNull();
-  expect(other.drafts).toEqual(expect.arrayContaining([
-    {channel:'amazon-uk', price_override_pence:null},
-    {channel:'google-shopping', price_override_pence:null}, {channel:'google-ads', price_override_pence:null},
-  ]));
-  expect(first.drafts)
-    .toEqual(expect.arrayContaining([
-      {channel:'amazon-uk', price_override_pence:2280},
+  for (const size of [first, other]) {
+    expect(size.drafts).toEqual(expect.arrayContaining([
+      {channel:'amazon-uk', price_override_pence:null},
       {channel:'google-shopping', price_override_pence:null}, {channel:'google-ads', price_override_pence:null},
     ]));
+  }
   await expect(page).toHaveURL(/sales-channels.*search=CHANNEL-BF/);
   await expect(sku).toBeFocused();
   const tab = (name: string) => page.getByRole('navigation', { name: 'Sales channels' }).getByRole('link', { name });
   await tab('Amazon UK').click();
   const listing = page.getByRole('listitem').filter({ has: sku });
   await expect(listing.getByText('Draft', {exact:true})).toBeVisible();
-  await expect(listing.getByText('£22.80', {exact:true})).toBeVisible();
+  await expect(listing.getByText('£17.00', {exact:true})).toBeVisible();
   await expect(listing.getByText(/Count stock/)).toBeVisible();
   for (const name of [product.name, 'Edit ' + item.sku, 'Open image for ' + item.sku]) {
     await listing.getByRole('link', {name, exact:true}).click();
@@ -141,8 +134,11 @@ test('a size link focuses its details, saves channel drafts for all options and 
   await expect(page).toHaveURL(/^http:\/\/127.0.0.1:4323\/admin\/products/);
 });
 
-test('one product without sizes uses the same stock controls and keeps its original inventory identity', async ({ page }) => {
+test('a single product shows eBay category search immediately and keeps price and stock in the product row', async ({ page }) => {
   await loginAdmin(page.request);
+  await page.route('**/api/admin/sales-channels/ebay-uk/categories*', route => route.fulfill({ json: {
+    categories: [{ name: 'Commercial kitchen', children: [{ name: 'Baffle filters', id: '12345' }] }], stale: false,
+  }}));
   // Fresh products require an option. Duplicate a seeded single item to exercise the legacy no-variant path.
   const duplicate = await page.request.post(admin + '/products/1/duplicate');
   expect(duplicate.status(), await duplicate.text()).toBe(201);
@@ -158,29 +154,27 @@ test('one product without sizes uses the same stock controls and keeps its origi
   const editor = page.getByRole('dialog', { name: 'Edit Product' });
   const field = (label: string) => editor.getByLabel(label, { exact: true });
   const count = field(`Physical stock for ${product.sku}`);
-  const amazon = field(`Amazon UK stock for ${product.sku}`);
-  const ebay = field(`eBay UK stock for ${product.sku}`);
+  const channels = editor.getByRole('region', { name: 'Sales channels' });
+  const category = channels.getByRole('button', { name: /^eBay UK category/ });
   await page.goto('/admin/products?edit=' + product.id);
   await field('eBay UK for all sizes').check();
+  await expect(category).toBeVisible();
+  await expect(category).toContainText('Search or browse categories');
+  await expect(channels.getByText('Marketplace prices and stock', { exact: true })).toHaveCount(0);
+  await expect(channels.getByLabel(/UK price in pounds|UK stock for/)).toHaveCount(0);
+  await category.click();
+  const chooser = page.getByRole('dialog', { name: 'Choose an eBay UK category' });
+  await chooser.getByRole('searchbox').fill('baffle');
+  await chooser.getByRole('button', { name: /Baffle filters.*12345/ }).click();
+  await expect(chooser).toHaveCount(0);
+  await expect(category).toContainText('Baffle filters');
   await field('Amazon UK for all sizes').check();
   await field('Google Shopping for all sizes').check();
-  const offers = editor.getByText('Marketplace prices and stock', { exact: true });
-  await offers.click();
   await expect(field('Amazon UK for all sizes')).toBeChecked();
   await expect(field('eBay UK for all sizes')).toBeChecked();
-  await expect(amazon).toBeDisabled();
-  await expect(ebay).toBeDisabled();
   await editor.getByRole('checkbox', { name: 'Track Stock', exact: true }).check();
-  await count.fill('22');
-  await expect(amazon).toHaveValue('22');
-  await expect(ebay).toHaveValue('22');
-  await amazon.fill('2');
   await count.fill('21');
-  await expect(amazon).toHaveValue('2');
-  await expect(ebay).toHaveValue('21');
   await field(`Website price in pounds for ${product.sku}`).fill('76.00');
-  await expect(field(`Amazon UK price in pounds for ${product.sku}`)).toHaveValue('76.00');
-  await field(`eBay UK price in pounds for ${product.sku}`).fill('80.50');
   const saving = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/admin/products/' + product.id));
   await editor.getByRole('button', { name: 'Save Product', exact: true }).click();
   const response = await saving;
@@ -188,18 +182,19 @@ test('one product without sizes uses the same stock controls and keeps its origi
   const saved = await response.json();
   expect(saved).toMatchObject({ variants: null, item_id: copy.item_id, price: '£76.00', track_stock: true, stock_quantity: 21 });
   expect(saved.channel_items).toHaveLength(1);
-  expect(saved.channel_items[0].stock_limits).toEqual({ amazon: 2, ebay: null });
+  expect(saved.channel_items[0].stock_limits).toEqual({ amazon: null, ebay: null });
+  expect(saved.channel_items[0].preparation).toMatchObject({ ebay_category: '12345', amazon_allocated: 21, ebay_allocated: 21 });
   expect(saved.channel_items[0].drafts).toEqual(expect.arrayContaining([
     { channel: 'amazon-uk', price_override_pence: null },
-    { channel: 'ebay-uk', price_override_pence: 8050 },
+    { channel: 'ebay-uk', price_override_pence: null },
     { channel: 'google-shopping', price_override_pence: null },
   ]));
   await expect(editor).toHaveCount(0);
   await page.goto('/admin/products?edit=' + product.id);
-  await offers.click();
+  await expect(category).toBeVisible();
+  await expect(category).toContainText('Baffle filters');
   await expect(count).toHaveValue('21');
-  await expect(amazon).toHaveValue('2');
-  await expect(ebay).toHaveValue('21');
+  await expect(field(`Website price in pounds for ${product.sku}`)).toHaveValue('76.00');
   await expect(field('Google Shopping for all sizes')).toBeChecked();
   await expect(field('Google Ads for all sizes')).not.toBeChecked();
 });
@@ -291,8 +286,11 @@ test('the visible channel filter matches the origin in the normal order dialog f
   }
 });
 
-test('one eBay selection covers every size and keeps independent stock and prices after a reload', async ({ page }) => {
+test('one eBay selection covers every size while existing marketplace overrides survive variant edits', async ({ page }) => {
   await loginAdmin(page.request);
+  await page.route('**/api/admin/sales-channels/ebay-uk/categories*', route => route.fulfill({ json: {
+    categories: [{ name: 'Sinks', id: '12346' }], stale: false,
+  }}));
   const created = await page.request.post(admin + '/products', { data: {
     name: 'Size matrix sink', product_code: 'CHANNEL-SINK', price: '£75.00', active: true,
     track_stock: true, variant_mode: 'legacy', image: '/images/baffle-filter.jpg',
@@ -306,6 +304,13 @@ test('one eBay selection covers every size and keeps independent stock and price
   expect(created.status(), await created.text()).toBe(201);
   const product = await created.json();
   const [first, second, third] = product.variants;
+  // Older drafts can have marketplace-specific prices and limits. Editing a product must preserve them.
+  const setup = await page.request.put(admin + '/products/' + product.id, { data: {
+    ...product,
+    channel_changes: [{ item_id: first.item_id, channel: 'amazon-uk', selected: true, price_override_pence: 8999 }],
+    preparation_changes: [{ item_id: first.item_id, amazon_allocated: 2 }],
+  }});
+  expect(setup.status(), await setup.text()).toBe(200);
   await page.goto('/admin/products');
   const edit = page.getByRole('button', { name: 'Edit Size matrix sink', exact: true });
   await edit.click();
@@ -313,50 +318,34 @@ test('one eBay selection covers every size and keeps independent stock and price
   const field = (label: string) => editor.getByLabel(label, { exact: true });
   const allAmazon = field('Amazon UK for all sizes');
   const allEbay = field('eBay UK for all sizes');
-  const stock = (sku: string, channel: string) => field(`${channel} UK stock for ${sku}`);
-  const price = (sku: string, channel: string) => field(`${channel} UK price in pounds for ${sku}`);
+  const stock = (sku: string) => field(`Physical stock for ${sku}`);
+  const price = (sku: string) => field(`Website price in pounds for ${sku}`);
   const content = editor.locator('#product-variants');
   await expect(field('Product or size')).toHaveCount(0);
-  const offers = editor.getByText('Marketplace prices and stock', { exact: true });
+  const channels = editor.getByRole('region', { name: 'Sales channels' });
+  const firstDetails = channels.getByRole('group', { name: `Marketplace details for ${first.sku}`, exact: true });
+  const category = firstDetails.getByRole('button', { name: /^eBay UK category/ });
   const firstRow = content.getByRole('group', { name: `Shipping for ${first.sku}`, exact: true });
   await expect(content.getByRole('tab')).toHaveCount(0);
   await expect(firstRow.getByLabel('Length (mm)')).toHaveValue('200');
-  await expect(content.getByLabel(`Physical stock for ${first.sku}`, { exact: true })).toHaveValue('8');
+  await expect(stock(first.sku)).toHaveValue('8');
   await allAmazon.check();
   await allEbay.check();
-  await offers.click();
-  for (const row of product.variants) {
-    await expect(price(row.sku, 'eBay')).toBeVisible();
-    await expect(price(row.sku, 'Amazon')).toBeVisible();
-  }
+  await expect(category).toBeVisible();
+  await expect(channels.getByText('Marketplace prices and stock', { exact: true })).toHaveCount(0);
+  await expect(editor.getByLabel(/UK price in pounds|UK stock for/)).toHaveCount(0);
   await allEbay.uncheck();
-  await expect(editor.getByLabel(/^eBay UK price in pounds for /)).toHaveCount(0);
+  await expect(category).toHaveCount(0);
   await expect(allAmazon).toBeChecked();
   await allEbay.check();
-  await expect(editor.getByLabel(/^eBay UK price in pounds for /)).toHaveCount(3);
-  await expect(stock(first.sku, 'Amazon')).toHaveValue('8');
-  await expect(stock(first.sku, 'eBay')).toHaveValue('8');
-  await expect(price(first.sku, 'Amazon')).toHaveValue('75.00');
-  await price(first.sku, 'Amazon').fill('89.99');
-  await price(first.sku, 'eBay').fill('84.99');
-  await stock(first.sku, 'Amazon').fill('2');
-  await stock(first.sku, 'eBay').fill('3');
-  await expect(stock(first.sku, 'Amazon')).toHaveValue('2');
-  await expect(allAmazon).toBeChecked();
-  await expect(allEbay).toBeChecked();
-  await stock(second.sku, 'Amazon').fill('20');
-  await expect(stock(second.sku, 'Amazon')).toHaveValue('5');
-  await editor.getByRole('button', { name: `Use all available stock for Amazon UK · ${second.sku}` }).click();
-  await field(`Physical stock for ${second.sku}`).fill('10');
-  await expect(stock(second.sku, 'Amazon')).toHaveValue('9');
-  await expect(price(third.sku, 'eBay')).toHaveValue('85.00');
-  await stock(third.sku, 'eBay').fill('0');
+  await expect(category).toBeVisible();
+  await expect(price(first.sku)).toHaveValue('75.00');
+  await stock(second.sku).fill('10');
+  await price(third.sku).fill('86.00');
   await expect(firstRow.getByLabel('Length (mm)')).toHaveValue('200');
   await firstRow.getByLabel('Weight (kg)').fill('2.45');
   await field(`Own parcel for ${first.sku}`).check();
-  await expect(price(first.sku, 'Amazon')).toHaveValue('89.99');
-  await expect(price(first.sku, 'eBay')).toHaveValue('84.99');
-  await expect(editor.getByRole('region', { name: 'Sales channels' })).not.toContainText('2/3');
+  await expect(channels).not.toContainText('2/3');
   const saving = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/admin/products/' + product.id));
   await editor.getByRole('button', { name: 'Save Product', exact: true }).click();
   const response = await saving;
@@ -366,8 +355,10 @@ test('one eBay selection covers every size and keeps independent stock and price
   for (const row of saved.channel_items) {
     expect(row.drafts).toEqual(expect.arrayContaining([
       { channel: 'amazon-uk', price_override_pence: row.item_id === first.item_id ? 8999 : null },
-      { channel: 'ebay-uk', price_override_pence: row.item_id === first.item_id ? 8499 : null },
+      { channel: 'ebay-uk', price_override_pence: null },
     ]));
+    expect(row.stock_limits).toEqual({ amazon: row.item_id === first.item_id ? 2 : null, ebay: null });
+    if (row.item_id === second.item_id) expect(row.preparation).toMatchObject({ amazon_allocated: 9, ebay_allocated: 9 });
   }
   expect(saved.variants[0]).toMatchObject({ item_id: first.item_id, stock: 8, shipping_weight_kg: 2.45, ships_separately: true });
   expect(saved.variants[1]).toMatchObject({ item_id: second.item_id, stock: 10 });
@@ -377,18 +368,14 @@ test('one eBay selection covers every size and keeps independent stock and price
   await edit.click();
   await expect(allEbay).toBeChecked();
   await expect(allAmazon).toBeChecked();
-  await offers.click();
-  await expect(price(first.sku, 'Amazon')).toHaveValue('89.99');
-  await expect(price(first.sku, 'eBay')).toHaveValue('84.99');
-  await expect(stock(first.sku, 'Amazon')).toHaveValue('2');
-  await expect(stock(first.sku, 'eBay')).toHaveValue('3');
-  await expect(stock(second.sku, 'Amazon')).toHaveValue('9');
-  await expect(stock(second.sku, 'eBay')).toHaveValue('9');
-  await expect(stock(third.sku, 'eBay')).toHaveValue('0');
-  await expect(stock(third.sku, 'Amazon')).toHaveValue('4');
+  await expect(category).toBeVisible();
+  await expect(stock(first.sku)).toHaveValue('8');
+  await expect(stock(second.sku)).toHaveValue('10');
+  await expect(stock(third.sku)).toHaveValue('4');
+  await expect(price(third.sku)).toHaveValue('86.00');
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await content.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
-  await expect(price(first.sku, 'Amazon')).toHaveValue('89.99');
+  await expect(price(first.sku)).toHaveValue('75.00');
   expect(await editor.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
   await expect(firstRow.getByLabel('Length (mm)')).toHaveValue('200');
   await expect(field(`Own parcel for ${first.sku}`)).toBeChecked();

@@ -57,20 +57,14 @@ async function save() {
 }
 const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
-function showOffers() {
-    const summary = screen.getByText("Marketplace prices and stock");
-    if (!summary.closest("details")!.open) fireEvent.click(summary);
-}
-
 function toggle(channel: string) {
     fireEvent.click(screen.getByLabelText(channel + " for all sizes"));
-    if (screen.queryByText("Marketplace prices and stock")) showOffers();
 }
 
 async function showDetails() {
     const summary = screen.getByText("Marketplace details and listing matches", { selector: "summary" });
     const details = summary.closest("details")!;
-    if (!details.open) fireEvent.click(summary);
+    expect(details).toHaveAttribute("open");
     const fields = within(details);
     await fields.findByLabelText(/^Brand/);
     return fields;
@@ -112,53 +106,62 @@ it("browses Amazon categories for one size and keeps Google automatic", async ()
     expect(fetchMock.mock.calls.some(([url]) => url.includes("/categories"))).toBe(false);
 });
 
-it("shares all available stock across both marketplaces and saves a separate cap or All", async () => {
-    await open(true, false, { channel_items: [{ ...item, stock_limits: { amazon: null, ebay: null } }] });
+it("shows the eBay category for the first size immediately and keeps marketplace price and stock controls out of the form", async () => {
+    await open();
     toggle("eBay UK");
     const overview = within(screen.getByRole("region", { name: "Sales channels" }));
-    expect(overview.queryByText("Shared stock")).toBeNull();
     expect(overview.getByRole("checkbox", { name: "eBay UK for all sizes" })).toBeChecked();
-    expect(overview.getByLabelText("Amazon UK stock for FILTER-A")).toBeVisible();
-    const ebay = screen.getByLabelText("eBay UK stock for FILTER-A");
-    const amazon = screen.getByLabelText("Amazon UK stock for FILTER-A");
-    expect(amazon).toHaveValue(7);
-    expect(ebay).toHaveValue(7);
-    expect(ebay).toHaveAttribute("max", "7");
-    change("eBay UK stock for FILTER-A", "9");
-    expect(ebay).toHaveValue(7);
-    change("eBay UK stock for FILTER-A", "2");
-    expect(amazon).toHaveValue(7);
-    expect(ebay).toHaveValue(2);
-    change("Amazon UK stock for FILTER-A", "0");
-    expect(screen.getByText("Cap 0")).toBeVisible();
-    fireEvent.click(overview.getByLabelText("Use all available stock for eBay UK · FILTER-A", { selector: "button" }));
-    expect(ebay).toHaveValue(7);
-    expect((await save()).preparation_changes).toEqual([expect.objectContaining({
-        item_id: "first", amazon_allocated: 0, ebay_allocated: null,
-    })]);
+    const first = within(overview.getByLabelText("Marketplace details for FILTER-A"));
+    expect(first.getByRole("button", { name: /eBay UK category Search or browse categories/ })).toBeVisible();
+    expect(overview.queryByText("Marketplace prices and stock")).toBeNull();
+    expect(overview.queryByText("Bulk edits by marketplace")).toBeNull();
+    expect(screen.queryByLabelText(/(Amazon|eBay) UK (price in pounds|stock)/)).toBeNull();
+    expect(screen.getByLabelText("Website price in pounds for FILTER-A")).toBeVisible();
+    expect(screen.getByLabelText("Physical stock for FILTER-A")).toBeVisible();
 });
 
-it("saves parcel details and marketplace stock on a single product without creating a size", async () => {
+it("reopens marketplace details when selecting eBay after collapsing them", async () => {
+    await open();
+    const heading = screen.getByText("Marketplace details and listing matches");
+    const section = heading.closest("details")!;
+    expect(section.open).toBe(true);
+    const row = screen.getByLabelText("Marketplace details for FILTER-A");
+    fireEvent.click(row.querySelector("summary")!);
+    fireEvent(row, new Event("toggle"));
+    expect(row).not.toHaveAttribute("open");
+    fireEvent.click(heading);
+    fireEvent(section, new Event("toggle"));
+    expect(section.open).toBe(false);
+    toggle("eBay UK");
+    expect(section.open).toBe(true);
+    expect(within(section).getByRole("button", { name: /eBay UK category Search or browse categories/ })).toBeVisible();
+});
+
+it("shows the category for a saved eBay size even when it is not the first row", async () => {
+    await open(true, false, { channel_items: [
+        item, { ...product.channel_items[1], drafts: [{ channel: "ebay-uk", price_override_pence: null }] },
+    ] });
+    const row = screen.getByLabelText("Marketplace details for FILTER-B");
+    expect(within(row).getByRole("button", { name: /eBay UK category/ })).toBeVisible();
+});
+
+it("saves parcel details and physical stock on a single product without creating a size", async () => {
     await open(false, false, {
         variant_mode: "legacy", item_id: "first", variants: [], stock_quantity: 22,
         channel_items: [{ ...item, stock_limits: { amazon: null, ebay: null } }],
     });
-    showOffers();
     const tracking = screen.getByRole("checkbox", { name: "Track Stock" });
     expect(tracking).not.toBeChecked();
-    expect(screen.getByLabelText("Amazon UK stock for FILTER-A")).toBeDisabled();
     fireEvent.click(tracking);
-    expect(screen.getByLabelText("Amazon UK stock for FILTER-A")).toHaveValue(22);
+    expect(screen.getByLabelText("Physical stock for FILTER-A")).toHaveValue(22);
     change("Physical stock for FILTER-A", "8");
-    expect(screen.getByLabelText("Amazon UK stock for FILTER-A")).toHaveValue(8);
-    change("Amazon UK stock for FILTER-A", "2");
     const shipping = within(screen.getByRole("group", { name: "Shipping for FILTER-A" }));
     fireEvent.change(shipping.getByLabelText("Weight (kg)"), { target: { value: "1.25" } });
     fireEvent.click(shipping.getByLabelText("Own parcel for FILTER-A"));
     const saved = await save();
     expect(saved).toMatchObject({ item_id: "first", track_stock: true, variants: [], shipping_weight_kg: 1.25, ships_separately: true });
     expect(Number(saved.stock_quantity)).toBe(8);
-    expect(saved.preparation_changes).toEqual([{ item_id: "first", amazon_allocated: 2 }]);
+    expect(saved).not.toHaveProperty("preparation_changes");
 });
 
 it("restores an explicit All and an explicit pause from a private product draft", () => {
@@ -167,13 +170,25 @@ it("restores an explicit All and an explicit pause from a private product draft"
     expect(edits.first).toEqual({ amazon_allocated: "all", ebay_allocated: "0" });
 });
 
-it("shows the smaller available count without losing a saved limit", async () => {
-    await open(true, false, { channel_items: [{ ...item, stock_limits: { amazon: 10, ebay: null } }] });
-    expect(screen.getByLabelText("Amazon UK stock for FILTER-A")).toHaveValue(7);
-    showOffers();
-    expect(screen.getByText("Cap 10")).toBeVisible();
-    expect(screen.getByLabelText("Amazon UK stock for FILTER-A")).toBeValid();
-    expect(preparationChanges([{ ...item, stock_limits: { amazon: 10 } }], {})).toEqual([]);
+it("preserves saved marketplace prices and stock limits when choosing an eBay category", async () => {
+    await open(true, false, {
+        variant_mode: "legacy", item_id: "first", variants: [], stock_quantity: 8,
+        channel_items: [{ ...item, stock_limits: { amazon: 10, ebay: 2 }, drafts: [
+            { channel: "ebay-uk", price_override_pence: 12500 }, { channel: "amazon-uk", price_override_pence: 13995 },
+        ] }],
+    });
+    const picker = screen.getByRole("button", { name: /eBay UK category Search or browse categories/ });
+    expect(picker).toBeVisible();
+    fireEvent.click(picker);
+    const chooser = within(screen.getByRole("dialog", { name: /eBay UK category/ }));
+    fireEvent.click(await chooser.findByRole("button", { name: /Household Fans/ }));
+    change("Physical stock for FILTER-A", "4");
+    change("Website price in pounds for FILTER-A", "110");
+    const saved = await save();
+    expect(saved).not.toHaveProperty("channel_changes");
+    expect(saved.preparation_changes).toEqual([{ item_id: "first", ebay_category: "45678" }]);
+    expect(saved.price).toBe("£110.00");
+    expect(Number(saved.stock_quantity)).toBe(4);
 });
 
 it("copies current specifications into an eBay draft while saving independent edits and an inherited website price", async () => {
@@ -182,15 +197,7 @@ it("copies current specifications into an eBay draft while saving independent ed
         channel_items: [{ ...item, drafts: [], preparation: {}, website_price_pence: 72000 }],
     });
     toggle("eBay UK");
-    const price = screen.getByLabelText("eBay UK price in pounds for FILTER-A");
-    expect(price).toHaveValue("720.00");
-    change("Website price in pounds for FILTER-A", "725");
-    expect(price).toHaveValue("725.00");
-    change("eBay UK price in pounds for FILTER-A", "800.50");
     change("Website price in pounds for FILTER-A", "730");
-    expect(price).toHaveValue("800.50");
-    fireEvent.click(screen.getByLabelText("Use website price for eBay UK · FILTER-A", { selector: "button" }));
-    expect(price).toHaveValue("730.00");
     const details = await showDetails();
     expect(screen.getByLabelText("Manufacturer")).toHaveValue("Fläkt Woods");
     expect(screen.getByLabelText("Brand")).toHaveValue("Fläkt Woods");
@@ -217,22 +224,17 @@ it("copies current specifications into an eBay draft while saving independent ed
         manufacturer: "Revised manufacturer", mpn: "ABC", ebay_category: "12345" }]);
 });
 
-it("keeps an override on its own size and follows the one-unit website price on the other", async () => {
+it("preserves an existing override and stock cap when enabling eBay for another size", async () => {
     await open(true, false, {
         channel_items: [
-            { ...item, drafts: [{ channel: "ebay-uk", price_override_pence: 12500 }] },
-            { ...product.channel_items[1], drafts: [{ channel: "ebay-uk", price_override_pence: null }] },
+            { ...item, drafts: [{ channel: "ebay-uk", price_override_pence: 12500 }], stock_limits: { ebay: 3 } },
+            { ...product.channel_items[1], stock_limits: { ebay: null } },
         ],
-        quantity_price_tiers: [{ min_quantity: 1, max_quantity: 2, price: 110 }],
     });
-    showOffers();
-    expect(screen.getByLabelText("eBay UK price in pounds for FILTER-A")).toHaveValue("125.00");
-    expect(screen.getByLabelText("eBay UK price in pounds for FILTER-B")).toHaveValue("110.00");
-    change("eBay UK price in pounds for FILTER-B", "119.95");
-    expect(screen.getByLabelText("eBay UK price in pounds for FILTER-A")).toHaveValue("125.00");
-    expect(screen.getByLabelText("eBay UK price in pounds for FILTER-B")).toHaveValue("119.95");
+    expect(screen.getByLabelText("eBay UK for all sizes")).toBePartiallyChecked();
+    toggle("eBay UK");
     const body = await save();
-    expect(body.channel_changes).toEqual([{ item_id: "second", channel: "ebay-uk", selected: true, price_override_pence: 11995 }]);
+    expect(body.channel_changes).toEqual([{ item_id: "second", channel: "ebay-uk", selected: true, price_override_pence: null }]);
     expect(body).not.toHaveProperty("preparation_changes");
 });
 
@@ -260,10 +262,10 @@ it("plans the selected size without reducing website stock, and saves only produ
     fireEvent.click(screen.getByText(/Readiness · Last saved/));
     expect(screen.getByText("Check the category.")).toBeVisible();
     expect(screen.getByLabelText("Physical stock for FILTER-A")).toHaveValue(10);
-    showOffers();
-    change("Amazon UK stock for FILTER-A", "9");
+    change("Physical stock for FILTER-A", "3");
     expect(screen.getByText(/Short by 2 units/)).toBeVisible();
-    change("Amazon UK stock for FILTER-A", "4");
+    change("Physical stock for FILTER-A", "10");
+    expect(screen.queryByText(/Short by/)).toBeNull();
     expect(screen.queryByText("Stock details")).toBeNull();
     expect(screen.getByLabelText("Physical stock for FILTER-A")).toHaveValue(10);
     await showDetails();
@@ -277,12 +279,12 @@ it("plans the selected size without reducing website stock, and saves only produ
     fireEvent.click(second.querySelector("summary")!);
     expect(screen.queryByLabelText("Amazon UK stock for FILTER-B")).toBeNull();
     fireEvent.change(await within(second).findByLabelText("Brand (optional)"), { target: { value: "Test" } });
-    expect(screen.getByLabelText("Amazon UK stock for FILTER-A")).toHaveValue("4");
+    expect(screen.getByLabelText("Physical stock for FILTER-A")).toHaveValue(10);
     const body = await save();
     expect(body.inventory_version).toBe(6);
     expect(body).not.toHaveProperty("channel_items");
     expect(body.preparation_changes).toEqual([
-        { item_id: "first", amazon_allocated: 4, amazon_match: "link", amazon_listing_id: "A1" },
+        { item_id: "first", amazon_match: "link", amazon_listing_id: "A1" },
         { item_id: "second", brand: "Test" },
     ]);
 });
@@ -302,19 +304,15 @@ it("allows explicit unlinking after draft removal without adding Google stock co
     }]);
 });
 
-it("keeps marketplace prices and stock editable without offering or adding cost estimates", async () => {
+it("keeps costs and profit estimates out of marketplace details and saved changes", async () => {
     await open(true, false, { specifications: {
         "Packaging (£)": "2", "Shipping cost (£)": "5", "Amazon UK fee (%)": "12.5", "eBay fee (%)": "10",
     } });
     toggle("eBay UK");
     expect(screen.queryByText(/estimated profit/i)).toBeNull();
     expect(screen.queryAllByLabelText(/Unit cost|Packaging|Shipping cost|UK fee/i)).toHaveLength(0);
-    expect(screen.getByLabelText("eBay UK price in pounds for FILTER-A")).toBeEnabled();
-    change("Amazon UK price in pounds for FILTER-A", "75");
-    change("Amazon UK stock for FILTER-A", "3");
     const body = await save();
-    expect(body.channel_changes).toContainEqual({ item_id: "first", channel: "amazon-uk", selected: true, price_override_pence: 7500 });
-    expect(body.preparation_changes).toEqual([{ item_id: "first", amazon_allocated: 3 }]);
+    expect(body).not.toHaveProperty("preparation_changes");
 });
 
 it("releases the allocation when removing a marketplace draft", async () => {
@@ -332,15 +330,14 @@ it("releases the allocation when removing a marketplace draft", async () => {
     expect(body.preparation_changes).toEqual([{ item_id: "first", amazon_allocated: 0 }]);
 });
 
-it("prevents allocating to untracked and externally managed drafts", async () => {
+it("clears the dedicated allocation when an untracked listing moves to the seller portal", async () => {
     await open(false);
     toggle("eBay UK");
-    expect(screen.getByLabelText("eBay UK stock for FILTER-A")).toBeDisabled();
     await showDetails();
     change("Amazon UK listing decision", "external");
     expect(screen.queryByLabelText("Amazon UK stock for FILTER-A")).toBeNull();
     expect(screen.queryByLabelText("Amazon UK price in pounds for FILTER-A")).toBeNull();
-    expect(screen.getByText("Seller portal")).toBeVisible();
+    expect(screen.getByText("Managed separately. No stock allocated here.")).toBeVisible();
     expect((await save()).preparation_changes).toContainEqual(expect.objectContaining({
         item_id: "first", amazon_match: "external", amazon_allocated: 0,
     }));
@@ -356,63 +353,13 @@ it("preserves explicit costs from older drafts and validates stock and precision
     expect(preparationChanges([item], { first: { unit_cost_pence: "" } })).toEqual([{ item_id: "first", unit_cost_pence: null }]);
 });
 
-it("applies a percentage to each selected size's current website price without compounding or touching eBay", async () => {
-    const shared = { ...item, stock_limits: { amazon: null, ebay: null } };
-    const other = { ...shared, item_id: "second", sku: "FILTER-B", drafts: [], preparation: {} };
-    await open(true, false, { channel_items: [other, shared] });
-    const amazonA = "Amazon UK price in pounds for FILTER-A";
-    const amazonB = "Amazon UK price in pounds for FILTER-B";
-    const ebayB = "eBay UK price in pounds for FILTER-B";
-    toggle("eBay UK");
-    change(ebayB, "119.90");
-    change("eBay UK stock for FILTER-B", "4");
-    fireEvent.click(screen.getByText("Bulk edits by marketplace"));
-    fireEvent.click(screen.getByLabelText("Amazon UK for all sizes"));
-    change("Website price in pounds for FILTER-B", "111.11");
-    expect(screen.getByLabelText(amazonB)).toHaveValue("111.11");
-    expect(screen.getByLabelText(amazonA)).toHaveValue("120.00");
-    change("Increase on website price (%)", "10");
-    const bulk = within(screen.getByText("Bulk edits by marketplace").closest("details")!);
-    const apply = bulk.getByRole("button", { name: "Apply increase" });
-    fireEvent.click(apply);
-    fireEvent.click(apply);
-    expect(screen.getByLabelText(amazonB)).toHaveValue("122.22");
-    expect(screen.getByLabelText(amazonA)).toHaveValue("132.00");
-    expect(screen.getByLabelText(ebayB)).toHaveValue("119.90");
-    change("Amazon UK stock for FILTER-A", "2");
-    fireEvent.click(bulk.getByRole("button", { name: "Use all available stock" }));
-    expect(screen.getByLabelText("Amazon UK stock for FILTER-A")).toHaveValue(7);
-    expect(screen.getByLabelText("eBay UK stock for FILTER-B")).toHaveValue(4);
-    fireEvent.click(bulk.getByRole("button", { name: "Use website prices" }));
-    expect(screen.getByLabelText(amazonB)).toHaveValue("111.11");
-    expect(screen.getByLabelText(amazonA)).toHaveValue("120.00");
-    const body = await save();
-    expect(body.channel_changes).toEqual(expect.arrayContaining([
-        { item_id: "first", channel: "amazon-uk", selected: true, price_override_pence: null },
-        { item_id: "second", channel: "amazon-uk", selected: true, price_override_pence: null },
-        { item_id: "second", channel: "ebay-uk", selected: true, price_override_pence: 11990 },
-    ]));
-    expect(body.preparation_changes).toEqual(expect.arrayContaining([
-        { item_id: "first", amazon_allocated: null },
-        { item_id: "second", amazon_allocated: null, ebay_allocated: 4 },
-    ]));
-});
-
-it("keeps approved selections and excludes externally managed sizes from bulk edits", async () => {
+it("prevents changes to a channel with only approved and externally managed sizes", async () => {
     const shared = { ...item, stock_limits: { amazon: null, ebay: null }, approved: ["amazon"] };
     const other = { ...shared, item_id: "second", sku: "FILTER-B", approved: [], preparation: { amazon_match: "external" } };
     await open(true, false, { channel_items: [shared, other] });
-    showOffers();
     expect(screen.getByLabelText("Amazon UK for all sizes")).toBeChecked();
     expect(screen.getByLabelText("Amazon UK for all sizes")).toBeDisabled();
-    expect(screen.queryByLabelText("Amazon UK price in pounds for FILTER-B")).toBeNull();
-    fireEvent.click(screen.getByText("Bulk edits by marketplace"));
-    change("Increase on website price (%)", "5.5");
-    fireEvent.click(screen.getByRole("button", { name: "Apply increase" }));
-    const body = await save();
-    expect(body.channel_changes).toEqual([
-        { item_id: "first", channel: "amazon-uk", selected: true, price_override_pence: 12660 },
-    ]);
+    expect(await save()).not.toHaveProperty("channel_changes");
 });
 
 it("toggles editable sizes from the top while keeping approved listings and other channels", async () => {
@@ -422,13 +369,14 @@ it("toggles editable sizes from the top while keeping approved listings and othe
     expect(all).toBePartiallyChecked();
     fireEvent.click(all);
     expect(all).toBeChecked();
-    showOffers();
-    expect(screen.getByLabelText("Amazon UK stock for FILTER-B")).toBeVisible();
+    const second = screen.getByLabelText("Marketplace details for FILTER-B");
+    fireEvent.click(second.querySelector("summary")!);
+    expect(await within(second).findByLabelText("Amazon UK listing decision")).toBeVisible();
     fireEvent.click(screen.getByLabelText("Google Ads for all sizes"));
     fireEvent.click(all);
     expect(all).toBePartiallyChecked();
-    expect(screen.getByLabelText("Amazon UK stock for FILTER-A")).toBeVisible();
-    expect(screen.queryByLabelText("Amazon UK stock for FILTER-B")).toBeNull();
+    expect(within(screen.getByLabelText("Marketplace details for FILTER-A")).getByLabelText("Amazon UK listing decision")).toBeVisible();
+    expect(within(second).queryByLabelText("Amazon UK listing decision")).toBeNull();
     expect(screen.getByLabelText("Google Ads for all sizes")).toBeChecked();
     const body = await save();
     expect(body.channel_changes).toEqual([
@@ -457,29 +405,20 @@ it("clears limits and dedicated allocations together when unchecking a whole cha
     ]);
 });
 
-it("clones current prices and channel settings without copying stock, approvals or reservations", async () => {
-    const source = { ...item, approved: ["amazon"], stock_limits: { amazon: null, ebay: 1 } };
+it("clones channel selections with the new size’s own price and shared stock, leaving existing overrides alone", async () => {
+    const source = { ...item, approved: ["amazon"], stock_limits: { amazon: 2, ebay: 1 },
+        drafts: [{ channel: "amazon-uk", price_override_pence: 13125 }] };
     await open(true, false, { channel_items: [source, product.channel_items[1]] });
     toggle("eBay UK");
-    expect(screen.getByLabelText("eBay UK price in pounds for FILTER-A")).toHaveValue("120.00");
-    expect(screen.getByLabelText("eBay UK price in pounds for FILTER-B")).toHaveValue("140.00");
     change("Physical stock for FILTER-A", "11");
-    change("Amazon UK price in pounds for FILTER-A", "131.25");
-    change("Amazon UK stock for FILTER-A", "0");
     toggle("Google Ads");
     fireEvent.click(screen.getAllByLabelText("Clone", { selector: "button" })[0]);
 
     expect(screen.getByLabelText("Google Ads for all sizes")).toBeChecked();
     expect(screen.getByLabelText("eBay UK for all sizes")).toBeChecked();
-    expect(screen.getByLabelText("Amazon UK price in pounds for Row 2")).toBeEnabled();
     expect(screen.getByLabelText("Physical stock for Row 2")).toHaveValue(0);
-    expect(screen.getByLabelText("Amazon UK stock for Row 2")).toHaveValue(0);
-    expect(screen.getByLabelText("eBay UK stock for Row 2")).toHaveValue(0);
-    expect(screen.getByLabelText("Amazon UK price in pounds for Row 2")).toHaveValue("131.25");
     change("Website price in pounds for Row 2", "99");
-    expect(screen.getByLabelText("eBay UK price in pounds for Row 2")).toHaveValue("99.00");
-    change("Amazon UK price in pounds for Row 2", "111.25");
-    expect(screen.getByLabelText("Amazon UK price in pounds for FILTER-A")).toHaveValue("131.25");
+    expect(screen.getByLabelText("Website price in pounds for FILTER-A")).toHaveValue("120");
     changeDimensions("Row 2");
     const body = await save();
     expect(body.variants[1]).toMatchObject({ attributes: { Finish: "A" }, shipping_length_cm: 15, stock: 0, safety_stock: 0 });
@@ -488,11 +427,12 @@ it("clones current prices and channel settings without copying stock, approvals 
     expect(body.channel_changes).toEqual(expect.arrayContaining([
         { item_id: "first", channel: "ebay-uk", selected: true, price_override_pence: null },
         { item_id: "second", channel: "ebay-uk", selected: true, price_override_pence: null },
-        { variant_index: 1, channel: "amazon-uk", selected: true, price_override_pence: 11125 },
+        { variant_index: 1, channel: "amazon-uk", selected: true, price_override_pence: null },
         { variant_index: 1, channel: "ebay-uk", selected: true, price_override_pence: null },
         { variant_index: 1, channel: "google-ads", selected: true },
     ]));
-    expect(body.preparation_changes).toContainEqual(expect.objectContaining({ variant_index: 1, amazon_allocated: 0, ebay_allocated: 0 }));
+    expect(body.channel_changes).not.toContainEqual(expect.objectContaining({ item_id: "first", channel: "amazon-uk" }));
+    expect(body.preparation_changes).toEqual([expect.objectContaining({ variant_index: 1, amazon_allocated: null, ebay_allocated: null })]);
 });
 
 it("discards the choices for a removed saved size and a removed clone", async () => {
@@ -500,20 +440,22 @@ it("discards the choices for a removed saved size and a removed clone", async ()
         channel_items: product.channel_items.map(row => ({ ...row, stock_limits: { amazon: null, ebay: null } })),
     });
     toggle("eBay UK");
-    change("eBay UK stock for FILTER-B", "2");
-    change("eBay UK price in pounds for FILTER-B", "100");
+    const second = screen.getByLabelText("Marketplace details for FILTER-B");
+    fireEvent.click(second.querySelector("summary")!);
+    fireEvent.change(await within(second).findByLabelText("Brand"), { target: { value: "Removed" } });
     change("Physical stock for FILTER-B", "0");
     remove("FILTER-B");
-    expect(screen.queryByLabelText("eBay UK price in pounds for FILTER-B")).toBeNull();
+    expect(screen.queryByLabelText("Marketplace details for FILTER-B")).toBeNull();
     expect(screen.getByLabelText("eBay UK for all sizes")).toBeChecked();
     fireEvent.click(screen.getByLabelText("Clone", { selector: "button" }));
     expect(screen.getByLabelText("eBay UK for all sizes")).toBeChecked();
     change("Physical stock for Row 2", "5");
-    change("eBay UK stock for Row 2", "3");
-    expect(screen.getByLabelText("eBay UK stock for Row 2")).toHaveValue(3);
+    const clone = screen.getByLabelText("Marketplace details for Row 2");
+    fireEvent.click(clone.querySelector("summary")!);
+    fireEvent.change(await within(clone).findByLabelText("Brand"), { target: { value: "Removed copy" } });
     change("Physical stock for Row 2", "0");
     remove("Row 2");
-    expect(screen.queryByLabelText("eBay UK stock for Row 2")).toBeNull();
+    expect(screen.queryByLabelText("Marketplace details for Row 2")).toBeNull();
     const body = await save();
     expect(body.channel_changes).toEqual([{ item_id: "first", channel: "ebay-uk", selected: true, price_override_pence: null }]);
     expect(body).not.toHaveProperty("preparation_changes");
@@ -524,18 +466,22 @@ it("keeps the right offers when cloning a clone and removing the earlier copy", 
     await open(true, false, {
         channel_items: product.channel_items.map(row => ({ ...row, stock_limits: { amazon: null, ebay: null } })),
     });
-    showOffers();
     fireEvent.click(screen.getAllByLabelText("Clone", { selector: "button" })[0]);
-    change("Amazon UK price in pounds for Row 2", "145.50");
+    const copy = screen.getByLabelText("Marketplace details for Row 2");
+    fireEvent.click(copy.querySelector("summary")!);
+    const brand = await within(copy).findByLabelText("Brand");
+    fireEvent.change(brand, { target: { value: "Second clone" } });
     fireEvent.click(screen.getAllByLabelText("Clone", { selector: "button" })[1]);
-    expect(screen.getByLabelText("Amazon UK price in pounds for Row 3")).toHaveValue("145.50");
-    change("Amazon UK price in pounds for Row 2", "99");
+    const nextCopy = screen.getByLabelText("Marketplace details for Row 3");
+    fireEvent.click(nextCopy.querySelector("summary")!);
+    expect(await within(nextCopy).findByLabelText("Brand")).toHaveValue("Second clone");
+    fireEvent.change(brand, { target: { value: "First clone" } });
     remove("Row 2");
-    expect(screen.getByLabelText("Amazon UK price in pounds for Row 2")).toHaveValue("145.50");
+    expect(within(screen.getByLabelText("Marketplace details for Row 2")).getByLabelText("Brand")).toHaveValue("Second clone");
     changeDimensions("Row 2");
     const body = await save();
     expect(body.channel_changes).toEqual([
-        { variant_index: 1, channel: "amazon-uk", selected: true, price_override_pence: 14550 },
+        { variant_index: 1, channel: "amazon-uk", selected: true, price_override_pence: null },
     ]);
-    expect(body.preparation_changes).toEqual([expect.objectContaining({ variant_index: 1, amazon_allocated: null })]);
+    expect(body.preparation_changes).toEqual([expect.objectContaining({ variant_index: 1, brand: "Second clone", amazon_allocated: null })]);
 });

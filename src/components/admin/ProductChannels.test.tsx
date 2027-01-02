@@ -32,9 +32,8 @@ it("uses four top-level checkboxes without duplicate labels, counts or links", (
     expect(panel.queryByLabelText("Product or size")).toBeNull();
     for (const name of ["Google Shopping", "Google Ads", "Amazon UK"])
         expect(panel.getByLabelText(name + " for all sizes")).toBePartiallyChecked();
-    fireEvent.click(panel.getByText("Marketplace prices and stock"));
-    expect(panel.getByLabelText("Amazon UK price in pounds for BF-445X445X47")).toHaveValue("16.00");
-    expect(panel.queryByLabelText("Amazon UK price in pounds for BF-495X495X47")).toBeNull();
+    expect(panel.queryByText("Marketplace prices and stock")).toBeNull();
+    expect(panel.queryByLabelText(/Amazon UK (price in pounds|stock)/)).toBeNull();
     expect(panel.queryByRole("button", { name: /^Offer / })).toBeNull();
     expect(panel.queryByText(/Include this size|Exclude this size/)).toBeNull();
     expect(panel.getAllByRole("checkbox")).toHaveLength(4);
@@ -50,7 +49,7 @@ it("keeps marketplace details attached to the matching SKU as dimensions and opt
         variants: [{ item_id: "first" }, { item_id: "second", attributes: { Size: "30 × 20 × 10 cm", Finish: finish } }],
     }} changes={{}} preparationEdits={{ second: { brand: "Filter Co" } }} onPrepare={vi.fn()} />;
     const { rerender } = render(form("Gold"));
-    fireEvent.click(screen.getByText("Marketplace details and listing matches"));
+    expect(screen.getByText("Marketplace details and listing matches").closest("details")).toHaveAttribute("open");
     const group = await screen.findByRole("group", { name: "Marketplace details for BF-445X445X47" });
     const summary = within(group).getByText(/Gold/);
     expect(group).toHaveTextContent("30 × 20 × 10 cm");
@@ -163,8 +162,9 @@ it("sets initial choices at the top without assuming a single size price", () =>
         { channel: "ebay-uk", price_override_pence: null },
         { channel: "google-shopping" }, { channel: "google-ads" },
     ]);
-    fireEvent.change(screen.getByLabelText("eBay UK price in pounds"), { target: { value: "-1" } });
-    expect(() => initialChannels(onChange.mock.lastCall![0])).toThrow(/positive marketplace price/);
+    expect(screen.queryByLabelText(/(Amazon|eBay) UK (price in pounds|stock)/)).toBeNull();
+    expect(() => initialChannels({ "ebay-uk": { channel: "ebay-uk", selected: true, price: "-1" } }))
+        .toThrow(/positive marketplace price/);
 });
 
 it("reports only the saved destinations and their actual readiness checks", () => {
@@ -263,8 +263,7 @@ it("reviews local listing matches for a prospective SKU before saving or publish
     };
     const onPrepare = vi.fn();
     render(<ProductChannels publication product={product} changes={changes} onPrepare={onPrepare} />);
-    expect(read).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText("Marketplace details and listing matches"));
+    expect(screen.getByLabelText("Amazon UK listing decision")).toBeVisible();
     expect(await screen.findByRole("option", { name: /Link A123/ })).toBeEnabled();
     expect(read.mock.calls[0][0]).toBe("/admin/product-listing-matches?code=BF&selection=%7B%22Size%22%3A%22S%22%7D&multiple=1");
     expect(screen.getByRole("option", { name: "Prepare a new listing" })).toBeDisabled();

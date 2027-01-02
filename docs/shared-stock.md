@@ -2,10 +2,10 @@
 
 ## Admin controls
 
-Enable **Track Stock** and enter the physical count for the exact SKU or size. Open **Sales channels → Shared stock**. Available units equal the count less active holds, safety stock and any dedicated reservations from older listings.
+In **Sizes & variants**, enable **Track Stock** and enter the price and physical count for each size or combination. Select eBay UK or Amazon UK under **Sales channels**. Each new offer uses its size's website price and available stock. Available units equal the count less active holds, safety stock and any dedicated reservations from older listings.
 
-- **All** automatically follows the available units. Both channels can show eight when eight are available. If one channel sells five, each can then show three.
-- Enter a whole number to cap one channel. A cap of two displays two when three are available and one when one is available. It returns to two when restocked. Enter zero to pause that channel. Click **All** to remove the limit.
+- Both channels can show eight when eight units are available. If one channel sells five, each can then show three.
+- Previously saved marketplace price overrides and stock limits still apply. A limit of two displays two when three are available and one when one is available. A zero limit pauses that channel. Clones start with zero physical stock and use their own price and available stock.
 - A private draft does not change an active offer. Confirm the publication step and channel approval separately. The QA Amazon sandbox uses static samples. It cannot receive real orders.
 - Older approved listings retain their dedicated reservations. To move one to shared stock, withdraw it, reconcile outstanding orders, confirm closure and review the draft before approving again.
 

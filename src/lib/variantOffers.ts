@@ -1,6 +1,6 @@
 import { destinations } from "./adminChannels";
 import type { SizeFacts } from "./channelDefaults";
-import { inputValue, marketplaces, sharesStock, type Edit, type PreparationEdits } from "./channelPreparation";
+import { inputValue, marketplaces, type Edit, type PreparationEdits } from "./channelPreparation";
 import { channelChanges, productPreparationChanges } from "@/components/admin/ProductChannels";
 import { channelItems, draftFor, websitePrice, type Changes, type ChannelItem, type ChannelProduct } from "./channelSelection";
 
@@ -45,15 +45,15 @@ export function inheritOffers(product: ChannelProduct, key: string, changes: Cha
     return { changes: next, edits };
 }
 
-// Snapshot the displayed values, including edits made since opening the form.
-// Keep the new item's listing identity, approvals and reservations independent.
+// A new clone uses its own website price and physical count. Never carry over
+// a hidden price override, a paused stock limit or a seller listing identity.
 export function copyOffers(source: ChannelItem, key: string, changes: Changes, edits: PreparationEdits) {
     const next = { ...changes };
     const edit = edits[source.item_id] ?? {};
     const copy: Edit = {};
     for (const channel of destinations) {
         const offer = draftFor(changes, source, channel);
-        if (offer.selected) next[key + channel] = { ...offer, item_id: key };
+        if (offer.selected) next[key + channel] = { ...offer, item_id: key, price: "" };
     }
     for (const field of ["brand", "manufacturer", "amazon_category", "ebay_category"] as const) {
         const value = inputValue(source, edit, field);
@@ -61,11 +61,7 @@ export function copyOffers(source: ChannelItem, key: string, changes: Changes, e
     }
     for (const market of marketplaces) {
         if (!next[key + market + "-uk"]) continue;
-        const field = `${market}_allocated` as const;
-        // Clones start with no stock. Cap previously limited offers at zero
-        // until this size gets its own limit. Only uncapped offers follow All.
-        const limit = edit[field] ?? String(source.stock_limits?.[market] ?? "all");
-        copy[field] = sharesStock(source, market) && limit === "all" ? "all" : "0";
+        copy[`${market}_allocated`] = "all";
     }
     return { changes: next, edits: Object.keys(copy).length ? { ...edits, [key]: copy } : edits };
 }
