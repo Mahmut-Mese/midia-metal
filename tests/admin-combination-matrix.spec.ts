@@ -176,7 +176,7 @@ test('custom attributes can wait for options and expand existing sizes without c
   }
 });
 
-test('duplicating a combination preserves offers while measurements, price and stock change independently', async ({ page }) => {
+test('a cloned combination keeps channels but uses its own price, stock and measurements', async ({ page }) => {
   await loginAdmin(page.request);
   const created = await page.request.post(products, { data: {
     product_code: 'CLONE-SINK', name: 'Clone test sink', active: true, track_stock: true,
@@ -246,11 +246,15 @@ test('duplicating a combination preserves offers while measurements, price and s
     const item = result.channel_items.find(item => item.item_id === row.item_id);
     expect(item.drafts).toHaveLength(3);
     expect(item.drafts).toEqual(expect.arrayContaining([
-      expect.objectContaining({ channel: 'amazon-uk', price_override_pence: 67995 }),
-      expect.objectContaining({ channel: 'ebay-uk' }),
+      { channel: 'amazon-uk', price_override_pence: row.item_id === source.item_id ? 67995 : null },
+      { channel: 'ebay-uk', price_override_pence: null },
       expect.objectContaining({ channel: 'google-shopping' }),
     ]));
   }
+  const clonedOffer = result.channel_items.find(item => item.item_id === added.item_id);
+  expect(clonedOffer.website_price_pence).toBe(70000);
+  expect(clonedOffer.stock_limits).toEqual({ amazon: null, ebay: null });
+  expect(clonedOffer.preparation).toMatchObject({ amazon_allocated: 3, ebay_allocated: 3 });
 
   await page.setViewportSize({ width: 1110, height: 840 });
   await reopen(page, product.id);
