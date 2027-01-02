@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { channelNames, destinations, money } from "@/lib/adminChannels";
+import { channelNames, money } from "@/lib/adminChannels";
 import {
     allocation, allocationTotal, availableUnits, hundredths, inputValue, marketplaces, sharesStock,
     type Edit, type Marketplace, type PreparationEdits,
@@ -127,69 +127,65 @@ function StockField({ row, market, edit, update }: { row: OfferRow; market: Mark
     </>;
 }
 
-// Item-specific exceptions and overrides share the marketplace details picker.
-// The main variant editor only contains measurements, website price and stock.
-export function MarketplaceOffers({ product, item, items, state }: {
-    product: ChannelProduct; item: ChannelItem; items: ChannelItem[]; state: ChannelState;
+// Destinations are chosen only at the top of the form. Each included SKU
+// can still override its marketplace price and limit its stock independently.
+export function MarketplaceOffers({ product, items, sizeOf, state }: {
+    product: ChannelProduct; items: ChannelItem[]; sizeOf: (item: ChannelItem) => string; state: ChannelState;
 }) {
     const { changes, edits, onChange, onPrepare } = state;
     const rows = offerRows(product, items, edits);
-    const row = rows.find(row => row.item.item_id === item.item_id)!;
     const multiple = items.length > 1;
-    const sku = item.sku || item.item_id;
-    const edit = edits[item.item_id] ?? {};
-    const channels = multiple ? destinations : destinations.filter(channel =>
-        channel.endsWith("-uk") && draftFor(changes, item, channel).selected);
+    const markets = marketplaces.filter(market => items.some(item => draftFor(changes, item, `${market}-uk`).selected));
     return <>
-        {channels.length > 0 && <details className="rounded-md border border-gray-200 bg-white px-3 py-2 text-xs text-slate-700">
+        {markets.length > 0 && <details className="rounded-md border border-gray-200 bg-white px-3 py-2 text-xs text-slate-700">
             <summary className="cursor-pointer font-semibold text-[#10275c]">Marketplace prices and stock</summary>
-            <div className="mt-2 grid gap-2 md:grid-cols-2">
-                {channels.map(channel => {
-                    const market = channel === "amazon-uk" ? "amazon" : channel === "ebay-uk" ? "ebay" : null;
-                    const name = channelNames[channel];
-                    const current = draftFor(changes, item, channel);
-                    const external = market && inputValue(item, edit, `${market}_match`) === "external";
-                    const locked = market && item.approved?.includes(market);
-                    const update = (patch: { selected?: boolean; price?: string }) => {
-                        const next = updateChannel(changes, edits, [item], channel, patch);
-                        if (next.edits !== edits) onPrepare(next.edits);
-                        onChange(next.changes);
-                    };
-                    return <div key={channel} className="rounded-md border border-gray-200 bg-slate-50 px-3 py-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <strong className="font-semibold text-[#10275c]">{name}</strong>
-                            {multiple && <button type="button" aria-label={`Offer ${sku} on ${name}`}
-                                aria-pressed={current.selected} className={link} disabled={Boolean(locked || external)}
-                                onClick={() => update({ selected: !current.selected })}>
-                                {current.selected ? "Exclude this size" : "Include this size"}
-                            </button>}
+            {multiple && <BulkChannelEdits key={markets.join()} rows={rows} state={state} markets={markets} />}
+            <div className="mt-2 divide-y divide-gray-200">
+                {rows.map(row => {
+                    const { item } = row;
+                    const sku = item.sku || item.item_id;
+                    const edit = edits[item.item_id] ?? {};
+                    const selected = markets.filter(market => draftFor(changes, item, `${market}-uk`).selected);
+                    if (!selected.length) return null;
+                    return <div key={item.item_id} className={multiple ? "grid items-center gap-3 py-3 lg:grid-cols-[minmax(10rem,1fr)_2fr]" : ""}>
+                        {multiple && <div className="min-w-0 [overflow-wrap:anywhere]">
+                            <strong className="block text-[#10275c]">{sku}</strong>{sizeOf(item)}
+                        </div>}
+                        <div className="grid min-w-0 gap-3 md:grid-cols-2">
+                            {selected.map(market => {
+                                const channel = `${market}-uk` as const;
+                                const name = nameOf(market);
+                                const current = draftFor(changes, item, channel);
+                                const external = inputValue(item, edit, `${market}_match`) === "external";
+                                return <div key={market} className="min-w-0 rounded-md bg-slate-50 px-3 py-2">
+                                    <strong className="font-semibold text-[#10275c]">{name}</strong>
+                                    {external ? <p className="mt-1">Seller portal</p> :
+                                        <div className="mt-2 grid max-w-sm grid-cols-2 gap-3">
+                                            <div>
+                                                <span className="mb-1 block">Price (£)</span>
+                                                <ChannelPrice name={name} sku={sku} price={row.price} override={current.price}
+                                                    onChange={price => onChange(updateChannel(changes, edits, [item], channel, { price }).changes)} />
+                                            </div>
+                                            <div>
+                                                <span className="mb-1 block">Stock</span>
+                                                <StockField row={row} market={market} edit={edit} update={patch =>
+                                                    onPrepare({ ...edits, [item.item_id]: { ...edit, ...patch } })} />
+                                            </div>
+                                        </div>}
+                                </div>;
+                            })}
                         </div>
-                        {external && <p className="mt-1">Seller portal</p>}
-                        {market && current.selected && !external &&
-                            <div className="mt-2 grid max-w-sm grid-cols-2 gap-3" key={item.item_id}>
-                                <div>
-                                    <span className="mb-1 block">Price (£)</span>
-                                    <ChannelPrice name={name} sku={sku} price={row.price} override={current.price}
-                                        onChange={price => update({ price })} />
-                                </div>
-                                <div>
-                                    <span className="mb-1 block">Stock</span>
-                                    <StockField row={row} market={market} edit={edit} update={patch =>
-                                        onPrepare({ ...edits, [item.item_id]: { ...edit, ...patch } })} />
-                                </div>
-                            </div>}
                     </div>;
                 })}
             </div>
-            {multiple && <BulkChannelEdits rows={rows} state={state} />}
         </details>}
-        <StockWarnings row={row} edit={edit} />
+        {rows.map(row => <StockWarnings key={row.item.item_id} row={row} edit={edits[row.item.item_id] ?? {}} />)}
     </>;
 }
 
 type BulkAction = "increase" | "reset" | "all";
-function BulkChannelEdits({ rows, state }: { rows: OfferRow[]; state: ChannelState }) {
-    const [market, setMarket] = useState<Marketplace>("amazon");
+function BulkChannelEdits({ rows, state, markets }: { rows: OfferRow[]; state: ChannelState; markets: Marketplace[] }) {
+    const [market, setMarket] = useState<Marketplace>(markets[0]);
     const [percent, setPercent] = useState("");
     const [message, setMessage] = useState("");
     const channel = `${market}-uk` as const;
@@ -232,15 +228,15 @@ function BulkChannelEdits({ rows, state }: { rows: OfferRow[]; state: ChannelSta
     return <details className="mt-2 rounded-md border border-gray-200 bg-gray-50 text-sm" onToggle={() => setMessage("")}>
         <summary className="cursor-pointer px-3 py-2 font-medium text-[#10275c]">Bulk edits by marketplace</summary>
         <div className="space-y-2 px-3 pb-3">
-            <div className="flex flex-wrap items-center gap-3">
+            {markets.length > 1 && <div className="flex flex-wrap items-center gap-3">
                 <select aria-label="Marketplace for bulk edits" value={market} onChange={event => {
                     setMarket(event.target.value as Marketplace);
                     setPercent("");
                     setMessage("");
                 }} className="rounded-md border border-gray-300 bg-white px-2 py-1.5">
-                    {marketplaces.map(key => <option key={key} value={key}>{nameOf(key)}</option>)}
+                    {markets.map(key => <option key={key} value={key}>{nameOf(key)}</option>)}
                 </select>
-            </div>
+            </div>}
             <div className="flex flex-wrap items-center gap-3">
                 <label>Increase on website price (%)
                     <input inputMode="decimal" type="text" value={percent} placeholder="10" disabled={!selected.length}
@@ -253,7 +249,7 @@ function BulkChannelEdits({ rows, state }: { rows: OfferRow[]; state: ChannelSta
                 <button type="button" disabled={!selected.length} className={link} onClick={() => apply("reset")}>Use website prices</button>
                 <button type="button" disabled={!shared.length} className={link} onClick={() => apply("all")}>Use all available stock</button>
             </div>
-            <p className="text-xs text-gray-600">Edits apply to the selected sizes on {nameOf(market)}, including other sizes in the picker.
+            <p className="text-xs text-gray-600">Edits apply to all included sizes on {nameOf(market)}.
                 An increase sets fixed prices using each size’s current website price. Seller portal listings are excluded.</p>
             {message && <p role="status" className="text-xs font-medium">{message}</p>}
         </div>

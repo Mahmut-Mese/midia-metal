@@ -12,6 +12,7 @@ import {
 
 type Props = {
     item: PreparedItem;
+    expanded: boolean;
     productName: string;
     pendingProduct?: ChannelProduct;
     edit: Edit;
@@ -22,7 +23,6 @@ type Props = {
 };
 
 const field = "mt-1 block w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 disabled:bg-gray-100";
-const summary = "cursor-pointer py-2 text-sm font-medium text-[#10275c]";
 const grid = "grid gap-3 sm:grid-cols-2";
 
 // A pending row has no catalog item. Preview imported offers with the same
@@ -61,8 +61,7 @@ function useListingPreview(product: ChannelProduct | undefined, key: string, gti
     return { matches: result.matches };
 }
 
-export default function ChannelPreparation({ item, productName, pendingProduct, edit, suggestions, update, google, selected }: Props) {
-    const [expanded, setExpanded] = useState(false);
+export default function ChannelPreparation({ item, expanded, productName, pendingProduct, edit, suggestions, update, google, selected }: Props) {
     const value = (key: keyof Edit) => inputValue(item, edit, key);
     const amazonNew = selected.includes("amazon") && value("amazon_match") === "new";
     const ebayNew = selected.includes("ebay") && value("ebay_match") === "new";
@@ -150,28 +149,25 @@ export default function ChannelPreparation({ item, productName, pendingProduct, 
         </div>;
     }
 
-    return <div className="divide-y divide-gray-200 border-t border-gray-200 text-xs leading-5 text-gray-700">
-        <details className="pb-1" onToggle={event => setExpanded(event.currentTarget.open)}>
-            <summary className={summary}>Marketplace details and listing matches</summary>
-            <div className={grid}>
-                {input("brand", "Brand", { optional: !active })}
-                {input("manufacturer", "Manufacturer", { optional: !selected.length })}
-                {input("gtin", "GTIN (barcode number)", { maxLength: 14,
-                    optional: !active || (!amazonNew && (exempt || "optional with an exemption")) })}
-                {input("mpn", "Manufacturer part number (MPN)", {
-                    optional: !ebayNew || amazonNew || barcode || (!exempt && "optional with a barcode") })}
-                {input("gtin_exemption", "GTIN exemption reference", { maxLength: 255,
-                    optional: !active || amazonNew || barcode || "optional with a GTIN" })}
-            </div>
-            <p className="my-2">Check these details before saving. They apply to this size across channels. Editing them leaves the website specifications unchanged.</p>
-            {amazonNew && <p className="mb-2">New Amazon UK listings require a valid GTIN.</p>}
-            {ebayNew && <p className="mb-2">For eBay UK, use an EAN or UPC{amazonNew ? "." : " or enter both the exemption reference and MPN."}</p>}
-            {listings.length > 0 && <>
-                <p className="mb-2 font-medium text-[#10275c]">Review the last imported offers. Approved listings sync automatically when enabled.</p>
-                {preview.notice && <p role="status" className="mb-2">{preview.notice}</p>}
-                <div className={grid}>{listings.map(listing)}</div>
-            </>}
-            {google && <p className="py-2">Google automatically assigns a category for Google Shopping and Google Ads.</p>}
-        </details>
+    return <div className="pb-1 text-xs leading-5 text-gray-700">
+        <div className={grid}>
+            {input("brand", "Brand", { optional: !active })}
+            {input("manufacturer", "Manufacturer", { optional: !selected.length })}
+            {input("gtin", "GTIN (barcode number)", { maxLength: 14,
+                optional: !active || (!amazonNew && (exempt || "optional with an exemption")) })}
+            {input("mpn", "Manufacturer part number (MPN)", {
+                optional: !ebayNew || amazonNew || barcode || (!exempt && "optional with a barcode") })}
+            {input("gtin_exemption", "GTIN exemption reference", { maxLength: 255,
+                optional: !active || amazonNew || barcode || "optional with a GTIN" })}
+        </div>
+        <p className="my-2">Check these details before saving. They apply to this size across channels. Editing them leaves the website specifications unchanged.</p>
+        {amazonNew && <p className="mb-2">New Amazon UK listings require a valid GTIN.</p>}
+        {ebayNew && <p className="mb-2">For eBay UK, use an EAN or UPC{amazonNew ? "." : " or enter both the exemption reference and MPN."}</p>}
+        {listings.length > 0 && <>
+            <p className="mb-2 font-medium text-[#10275c]">Review the last imported offers. Approved listings sync automatically when enabled.</p>
+            {preview.notice && <p role="status" className="mb-2">{preview.notice}</p>}
+            <div className={grid}>{listings.map(listing)}</div>
+        </>}
+        {google && <p className="py-2">Google automatically assigns a category for Google Shopping and Google Ads.</p>}
     </div>;
 }

@@ -183,70 +183,94 @@ function ChannelOverview({ product, changes, onChange, preparationEdits = {}, on
     </div>;
 }
 
+function ItemDetails({ item, size, initialOpen, focused, children }: {
+    item: ChannelItem; size: string; initialOpen: boolean; focused: boolean;
+    children: React.ReactNode;
+}) {
+    const [open, setOpen] = useState(initialOpen);
+    const heading = useRef<HTMLElement>(null);
+    useEffect(() => {
+        if (!focused) return undefined;
+        const frame = requestAnimationFrame(() => {
+            heading.current?.focus({ preventScroll: true });
+            heading.current?.scrollIntoView({ block: "nearest" });
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [focused]);
+
+    return <details role="group" aria-label={`Marketplace details for ${item.sku}`} open={open}
+        onToggle={event => setOpen(event.currentTarget.open)}
+        className="min-w-0 rounded-md border border-gray-200 bg-white px-3">
+        <summary ref={heading} className="cursor-pointer py-2 text-sm text-[#10275c] [overflow-wrap:anywhere]">
+            <span className="font-medium">{item.sku}</span>{size && <span className="text-slate-600"> · {size}</span>}
+        </summary>
+        {open && children}
+    </details>;
+}
+
 export default function ProductChannels({ product, focusItem, changes, onChange, preparationEdits = {}, onPrepare, publication = false, ebayReady, editingDraft }: Props) {
     const items = channelItems(product);
     const creating = !product.id && !items.length;
-    // The saved channel item keeps its identity as the admin edits dimensions or renames options.
     const sizes = new Map(product.variants?.map(row => [
         row.item_id || row.client_key, Object.values(row.attributes ?? {}).join(" · ") || row.value,
     ]));
-    const [selection, setSelection] = useState(focusItem);
-    const item = items.find(row => row.item_id === selection) ?? items[0];
-    const picker = useRef<HTMLSelectElement>(null);
-    const section = useRef<HTMLElement>(null);
-
+    const sizeOf = (item: ChannelItem) => sizes.get(item.item_id) || item.size;
+    const [expanded, setExpanded] = useState(Boolean(focusItem));
+    const summary = useRef<HTMLElement>(null);
+    const multiple = items.length > 1;
     useEffect(() => {
-        if (!focusItem) return undefined;
-        const frame = requestAnimationFrame(() => {
-            picker.current?.focus({ preventScroll: true });
-            section.current?.scrollIntoView({ block: "nearest" });
-        });
+        if (!focusItem || multiple) return undefined;
+        const frame = requestAnimationFrame(() => summary.current?.focus());
         return () => cancelAnimationFrame(frame);
-    }, [focusItem]);
+    }, [focusItem, multiple]);
 
     const blocked = product.price_on_request
         ? publication ? "Set a fixed price to choose channels." : "Set a fixed price to choose channels. Enquiry products stay on the website."
         : !creating && product.inventory_review ? "Review the options in Sizes & variants before choosing channels."
-        : !creating && !publication && (product.inventory_version === 0 || !item) ? "Save this product to assign SKUs and enable sales channels."
-        : !creating && !item ? "Add a size to configure sales channels." : "";
-    const edit = preparationEdits[item?.item_id] ?? {};
-    const prepare = (patch: Edit) => onPrepare?.({ ...preparationEdits, [item.item_id]: { ...edit, ...patch } });
-    const selected = blocked ? [] : selectedChannels(changes, item);
-    const details = item && channelDefaults(product, item, selected, edit);
-    const selectedMarkets = marketplaces.filter(market => selected.includes(`${market}-uk`));
+        : !creating && !publication && (product.inventory_version === 0 || !items.length) ? "Save this product to assign SKUs and enable sales channels."
+        : !creating && !items.length ? "Add a size to configure sales channels." : "";
+    const saved = editingDraft || blocked ? [] : items.filter(item => !item.item_id.startsWith("new:"))
+        .flatMap(item => selectedChannels(changes, item).map(channel => ({ item, channel })));
+
+    function preparation(item: ChannelItem, index: number) {
+        const edit = preparationEdits[item.item_id] ?? {};
+        const selected = selectedChannels(changes, item);
+        const details = channelDefaults(product, item, selected, edit);
+        const fields = <ChannelPreparation expanded={expanded} item={item} edit={details.edit} suggestions={details.suggestions}
+            update={patch => onPrepare?.({ ...preparationEdits, [item.item_id]: { ...edit, ...patch } })}
+            selected={marketplaces.filter(market => selected.includes(`${market}-uk`))}
+            pendingProduct={publication && item.item_id.startsWith("new:") ? product : undefined}
+            productName={product.name ?? ""} google={selected.some(googleLabel)} />;
+        if (!multiple) return fields;
+        const focused = item.item_id === focusItem;
+        return <ItemDetails key={item.item_id} item={item} size={sizeOf(item)}
+            initialOpen={focusItem ? focused : index === 0} focused={focused}>{fields}</ItemDetails>;
+    }
 
     return (
-        <section ref={section} aria-labelledby="product-channels-title"
+        <section aria-labelledby="product-channels-title"
             className="col-span-2 min-w-0 scroll-mt-24 space-y-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-3 sm:px-4">
             <h3 id="product-channels-title" className="text-sm font-semibold text-[#10275c]">Sales channels</h3>
             <ChannelOverview product={product} items={items} changes={changes} blocked={blocked} publication={publication}
                 ebayReady={ebayReady} preparationEdits={preparationEdits} onChange={onChange} onPrepare={onPrepare} />
-            {creating && !blocked && onChange && selectedMarkets.length > 0 &&
+            {creating && !blocked && onChange && marketplaces.some(market => changes[`${market}-uk`]?.selected) &&
                 <InitialOffers product={product} changes={changes} onChange={onChange} />}
-            {!blocked && !creating &&
-                <label className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-gray-700">
-                    Product or size
-                    <select ref={picker} value={item.item_id} onChange={event => setSelection(event.target.value)}
-                        className="min-w-0 max-w-full flex-auto rounded-md border border-gray-300 bg-white p-2 text-sm font-normal">
-                        {items.map(row => <option key={row.item_id} value={row.item_id}>
-                            {[row.sku, sizes.get(row.item_id) || row.size].filter(Boolean).join(" · ")}
-                        </option>)}
-                    </select>
-                </label>}
-            {!creating && !blocked && onPrepare && item.preparation && <ChannelPreparation key={item.item_id}
-                item={item} edit={details.edit} suggestions={details.suggestions} update={prepare} selected={selectedMarkets}
-                pendingProduct={publication && item.item_id.startsWith("new:") ? product : undefined}
-                productName={product.name ?? ""} google={selected.some(googleLabel)} />}
+            {!blocked && onPrepare && items.some(item => item.preparation) &&
+                <details className="space-y-2 border-t border-gray-200 pb-1" open={expanded}
+                    onToggle={event => setExpanded(event.currentTarget.open)}>
+                    <summary ref={summary} className="cursor-pointer pt-2 text-sm font-medium text-[#10275c]">Marketplace details and listing matches</summary>
+                    {multiple ? items.map(preparation) : preparation(items[0], 0)}
+                </details>}
             {!creating && !blocked && onChange && onPrepare &&
-                <MarketplaceOffers product={product} items={items} item={item}
+                <MarketplaceOffers product={product} items={items} sizeOf={sizeOf}
                     state={{ changes, edits: preparationEdits, onChange, onPrepare }} />}
-            {!editingDraft && !creating && selected.length > 0 && !item.item_id.startsWith("new:") &&
+            {saved.length > 0 &&
                 <details className="rounded-md border border-gray-200 bg-white px-3 py-2 text-xs leading-5 text-gray-700">
                     <summary className="cursor-pointer font-semibold text-[#10275c]">Readiness · Last saved</summary>
-                    {selected.map(channel => {
+                    {saved.map(({ item, channel }) => {
                         const issues = item.readiness?.[channel] ?? item.issues;
-                        return <div key={channel} className="mt-2">
-                            <strong>{channelNames[channel]}</strong>
+                        return <div key={item.item_id + channel} className="mt-2">
+                            <strong>{multiple && item.sku + " · "}{channelNames[channel]}</strong>
                             {issues.length ? <ul className="list-disc pl-4 text-amber-900">
                                 {issues.map(issue => <li key={issue}>{issue}</li>)}
                             </ul> : <span> · Local checks passed</span>}

@@ -29,11 +29,14 @@ it("uses four top-level checkboxes without duplicate labels, counts or links", (
         "secondamazon-uk": { item_id: "second", channel: "amazon-uk", selected: true, price: "" },
     };
     rerender(<ProductChannels product={product} changes={changes} onChange={vi.fn()} onPrepare={vi.fn()} />);
-    fireEvent.change(panel.getByLabelText("Product or size"), { target: { value: "second" } });
+    expect(panel.queryByLabelText("Product or size")).toBeNull();
     for (const name of ["Google Shopping", "Google Ads", "Amazon UK"])
         expect(panel.getByLabelText(name + " for all sizes")).toBePartiallyChecked();
     fireEvent.click(panel.getByText("Marketplace prices and stock"));
     expect(panel.getByLabelText("Amazon UK price in pounds for BF-445X445X47")).toHaveValue("16.00");
+    expect(panel.queryByLabelText("Amazon UK price in pounds for BF-495X495X47")).toBeNull();
+    expect(panel.queryByRole("button", { name: /^Offer / })).toBeNull();
+    expect(panel.queryByText(/Include this size|Exclude this size/)).toBeNull();
     expect(panel.getAllByRole("checkbox")).toHaveLength(4);
     expect(channelChanges(changes)).toEqual([
         { item_id: "first", channel: "google-ads", selected: true },
@@ -41,17 +44,49 @@ it("uses four top-level checkboxes without duplicate labels, counts or links", (
     ]);
 });
 
-it("keeps the marketplace selection on the same item while its size or options change", () => {
-    const form = (finish: string) => <ProductChannels product={{ ...product, variants: [
-        { item_id: "first" }, { item_id: "second", attributes: { Size: "30 × 20 × 10 cm", Finish: finish } },
-    ] }} changes={{}} />;
+it("keeps marketplace details attached to the matching SKU as dimensions and options change", async () => {
+    const form = (finish: string) => <ProductChannels product={{ ...product,
+        channel_items: product.channel_items.map(row => ({ ...row, preparation: {} })),
+        variants: [{ item_id: "first" }, { item_id: "second", attributes: { Size: "30 × 20 × 10 cm", Finish: finish } }],
+    }} changes={{}} preparationEdits={{ second: { brand: "Filter Co" } }} onPrepare={vi.fn()} />;
     const { rerender } = render(form("Gold"));
-    const picker = screen.getByLabelText("Product or size");
-    fireEvent.change(picker, { target: { value: "second" } });
-    expect(picker).toHaveDisplayValue("BF-445X445X47 · 30 × 20 × 10 cm · Gold");
+    fireEvent.click(screen.getByText("Marketplace details and listing matches"));
+    const group = await screen.findByRole("group", { name: "Marketplace details for BF-445X445X47" });
+    const summary = within(group).getByText(/Gold/);
+    expect(group).toHaveTextContent("30 × 20 × 10 cm");
+    fireEvent.click(summary);
+    expect(await within(group).findByLabelText(/^Brand/)).toHaveValue("Filter Co");
     rerender(form("Brushed"));
-    expect(picker).toHaveValue("second");
-    expect(picker).toHaveDisplayValue("BF-445X445X47 · 30 × 20 × 10 cm · Brushed");
+    expect(group).toHaveTextContent("Brushed");
+    expect(group).not.toHaveTextContent("Gold");
+    expect(within(group).getByLabelText(/^Brand/)).toHaveValue("Filter Co");
+});
+
+it("clears eBay for all editable sizes while retaining approved listings", () => {
+    const onChange = vi.fn();
+    const drafts = [{ channel: "ebay-uk" as const, price_override_pence: null }];
+    const items = [
+        { ...item, drafts, approved: ["ebay" as const] },
+        { ...product.channel_items[1], drafts },
+        { ...item, item_id: "new:1", sku: "Row 3", drafts: [] },
+    ];
+    const form = (changes: Changes) => <ProductChannels product={{ ...product, channel_items: items }}
+        changes={changes} onChange={onChange} onPrepare={vi.fn()} />;
+    const { rerender } = render(form({}));
+    const ebay = screen.getByLabelText("eBay UK for all sizes");
+    expect(ebay).toBePartiallyChecked();
+    fireEvent.click(ebay);
+    rerender(form(onChange.mock.lastCall![0]));
+    expect(ebay).toBeChecked();
+    fireEvent.click(ebay);
+    const changes = onChange.mock.lastCall![0];
+    expect(channelChanges(changes)).toEqual(expect.arrayContaining([
+        { item_id: "second", channel: "ebay-uk", selected: false },
+        { item_id: "new:1", channel: "ebay-uk", selected: false },
+    ]));
+    expect(channelChanges(changes)).toHaveLength(2);
+    rerender(form(changes));
+    expect(ebay).toBePartiallyChecked();
 });
 
 it("inherits only product-wide choices on a new zero-stock combination and maps it to its final row", () => {
@@ -73,7 +108,7 @@ it("inherits only product-wide choices on a new zero-stock combination and maps 
     expect(inheritOffers({ ...previous, inventory_version: 0 }, "new:2", changes, edits).changes).toBe(changes);
 });
 
-it("selects only the rows with offer controls, including a pending copy", () => {
+it("selects every eligible size, including a pending copy", () => {
     const onChange = vi.fn();
     const pending = { ...item, item_id: "new:1", sku: "Row 2", drafts: [] };
     const form = (changes: Changes) => <ProductChannels changes={changes} onChange={onChange}

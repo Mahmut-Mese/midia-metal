@@ -12,9 +12,9 @@ vi.mock('@/components/admin/RichTextEditor', () => ({ default: () => null }));
 
 const fetchMock = vi.mocked(apiFetch);
 const writes = () => fetchMock.mock.calls.filter(([, request]) => request?.method && request.method !== 'GET');
-const button = (name: string) => screen.getByRole('button', { name });
-const active = () => screen.getByRole('checkbox', { name: 'Active' });
-const amazon = () => screen.getByRole('checkbox', { name: 'Amazon UK for all sizes' });
+const button = (name: string) => screen.getByText(name, { selector: 'button' });
+const active = () => screen.getByLabelText('Active', { selector: 'input' });
+const amazon = () => screen.getByLabelText('Amazon UK for all sizes');
 const notice = () => within(screen.getByRole('region', { name: 'Sales channels' })).getByRole('status');
 const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
@@ -59,13 +59,17 @@ async function open(existing?: object, beforeFirstSize?: () => void) {
     change('Name', 'Filter');
     change('Product Code (SKU)', 'FILTER');
     beforeFirstSize?.();
-    fireEvent.click(screen.getByRole('button', { name: 'Add size' }));
-    change('Length (cm)', '30');
-    change('Width (cm)', '20');
-    change('Height (cm)', '10');
-    change('Website price in pounds for new size', '15.00');
-    fireEvent.click(screen.getByRole('button', { name: 'Save size' }));
+    addSize('30');
   }
+}
+
+function addSize(length: string) {
+  fireEvent.click(button('Add size'));
+  const size = within(screen.getByLabelText('Shipping for new size'));
+  for (const [label, value] of [
+    ['Length (cm)', length], ['Width (cm)', '20'], ['Height (cm)', '10'], ['Website price in pounds for new size', '15.00'],
+  ]) fireEvent.change(size.getByLabelText(label), { target: { value } });
+  fireEvent.click(button('Save size'));
 }
 
 async function submit(name: string, method: 'POST' | 'PUT') {
@@ -127,6 +131,31 @@ it('preserves channel choices made before adding the first size in a new QA draf
     { variant_index: 0, channel: 'google-shopping', selected: true },
   ]));
   expect(body).not.toHaveProperty('initial_channels');
+});
+
+it('applies eBay to every size and custom combination added after checking the channel', async () => {
+  const ebay = () => screen.getByLabelText('eBay UK for all sizes');
+  await open(undefined, () => fireEvent.click(ebay()));
+  addSize('40');
+  fireEvent.click(screen.getByText('Combinations', { selector: 'span' }));
+  fireEvent.click(button('Add Combination'));
+  change('Attribute name', 'Surface');
+  change('Options', 'Matt, Gloss');
+  fireEvent.click(button('Save attribute'));
+  expect(ebay()).toBeChecked();
+  expect(screen.queryByLabelText('Product or size')).toBeNull();
+  fireEvent.click(screen.getByText('Marketplace prices and stock'));
+  const prices = screen.getAllByLabelText(/^eBay UK price in pounds for Row /);
+  expect(prices).toHaveLength(4);
+  for (const price of prices) expect(price).toBeVisible();
+  expect(screen.queryByLabelText(/^Offer .* on eBay UK$/)).toBeNull();
+  const draft = await submit('Save draft', 'POST');
+  expect(draft.variants).toHaveLength(4);
+  expect(draft.variant_options).toEqual(['Size', 'Surface']);
+  expect(draft.channel_changes).toHaveLength(4);
+  expect(draft.channel_changes).toEqual(expect.arrayContaining([0, 1, 2, 3].map(variant_index => ({
+    variant_index, channel: 'ebay-uk', selected: true, price_override_pence: null,
+  }))));
 });
 
 it('allows an inactive product to be drafted without letting Publish submit it', async () => {
@@ -235,22 +264,23 @@ it('restores channel choices and marketplace fields by draft row before the firs
     variant_options: ['Size', 'Surface'],
     variants: ['Matt', 'Gloss'].map(Surface => ({ attributes: { Size: 'Small', Surface }, price: '£15.00', stock: 6 })),
   };
-  const pickSecond = () => {
-    const picker = screen.getByLabelText('Product or size') as HTMLSelectElement;
-    expect(picker.options[1].text).toContain('Gloss');
-    change('Product or size', picker.options[1].value);
+  const secondDetails = async () => {
+    const group = await screen.findByRole('group', { name: 'Marketplace details for Row 2' });
+    const details = within(group);
+    fireEvent.click(details.getByText(/Gloss/));
+    await details.findByLabelText('Brand');
+    return details;
   };
   await open({ ...existing, edit_draft: { token, inventory_version: 0, fields: draft } });
   expect(amazon()).toBeEnabled();
   fireEvent.click(amazon());
-  pickSecond();
   fireEvent.click(screen.getByText('Marketplace prices and stock'));
   change('Amazon UK price in pounds for Row 2', '22.50');
   change('Amazon UK stock for Row 2', '3');
   fireEvent.click(screen.getByText('Marketplace details and listing matches'));
-  change('Brand', 'Custom Filters');
-  change('Manufacturer', 'Filter Works');
-  change('Amazon UK listing decision', 'new');
+  const second = await secondDetails();
+  for (const [label, value] of [['Brand', 'Custom Filters'], ['Manufacturer', 'Filter Works'], ['Amazon UK listing decision', 'new']])
+    fireEvent.change(second.getByLabelText(label), { target: { value } });
   const body = await submit('Save draft', 'PUT');
   expect(body).toMatchObject({
     publication_action: 'draft', draft_token: token, inventory_version: 0,
@@ -275,13 +305,15 @@ it('restores channel choices and marketplace fields by draft row before the firs
   await open({ ...existing, edit_draft: { token: nextToken, inventory_version: 0, fields } });
   expect(amazon()).toBeChecked();
   expect(screen.getByLabelText('Amazon UK price in pounds for Row 1')).toHaveValue('15.00');
-  expect(screen.getByLabelText('Brand')).not.toHaveValue('Custom Filters');
-  pickSecond();
+  fireEvent.click(screen.getByText('Marketplace details and listing matches'));
+  const first = await screen.findByRole('group', { name: 'Marketplace details for Row 1' });
+  expect(await within(first).findByLabelText('Brand')).not.toHaveValue('Custom Filters');
+  const reopened = await secondDetails();
   expect(screen.getByLabelText('Amazon UK price in pounds for Row 2')).toHaveValue('22.50');
   expect(screen.getByLabelText('Amazon UK stock for Row 2')).toHaveValue(3);
-  expect(screen.getByLabelText('Amazon UK listing decision')).toHaveValue('new');
-  expect(screen.getByLabelText('Brand')).toHaveValue('Custom Filters');
-  expect(screen.getByLabelText('Manufacturer')).toHaveValue('Filter Works');
+  expect(reopened.getByLabelText('Amazon UK listing decision')).toHaveValue('new');
+  expect(reopened.getByLabelText('Brand')).toHaveValue('Custom Filters');
+  expect(reopened.getByLabelText('Manufacturer')).toHaveValue('Filter Works');
   const published = await submit('Publish', 'PUT');
   expect(published).toMatchObject({
     publication_action: 'publish', draft_token: nextToken, inventory_version: 0,
@@ -302,8 +334,8 @@ it('reopens a private clone with independent prices and stock limits through pub
     }],
   };
   await open(existing);
-  fireEvent.click(button('Clone'));
-  const size = () => within(screen.getByRole('group', { name: 'Shipping for Row 2' }));
+  fireEvent.click(screen.getByLabelText('Clone', { selector: 'button' }));
+  const size = () => within(screen.getByLabelText('Shipping for Row 2'));
   for (const dimension of ['Length (cm)', 'Width (cm)', 'Height (cm)'])
     fireEvent.change(size().getByLabelText(dimension), { target: { value: '15' } });
   change('Website price in pounds for Row 2', '700');
@@ -321,17 +353,15 @@ it('reopens a private clone with independent prices and stock limits through pub
 
   await open({ ...existing, edit_draft: { token, inventory_version: 4, fields } });
   expect(size().getByLabelText('Length (cm)')).toHaveValue(15);
-  const picker = screen.getByLabelText('Product or size') as HTMLSelectElement;
-  change('Product or size', picker.options[1].value);
   fireEvent.click(screen.getByText('Marketplace prices and stock'));
-  expect(screen.getByLabelText('Offer Row 2 on Amazon UK')).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.getByLabelText('Offer Row 2 on Amazon UK')).toBeEnabled();
+  expect(amazon()).toBeChecked();
+  expect(amazon()).toBeEnabled();
+  expect(screen.getByLabelText('eBay UK for all sizes')).toBeChecked();
   expect(screen.getByLabelText('Amazon UK price in pounds for Row 2')).toHaveValue('700.00');
   expect(screen.getByLabelText('eBay UK price in pounds for Row 2')).toHaveValue('680.00');
   change('Physical stock for Row 2', '4');
   expect(screen.getByLabelText('Amazon UK stock for Row 2')).toHaveValue(4);
   expect(screen.getByLabelText('eBay UK stock for Row 2')).toHaveValue(0);
-  change('Product or size', item_id);
   expect(screen.getByLabelText('Amazon UK stock for FILTER')).toHaveValue(1);
   const final = await submit('Publish', 'PUT');
   expect(final).toMatchObject({
